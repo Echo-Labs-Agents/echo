@@ -284,10 +284,12 @@
   async function checkRealAgents() {
     try {
       const list = await Echo.api("/agents");
-      const live = list.filter((a) => a.status === "Live").slice(0, 3);
+      // newest agents first (higher id = deployed later)
+      const live = list.filter((a) => a.status === "Live").sort((x, y) => y.id - x.id).slice(0, 3);
       if (live.length) {
         S.realAgents = true;
-        S.agents = live.map((a) => ({ id: a.id, name: a.name.toUpperCase().slice(0, 10), label: "live agent", hotUntil: 0, last: null, pos: {} }));
+        const prev = new Map(S.agents.map((a) => [a.id, a]));
+        S.agents = live.map((a) => prev.get(a.id) || { id: a.id, name: a.name.toUpperCase().slice(0, 10), label: "live agent", hotUntil: 0, last: null, pos: {} });
         document.getElementById("floorNote").textContent =
           "Left: top-scored leaders, fills live from Hyperliquid. Middle: every live market trade. Right: live Echo Labs agents and their real fills.";
       }
@@ -492,7 +494,7 @@
       const followed = [];
       const quiet = new Set(); // followed leaders that are idle or failing checks
       try {
-        (await Echo.api("/agents")).filter((a) => a.status === "Live").forEach((a) => {
+        (await Echo.api("/agents")).filter((a) => a.status === "Live").sort((x, y) => y.id - x.id).forEach((a) => {
           (a.leaders || []).forEach((x) => { x = x.toLowerCase(); if (!followed.includes(x)) followed.push(x); });
           (a.leaderInfo || []).forEach((li) => { if (li.inactive || li.slipping) quiet.add(li.address.toLowerCase()); });
         });
@@ -519,6 +521,7 @@
       } catch (_) {}
       await Promise.all([...S.leaders.map(loadBook), seedTape(S.tapeLeaders)]);
       await checkRealAgents();
+      setInterval(checkRealAgents, 60000); // newly deployed agents show up without a reload
       connect();
       setInterval(() => S.leaders.forEach(loadBook), 60000);
     },
