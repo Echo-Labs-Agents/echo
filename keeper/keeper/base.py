@@ -24,6 +24,10 @@ BASE_CHAIN_ID = 8453
 BASE_NETWORKS = ("eip155:8453", "base")
 BASE_USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
 CCTP_BASE_DOMAIN = 6
+FALLBACK_RPCS = ["https://mainnet.base.org", "https://base-rpc.publicnode.com", "https://base.llamarpc.com",
+                 "https://1rpc.io/base"]
+RPC_HEADERS = {"Content-Type": "application/json", "Accept": "application/json",
+               "User-Agent": "Mozilla/5.0 (compatible; EchoLabs-keeper/1.0; +https://echolabs.app)"}
 BRIDGE_GAS_LIMIT = 200_000
 SEND_TO_EVM_TYPES = [
     {"name": "hyperliquidChain", "type": "string"},
@@ -118,13 +122,23 @@ class BaseRail:
         self.wait_s, self.poll_s = 90.0, 3.0
 
     def _http_rpc(self, method: str, params: list):
+        """Base JSON-RPC: the configured URL(s) first (comma-separated), then public fallbacks.
+        Public RPCs sit behind Cloudflare, which refuses Python's default user agent (403)."""
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
-        req = urllib.request.Request(self.rpc_url, data=body, headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=10) as r:
-            out = json.loads(r.read())
-        if out.get("error"):
-            raise RuntimeError(out["error"].get("message", "Base RPC error"))
-        return out["result"]
+        urls = [u.strip() for u in self.rpc_url.split(",") if u.strip()]
+        urls += [u for u in FALLBACK_RPCS if u not in urls]
+        errors = []
+        for url in urls:
+            try:
+                req = urllib.request.Request(url, data=body, headers=RPC_HEADERS)
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    out = json.loads(r.read())
+                if out.get("error"):
+                    raise RuntimeError(out["error"].get("message", "RPC error"))
+                return out["result"]
+            except Exception as e:  # noqa: BLE001 - try the next RPC
+                errors.append(f"{url.split('//')[-1]}: {e}")
+        raise RuntimeError("couldn't reach Base (" + "; ".join(errors) + ")")
 
     def usdc_balance(self, address: str) -> float:
         data = "0x70a08231" + address.lower().removeprefix("0x").rjust(64, "0")
