@@ -46,3 +46,13 @@ def test_unpriced_token_skipped_priced_token_counts():
     ups = [u(10, type="spotTransfer", user=DEPLOYER, destination=AGENT, token="PURR", amount="100"),
            u(11, type="spotTransfer", user=DEPLOYER, destination=AGENT, token="HYPE", amount="1", usdcValue="63.5")]
     assert [x[1] for x in inflows(ups, AGENT, {FUNDING})] == [63.5]
+
+
+def test_real_hyperevm_core_deposit_wallet_record():
+    # exact ledger entry from agent 1 after CoreDepositWallet.deposit on HyperEVM (Nov 28 2026)
+    ups = [{"time": 1795849152607, "delta": {"type": "internalTransfer", "usdc": "2.0", "user": FUNDING,
+                                              "destination": AGENT, "fee": "1.0"}},
+           {"time": 1795850784438, "delta": {"type": "send", "user": "0x6b9e773128f453f5c2c60935ee2de2cbc5390a24",
+                                              "destination": AGENT, "sourceDex": "spot", "destinationDex": "",
+                                              "token": "USDC", "amount": "25.2", "usdcValue": "25.2", "fee": "0.0"}}]
+    assert [(t, usd) for t, usd, _ in inflows(ups, AGENT, {FUNDING})] == [(1795850784438, 25.2)]
