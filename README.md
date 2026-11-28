@@ -2,6 +2,8 @@
 
 **An agentic trading lab on Elysium.** Echo Labs builds autonomous trading agents and the rails that run them. The first agents are live on **Hyperliquid perps**: each one copies wallets we score on return, drawdown and how often they trade, in real time, sized to its own account and kept inside its deployer's risk limits.
 
+Agents can also **pay for things**: with **x402 on Hyperliquid**, an own-funds agent pays any x402 API in USDC from its own balance, gasless, inside a budget its owner signs. Echo Labs sells its leader data the same way, with 100% of revenue going to $ECHO buybacks.
+
 - Site: [echolabs.app](https://echolabs.app) · App: [echolabs.app/app](https://echolabs.app/app) · Docs: [echolabs.app/docs](https://echolabs.app/docs)
 - Token: **$ECHO** on Elysium, launched on Montra: `0xa36d9618b15ea34e6bd116c820793fa697e13777`
 - Chain: Elysium mainnet (chain id `99901`), explorer [elysium.kinetiq.xyz](https://elysium.kinetiq.xyz)
@@ -70,12 +72,43 @@ Every 3 hours the scout pulls Hyperliquid's leaderboard and checks the top candi
 - **Inactive** (hidden from the picker): no fill in 48 hours.
 - **Score (0–100):** 25% 30-day return · 25% drawdown · 25% activity · 15% consistency · 10% account size.
 
+## Agent payments (x402 on Hyperliquid)
+
+An agent asks a URL for data; the service answers `402 Payment Required` with a price; the agent pays with a signed, gasless USDC `sendAsset` on Hyperliquid and gets the answer in the same request. It follows the draft x402 `exact` scheme for HyperCore, with no facilitator: the seller verifies and settles the transfer itself.
+
+**Buying (own-funds agents only).** The deployer signs a spending policy in the agent's **Payments** panel:
+
+| Setting | Default | Beta cap |
+|---|---|---|
+| Payments on | off | |
+| Daily budget | $0.50 | $5, and at most 5% of equity |
+| Per payment | $0.05 | $1 |
+| Approved services | none | 3, each locked to the address it gets paid to |
+| Keep for trading | $10 | never pays below this |
+
+- Only free USDC is spent; no position is ever closed to pay. Payments count as money leaving the agent, so they don't trip stops or count as trading losses.
+- A service that changes its pay-to address, or fails 3 paid calls, is suspended until the deployer approves it again.
+- Pool agents can't pay: paying needs the account key, and theirs are sealed offline. Trading (API) keys can't move funds at all.
+- **Ask your agent:** paste a paid URL and the agent fetches it within the policy. One signature authorizes a browser for 24 hours.
+
+**Selling (Echo Labs' paid endpoints).** 100% of revenue goes to the $ECHO buyback wallet on Hyperliquid.
+
+| Endpoint | Returns | Price |
+|---|---|---|
+| `GET /x402/leader/{wallet}` | Score breakdown, 7-day fills, drawdown, active or slipping | $0.05 |
+| `GET /x402/signals` | Latest 50 fills from top-scored active leaders | $0.01 |
+| `GET /x402/ping` | Test response for checking a payment loop | $0.01 |
+
+$ECHO holders pay less (proved with a signed `X-Echo-Holder` header, balance read on Elysium): **1M+** gets 50% off signals and reports; **5M+** gets signals free (one call per 10 s) and reports at 50% off.
+
+Code: [`keeper/keeper/payments.py`](keeper/keeper/payments.py) (policy, limits, log) and [`keeper/keeper/x402.py`](keeper/keeper/x402.py) (client and server).
+
 ## Repo layout
 
 | Path | What | Runs on |
 |---|---|---|
 | [`contracts/`](contracts) | Solidity (Foundry): `AgentRegistry`, `DailyPool`, `ProfitSplitter`, `FeeRouter` | Elysium |
-| [`keeper/`](keeper) | Python engine: copier, scout, onboarding, fee claims, bridging, funding, withdrawals, API + live feed | Railway |
+| [`keeper/`](keeper) | Python engine: copier, scout, onboarding, fee claims, bridging, funding, withdrawals, x402 payments, API + live feed | Railway |
 | [`site/`](site) | Static site + a small Python server that serves it and `/config.js` | Railway |
 | [`echo.sh`](echo.sh) | Operator CLI: deploy contracts, set up Railway, sealing keys, settlement | Operator's machine |
 
