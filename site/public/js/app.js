@@ -230,12 +230,12 @@
           flash(`Deployed as agent #${id}. Now sign once to set it to run on your own funds…`);
           try {
             await setMode(id, "own");
-            $("deployMsg").innerHTML = `Deployed agent #${id} on your own funds. It shows as “Setting up” until its Hyperliquid account is ready; then use <b>Fund</b> on its card to add USDC. <span class="muted">tx ${Echo.esc(hash)}</span>`;
+            $("deployMsg").innerHTML = `Deployed agent #${id} on your own funds. It shows as “Setting up” until its Hyperliquid account is ready; then use <b>Fund</b> on its card to add USDC. <span class="muted">tx ${Echo.esc(Echo.short(hash))}</span>`;
           } catch (e) {
-            $("deployMsg").innerHTML = `Deployed agent #${id}, but its funding isn't set yet (${Echo.esc(e.message || "not signed")}). Use <b>Use my own funds</b> on its card to finish. <span class="muted">tx ${Echo.esc(hash)}</span>`;
+            $("deployMsg").innerHTML = `Deployed agent #${id}, but its funding isn't set yet (${Echo.esc(e.message || "not signed")}). Use <b>Use my own funds</b> on its card to finish. <span class="muted">tx ${Echo.esc(Echo.short(hash))}</span>`;
           }
         } else {
-          $("deployMsg").innerHTML = `Deployed${id ? " agent #" + id : ""}. It shows as “Setting up” until its Hyperliquid account is created, then the daily pool starts funding it. <span class="muted">tx ${Echo.esc(hash)}</span>`;
+          $("deployMsg").innerHTML = `Deployed${id ? " agent #" + id : ""}. It shows as “Setting up” until its Hyperliquid account is created, then the daily pool starts funding it. <span class="muted">tx ${Echo.esc(Echo.short(hash))}</span>`;
         }
         $("deployMsg").className = "msg ok";
         setTimeout(() => { loadStatus(); loadAgents(); }, 4000);

@@ -23,6 +23,35 @@
                               site (Railway): echolabs.app
 ```
 
+## See it in action
+
+> Recorded from the real app against sample data (invented wallets and agents).
+
+**The floor:** scored leaders on the left, every market trade in the middle, live agents on the right. When a leader fills, the signal travels across and the agents echo it.
+
+![The floor](docs/media/floor.gif)
+
+**Live agents:** each wire lights up when that leader trades on Hyperliquid, and the agent's face lights up when it copies the trade. Positions and fills update in real time.
+
+![Live agent cards](docs/media/live-agents.gif)
+
+**Deploy an agent:** pick up to three scored leaders, a risk profile and how it's funded, then deploy with one transaction.
+
+![Deploying an agent](docs/media/deploy.gif)
+
+**Deployer tools:** set stops and limits, fund or withdraw an own-funds agent, and swap leaders, all from the agent's card.
+
+<table>
+<tr>
+<th>Controls</th><th>Fund &amp; withdraw</th><th>Change leaders</th>
+</tr>
+<tr>
+<td><img src="docs/media/controls.gif" alt="Setting stop loss, take profit, agent stop and size" width="260"></td>
+<td><img src="docs/media/fund-withdraw.gif" alt="Funding from Hyperliquid or HyperEVM, then withdrawing" width="260"></td>
+<td><img src="docs/media/change-leaders.gif" alt="Dropping an idle leader and adding an active one" width="260"></td>
+</tr>
+</table>
+
 ## How it works
 
 1. **Deploy an agent.** Anyone can deploy one from the app for a small HYPE fee: give it a name, pick 1–3 leader wallets from the scored list, a risk profile, and how it's funded.
