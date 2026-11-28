@@ -638,7 +638,7 @@
         return;
       }
       const seen = new Set();
-      list.sort((x, y) => x.id - y.id).forEach((src) => {
+      list.sort((x, y) => y.id - x.id).forEach((src) => { // newest first
         const acct = src.account && !/^0x0{40}$/i.test(src.account) ? src.account.toLowerCase() : null;
         let a = S.agents.get(src.id);
         if (!a) {
@@ -658,10 +658,11 @@
         seen.add(src.id);
       });
       for (const id of [...S.agents.keys()]) if (!seen.has(id)) S.agents.delete(id);
-      const ids = [...S.agents.keys()].join(",");
+      const order = [...S.agents.keys()].sort((x, y) => y - x); // newest first (Map keeps insertion order)
+      const ids = order.join(",");
       if (!container.dataset.bound) { container.addEventListener("click", onClick); container.dataset.bound = "1"; }
       if (container.dataset.ids !== ids) {
-        container.innerHTML = [...S.agents.values()].map(cardHtml).join("");
+        container.innerHTML = order.map((id) => cardHtml(S.agents.get(id))).join("");
         container.dataset.ids = ids;
         S.agents.forEach((a) => { a.panel = null; renderFund(a); });
       } else {
