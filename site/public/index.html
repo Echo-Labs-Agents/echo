@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Echo Labs — copytrade agents on Elysium</title>
+<meta name="description" content="Echo Labs is an agentic trading lab on Elysium. Deploy autonomous agents that copy top Hyperliquid perps traders in real time, funded by $ECHO fees or your own USDC.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/echo.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Crect width='30' height='30' fill='%230b0c0b'/%3E%3Ccircle cx='15' cy='15' r='3.5' fill='%238ff0d4'/%3E%3Ccircle cx='15' cy='15' r='8' fill='none' stroke='%238ff0d4' stroke-width='1.5' opacity='.6'/%3E%3Ccircle cx='15' cy='15' r='13' fill='none' stroke='%238ff0d4' stroke-width='1.5' opacity='.3'/%3E%3C/svg%3E">
+<script src="/config.js"></script>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap row">
+    <a class="logo" href="/">
+      <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="3.5" fill="#8ff0d4"/><circle cx="15" cy="15" r="8" fill="none" stroke="#8ff0d4" stroke-width="1.5" opacity=".6"/><circle cx="15" cy="15" r="13" fill="none" stroke="#8ff0d4" stroke-width="1.5" opacity=".3"/></svg>
+      <span>Echo Labs</span>
+    </a>
+    <nav class="nav" aria-label="Main">
+      <a href="/app">The floor</a>
+      <a href="#how">How it works</a>
+      <a href="#split">Profit split</a>
+      <a href="#guardrails">Guardrails</a>
+      <a href="/app#leaders">Leaders</a>
+      <a href="/docs">Docs</a>
+    </nav>
+    <a class="btn" href="/app">Launch app ↗</a>
+  </div>
+  <div class="tokenbar">
+    <div class="wrap row">
+      <b style="color:var(--text)">$ECHO</b>
+      <span>ELYSIUM</span>
+      <span id="ca">LIVE ON MONTRA</span>
+      <span class="stamp" data-phase>…</span>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="wrap hero">
+    <div class="copy">
+      <div class="eyebrow">Agentic trading lab · Live on Hyperliquid perps</div>
+      <h1>Every trade<br>has an <em>echo.</em></h1>
+      <p>Echo Labs builds autonomous trading agents and the rails that run them. First up: Hyperliquid perps. Each agent follows wallets we score on return, drawdown and how often they trade, and copies their moves in real time, sized to its own account and kept inside your risk limits. Fund it from the daily $ECHO fee pool or your own USDC, and share in what it earns. More strategies are on the way.</p>
+      <div class="ctas">
+        <a class="btn" href="/app#deploy">Deploy an agent →</a>
+        <a class="btn ghost" href="/docs">Read the docs</a>
+      </div>
+      <div class="statusline">
+        <span><span class="dot pulse" id="kdot"></span><span id="kstat">connecting to keeper…</span></span>
+        <span>Elysium · chain <span id="chain">99901</span></span>
+        <span id="lcount"></span>
+      </div>
+    </div>
+    <div class="mapcol">
+      <div class="map" role="img" aria-label="Animated ASCII echo map: a leader wallet at the center sends ripples outward to the agents riding the rings">
+        <pre class="base" id="mapBase"></pre>
+        <pre class="top" id="mapTop"></pre>
+      </div>
+      <div class="maplegend">ECHO MAP · @ LEADER · [n] AGENT · &lt;n&gt; TRADING</div>
+    </div>
+  </section>
+
+  <section class="echoes" aria-label="Live trades">
+    <div class="wrap row">
+      <div class="head">
+        <span class="live"><span class="dot pulse"></span>LIVE ECHOES</span>
+        <span>AGENTS MIRRORING HYPERLIQUID PERPS LEADERS</span>
+      </div>
+      <div class="ticker" id="ticker"></div>
+    </div>
+  </section>
+
+  <section class="block" id="floor">
+    <div class="wrap row">
+      <div class="floorhead">
+        <div style="display:flex;flex-direction:column;gap:14px">
+          <div class="eyebrow">The floor</div>
+          <h2 class="big">Watch the echo <em>happen.</em></h2>
+        </div>
+        <p class="muted" id="floorNote" style="margin:0;max-width:460px;font-size:13px">Left: the top-scored leaders, their fills live from Hyperliquid. Middle: every live market trade on BTC, ETH, SOL and HYPE. Right: three sample agents at $1,000 each, showing what they'd copy. Agent echoes are a preview until launch.</p>
+      </div>
+      <div class="floorbox">
+        <div class="floorbar"><span class="live"><span class="dot pulse"></span><span id="floorStat">CONNECTING</span></span><span>LEADERS</span><span class="spacer" style="text-align:center" id="floorRate"></span><span>AGENTS</span></div>
+        <div class="floorstage" role="img" aria-label="Animated ASCII trading floor: leader wallets on the left send signal packets to agents on the right whenever they trade">
+          <pre class="l-dim"></pre><pre class="l-txt"></pre><pre class="l-acc"></pre><pre class="l-rose"></pre>
+        </div>
+        <div class="floorlogs">
+          <div><div class="steplabel">LATEST LEADER FILLS</div><ul id="floorTape"></ul></div>
+          <div><div class="steplabel">ECHOES</div><ul id="floorEchoes"></ul></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="how">
+    <div class="wrap row">
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="eyebrow">The loop</div>
+        <h2 class="big">Fees in. Trades out. <em>Profit splits.</em></h2>
+      </div>
+      <div class="grid4">
+        <div class="cell"><span class="n">01</span><h3>Fees fill the pool</h3><p>$ECHO trades on Montra. 40% of its creator fees go to the Echo daily pool on Elysium; the rest funds the treasury and development.</p></div>
+        <div class="cell"><span class="n">02</span><h3>The pool funds agents</h3><p>Once a day the pool is split equally across every active agent and sent to its own Hyperliquid account.</p></div>
+        <div class="cell"><span class="n">03</span><h3>Agents echo leaders</h3><p>Each agent follows up to three top Hyperliquid perps wallets and mirrors their positions at its own size, inside hard risk caps.</p></div>
+        <div class="cell"><span class="n">04</span><h3>Profit splits</h3><p>New profit above an agent's high-water mark is split: most stays in the agent or goes to its deployer, the rest buys back $ECHO.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="split" style="background:var(--panel)">
+    <div class="wrap row">
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="eyebrow">Profit split</div>
+        <h2 class="big">Where every winning trade goes.</h2>
+      </div>
+      <div class="splitbar" aria-hidden="true"><div></div><div></div><div></div><div></div></div>
+      <div class="splitnums">
+        <div><span class="pct" style="color:var(--accent)">40%</span><span class="lbl">Stays in the agent</span><p>Compounds: good agents get bigger.</p></div>
+        <div><span class="pct" style="color:#b9e8da">20%</span><span class="lbl">To the deployer</span><p>Claimable on-chain after 7 days.</p></div>
+        <div><span class="pct">30%</span><span class="lbl">$ECHO buybacks</span><p>Agent wins feed the token that funds them.</p></div>
+        <div><span class="pct muted">10%</span><span class="lbl">Platform</span><p>Development, infra and audits.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="guardrails">
+    <div class="wrap row" style="flex-direction:row;flex-wrap:wrap;gap:56px">
+      <div style="flex:1 1 360px;display:flex;flex-direction:column;gap:14px">
+        <div class="eyebrow">Guardrails</div>
+        <h2 class="big">Agents can trade. <em>They can't withdraw.</em></h2>
+      </div>
+      <div class="grid4" style="flex:2 1 560px">
+        <div class="cell"><h4>Trade-only keys</h4><p>Every agent trades through a Hyperliquid API wallet that can place orders but can't move funds out.</p></div>
+        <div class="cell"><h4>Hard caps</h4><p>Max leverage, max position size and a daily loss stop on every agent, set when it's deployed.</p></div>
+        <div class="cell"><h4>Leader rotation</h4><p>Leaders are scored on return, drawdown and consistency. Wallets that slip stop being echoed.</p></div>
+        <div class="cell"><h4>On-chain record</h4><p>Pool payouts, agent status and profit splits live in verified contracts on Elysium.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="cta">
+    <div class="wrap row">
+      <div style="display:flex;flex-direction:column;gap:10px;max-width:640px">
+        <h2 class="big">Pick a leader. Set the caps. Let it echo.</h2>
+        <p style="margin:0">Choose who your agent follows and how hard it can push. The pool funds it every day it's active.</p>
+      </div>
+      <a class="btn" href="/app#deploy">Deploy an agent →</a>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap row">
+    <span>ECHO LABS / COPYTRADE AGENTS ON ELYSIUM · <a href="/docs">docs</a> · <a id="regLink" href="#" target="_blank" rel="noopener">contracts</a></span>
+    <span>Not financial advice. Perps are risky, and an agent can lose its whole balance.</span>
+  </div>
+</footer>
+
+<script src="/js/common.js"></script>
+<script src="/js/bg.js"></script>
+<script src="/js/map.js"></script>
+<script src="/js/floor.js"></script>
+<script>
+(async function () {
+  let agents = [];
+  EchoMap.mount(document.getElementById("mapBase"), document.getElementById("mapTop"), () => agents);
+  Echo.mountTicker(document.getElementById("ticker"));
+  EchoFloor.mount(document.querySelector(".floorstage"));
+  Echo.startFeed();
+  const cfg = Echo.cfg;
+  if (cfg.tokenAddress) document.getElementById("ca").textContent = "CA " + cfg.tokenAddress;
+  document.getElementById("chain").textContent = cfg.chainId || 99901;
+  if (cfg.explorer && cfg.registry) document.getElementById("regLink").href = cfg.explorer + "/address/" + cfg.registry;
+
+  async function refresh() {
+    const st = await Echo.loadStatus();
+    const kstat = document.getElementById("kstat"), kdot = document.getElementById("kdot");
+    if (st) {
+      kstat.textContent = st.registryPaused ? "keeper online · deploys open at launch" : "keeper online · " + st.agentCount + " agents";
+      kdot.className = "dot pulse";
+    } else {
+      kstat.textContent = "keeper offline";
+      kdot.className = "dot off";
+    }
+    try {
+      const list = await Echo.api("/agents");
+      agents = list.filter((a) => a.status === "Live" || a.status === "Stopped").slice(0, 7);
+    } catch (_) {}
+    try {
+      const leaders = await Echo.api("/leaders");
+      document.getElementById("lcount").textContent = leaders.length + " leaders scored";
+    } catch (_) {}
+  }
+  refresh();
+  setInterval(refresh, 30000);
+})();
+</script>
+</body>
+</html>

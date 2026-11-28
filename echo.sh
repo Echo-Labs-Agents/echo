@@ -1,0 +1,406 @@
+#!/usr/bin/env bash
+# Echo setup runner. Run from ~/dev/echo on your Mac.
+#
+#   ./echo.sh keys              fresh wallets + .env.<network> (asks for your RPC URL)
+#   ./echo.sh balances          HYPE balances on Elysium for every wallet
+#   ./echo.sh deploy            forge test, deploy the 4 contracts (paused), save their addresses
+#   ./echo.sh verify            verify the contracts on the Elysium explorer
+#   ./echo.sh keeper-setup      python venv + keeper deps + keeper unit tests
+#   ./echo.sh keeper-local      run the keeper on this Mac in DRY_RUN
+#   ./echo.sh railway           push the keeper to Railway (DRY_RUN) with its variables
+#   ./echo.sh keeper-deploy     redeploy the keeper code to Railway
+#   ./echo.sh site              create/deploy the echo-site service (the public website)
+#   ./echo.sh feeder            create the pool-feeder wallet (40% Montra fee slot) and push it to the keeper
+#   ./echo.sh bridge            turn on the automatic Elysium -> HyperEVM fast bridge (asks for your Enso API key)
+#   ./echo.sh seal-setup        one-time: turn on automatic agent setup (keys sealed to this Mac)
+#   ./echo.sh sync-keys         pull the account keys the keeper created (sealed) for settlement
+#   ./echo.sh new-agent <id>    give a deployed agent its own Hyperliquid account (+ trade-only API key)
+#   ./echo.sh evm-usdc <id>     move USDC that was sent to an agent on HyperEVM into its Hyperliquid perps
+#   ./echo.sh railway-keys      push agent API keys to Railway after new-agent
+#   ./echo.sh status            agents on-chain + what the keeper sees
+#   ./echo.sh settle-withdraw   move 60% of each agent's new profit to the funding wallet
+#   ./echo.sh settle-finalize <hype_wei>   split HYPE on Elysium across settlements (ProfitSplitter)
+#
+# Network: testnet by default. NETWORK=mainnet ./echo.sh <step> for mainnet.
+# Secrets live in .env.<network> and agents.<network>.json (chmod 600, gitignored). Never paste them into chat.
+
+set -euo pipefail
+NETWORK="${NETWORK:-testnet}"
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+ENV="$ROOT/.env.$NETWORK"
+
+case "$NETWORK" in
+  testnet) CHAIN_ID=99801; HL_TESTNET=true;  EXPLORER=https://testnet.elysium.kinetiq.xyz; DEFAULT_FEE=100000000000000000 ;;
+  mainnet) CHAIN_ID=99901; HL_TESTNET=false; EXPLORER=https://elysium.kinetiq.xyz;         DEFAULT_FEE=5000000000000000000 ;;
+  *) echo "NETWORK must be testnet or mainnet"; exit 1 ;;
+esac
+
+say()  { printf "\n\033[1;36m== %s\033[0m\n" "$*"; }
+die()  { printf "\033[1;31m%s\033[0m\n" "$*"; exit 1; }
+need() { command -v "$1" >/dev/null || die "missing '$1' ($2)"; }
+load() { [ -f "$ENV" ] || die "no $ENV yet: run ./echo.sh keys"; set -a; . "$ENV"; set +a; }
+
+setvar() {  # setvar KEY VALUE  -> writes/replaces KEY=VALUE in $ENV
+  python3 - "$ENV" "$1" "$2" <<'PY'
+import sys, re
+path, key, val = sys.argv[1:]
+lines = open(path).read().splitlines()
+out, done = [], False
+for l in lines:
+    if re.match(rf"^{re.escape(key)}=", l):
+        out.append(f"{key}={val}"); done = True
+    else:
+        out.append(l)
+if not done:
+    out.append(f"{key}={val}")
+open(path, "w").write("\n".join(out) + "\n")
+PY
+}
+
+newwallet() {  # prints "address key" (cast prints to stderr on newer Foundry, so capture both)
+  local out a k
+  out=$(cast wallet new 2>&1)
+  a=$(printf "%s\n" "$out" | awk '/Address:/{print $2}')
+  k=$(printf "%s\n" "$out" | awk '/Private key:/{print $3}')
+  [[ "$a" =~ ^0x[0-9a-fA-F]{40}$ && "$k" =~ ^0x[0-9a-fA-F]{64}$ ]] || die "could not read a new wallet from 'cast wallet new'"
+  echo "$a $k"
+}
+
+cmd_keys() {
+  need cast "install Foundry"
+  if [ -f "$ENV" ]; then
+    if grep -qE '^DEPLOYER_KEY=0x[0-9a-fA-F]{64}$' "$ENV"; then
+      die "$ENV already has wallets. Delete it yourself if you really want new ones."
+    fi
+    mv "$ENV" "$ENV.incomplete.$(date +%s)"   # earlier run that saved no keys
+  fi
+  read -r -p "Elysium $NETWORK RPC URL: " RPC
+  [ -n "$RPC" ] || die "RPC URL required"
+  got=$(cast chain-id --rpc-url "$RPC") || die "RPC not reachable"
+  [ "$got" = "$CHAIN_ID" ] || die "RPC is chain $got, expected $CHAIN_ID ($NETWORK)"
+
+  read -r -p "Dev wallet address (owner + gets 60% of fees). Blank = use the new deployer wallet: " DEVW
+
+  read -r DEP_A DEP_K <<<"$(newwallet)"
+  read -r OP_A  OP_K  <<<"$(newwallet)"
+  read -r FUN_A FUN_K <<<"$(newwallet)"
+  read -r BUY_A BUY_K <<<"$(newwallet)"
+  DEVW="${DEVW:-$DEP_A}"
+
+  umask 077
+  cat >"$ENV" <<EOF
+# Echo $NETWORK — generated $(date -u +%FT%TZ). SECRETS. Do not commit or share.
+NETWORK=$NETWORK
+ELYSIUM_RPC_URL=$RPC
+ELYSIUM_CHAIN_ID=$CHAIN_ID
+DEPLOYER_ADDRESS=$DEP_A
+DEPLOYER_KEY=$DEP_K
+DEV_WALLET=$DEVW
+OPERATOR=$OP_A
+OPERATOR_KEY=$OP_K
+FUNDING_WALLET=$FUN_A
+FUNDING_KEY=$FUN_K
+BUYBACK_WALLET=$BUY_A
+BUYBACK_KEY=$BUY_K
+DEPLOY_FEE_WEI=$DEFAULT_FEE
+HL_TESTNET=$HL_TESTNET
+ADMIN_TOKEN=
+KEEPER_URL=
+REGISTRY_ADDRESS=
+POOL_ADDRESS=
+ROUTER_ADDRESS=
+SPLITTER_ADDRESS=
+EOF
+  chmod 600 "$ENV"
+  say "Wrote $ENV"
+  echo "Fund these with $NETWORK HYPE on Elysium:"
+  echo "  deployer  $DEP_A   (gas for 4 deploys)"
+  echo "  operator  $OP_A   (keeper gas, small)"
+  [ "$NETWORK" = testnet ] && echo "Faucet: $EXPLORER/faucet   Bridge from HyperEVM testnet: $EXPLORER/bridge"
+  echo "Then: ./echo.sh balances && ./echo.sh deploy"
+}
+
+cmd_balances() {
+  need cast "install Foundry"; load
+  for w in DEPLOYER_ADDRESS DEV_WALLET OPERATOR FUNDING_WALLET BUYBACK_WALLET; do
+    printf "%-17s %s  %s HYPE\n" "$w" "${!w}" "$(cast balance "${!w}" --ether --rpc-url "$ELYSIUM_RPC_URL")"
+  done
+}
+
+cmd_deploy() {
+  need forge "install Foundry"; load
+  bal=$(cast balance "$DEPLOYER_ADDRESS" --rpc-url "$ELYSIUM_RPC_URL")
+  [ "$bal" != "0" ] || die "deployer $DEPLOYER_ADDRESS has no HYPE on $NETWORK"
+  cd "$ROOT/contracts"
+  say "forge test"
+  forge test
+  if [ "$NETWORK" = mainnet ]; then
+    echo "About to deploy to Elysium MAINNET from $DEPLOYER_ADDRESS. Owner after deploy: $DEV_WALLET. Contracts start paused."
+    read -r -p "Type DEPLOY to continue: " ok; [ "$ok" = DEPLOY ] || die "cancelled"
+  fi
+  say "Deploying to Elysium $NETWORK ($CHAIN_ID)"
+  forge script script/Deploy.s.sol --rpc-url "$ELYSIUM_RPC_URL" --broadcast --private-key "$DEPLOYER_KEY"
+  RUN="broadcast/Deploy.s.sol/$CHAIN_ID/run-latest.json"
+  [ -f "$RUN" ] || die "no $RUN: deploy did not broadcast"
+  eval "$(python3 - "$RUN" <<'PY'
+import json, sys
+names = {"AgentRegistry": "REGISTRY_ADDRESS", "DailyPool": "POOL_ADDRESS",
+         "FeeRouter": "ROUTER_ADDRESS", "ProfitSplitter": "SPLITTER_ADDRESS"}
+for tx in json.load(open(sys.argv[1]))["transactions"]:
+    if tx.get("transactionType") == "CREATE" and tx.get("contractName") in names:
+        print(f'{names[tx["contractName"]]}={tx["contractAddress"]}')
+PY
+)"
+  for k in REGISTRY_ADDRESS POOL_ADDRESS ROUTER_ADDRESS SPLITTER_ADDRESS; do
+    [ -n "${!k:-}" ] || die "could not read $k from $RUN"
+    setvar "$k" "${!k}"
+    echo "$k=${!k}   $EXPLORER/explorer/address/${!k}"
+  done
+  say "Saved addresses to $ENV. All four are PAUSED and owned by $DEV_WALLET."
+  echo "Next: ./echo.sh verify, then ./echo.sh keeper-setup"
+}
+
+cmd_verify() {
+  need forge "install Foundry"; load
+  cd "$ROOT/contracts"
+  V=(--verifier blockscout --verifier-url "$EXPLORER/api/" --chain "$CHAIN_ID" --watch)
+  forge verify-contract "$REGISTRY_ADDRESS" src/AgentRegistry.sol:AgentRegistry "${V[@]}" \
+    --constructor-args "$(cast abi-encode 'c(address,address,address,uint256)' "$DEPLOYER_ADDRESS" "$OPERATOR" "$DEV_WALLET" "$DEPLOY_FEE_WEI")"
+  forge verify-contract "$POOL_ADDRESS" src/DailyPool.sol:DailyPool "${V[@]}" \
+    --constructor-args "$(cast abi-encode 'c(address,address,address,address)' "$DEPLOYER_ADDRESS" "$OPERATOR" "$REGISTRY_ADDRESS" "$FUNDING_WALLET")"
+  forge verify-contract "$ROUTER_ADDRESS" src/FeeRouter.sol:FeeRouter "${V[@]}" \
+    --constructor-args "$(cast abi-encode 'c(address,address,address)' "$DEPLOYER_ADDRESS" "$POOL_ADDRESS" "$DEV_WALLET")"
+  forge verify-contract "$SPLITTER_ADDRESS" src/ProfitSplitter.sol:ProfitSplitter "${V[@]}" \
+    --constructor-args "$(cast abi-encode 'c(address,address,address,address,address)' "$DEPLOYER_ADDRESS" "$OPERATOR" "$REGISTRY_ADDRESS" "$BUYBACK_WALLET" "$DEV_WALLET")"
+}
+
+cmd_keeper_setup() {
+  cd "$ROOT/keeper"
+  [ -d .venv ] || python3 -m venv .venv
+  .venv/bin/pip install -q --upgrade pip
+  .venv/bin/pip install -q -r requirements.txt
+  say "keeper unit tests"
+  .venv/bin/python -m unittest discover tests
+}
+
+kpy() { load; cd "$ROOT/keeper"; [ -x .venv/bin/python ] || die "run ./echo.sh keeper-setup first"; DB_PATH="$ROOT/keeper/echo-$NETWORK.db" .venv/bin/python "$@"; }
+
+KEYSTORE="$ROOT/agents.$NETWORK.json"
+
+agent_keys_json() { AGENT_KEYSTORE="$KEYSTORE" kpy -m keeper.cli keys-json; }
+
+cli() {  # run a keeper CLI command with the local keystore + service URL
+  AGENT_KEYSTORE="$KEYSTORE" CLI_DB_PATH="$ROOT/keeper/echo-cli-$NETWORK.db" kpy -m keeper.cli "$@"
+}
+
+ensure_admin_token() {
+  load
+  if [ -z "${ADMIN_TOKEN:-}" ]; then
+    setvar ADMIN_TOKEN "$(python3 -c 'import secrets; print(secrets.token_hex(24))')"
+    load
+  fi
+}
+
+cmd_keeper_local() {
+  load
+  [ -n "${REGISTRY_ADDRESS:-}" ] || die "deploy first"
+  say "keeper on http://localhost:8080 (DRY_RUN: no orders, no transactions). Ctrl-C to stop."
+  HL_AGENT_KEYS="$(agent_keys_json)" DRY_RUN=true PORT=8080 kpy -m keeper.main
+}
+
+# Only these go to Railway. Agent account keys, deployer and buyback keys stay on this Mac.
+RAILWAY_VARS=(ELYSIUM_RPC_URL ELYSIUM_CHAIN_ID REGISTRY_ADDRESS POOL_ADDRESS ROUTER_ADDRESS SPLITTER_ADDRESS
+              OPERATOR_KEY FUNDING_KEY HL_TESTNET ADMIN_TOKEN)
+
+cmd_railway() {
+  need railway "brew install railway"; ensure_admin_token
+  for k in "${RAILWAY_VARS[@]}"; do [ -n "${!k:-}" ] || die "$k is empty in $ENV"; done
+  cd "$ROOT/keeper"
+  railway status >/dev/null 2>&1 || { say "Link a Railway project (pick 'Create new' -> name it echo-keeper)"; railway init; }
+  if ! railway variables >/dev/null 2>&1; then
+    say "Creating the echo-keeper service"
+    railway add --service echo-keeper || die "couldn't create the service: add an empty service named echo-keeper in the Railway dashboard, then rerun"
+    railway service echo-keeper >/dev/null 2>&1 || true
+    railway variables >/dev/null 2>&1 || die "service not linked: run 'railway service' in ~/dev/echo/keeper, pick echo-keeper, then rerun"
+  fi
+  args=()
+  for k in "${RAILWAY_VARS[@]}"; do args+=(--set "$k=${!k}"); done
+  args+=(--set "HL_AGENT_KEYS=$(agent_keys_json)" --set "DRY_RUN=true" --set "AUTO_FUND=true" --set "DB_PATH=/data/echo.db")
+  say "Setting variables (DRY_RUN=true)"
+  railway variables "${args[@]}" --skip-deploys >/dev/null
+  railway volume add --mount-path /data 2>/dev/null || echo "(volume: add one mounted at /data in the Railway dashboard if this didn't create it)"
+  say "Deploying"
+  railway up --detach
+  dom=$(railway domain 2>/dev/null | grep -Eo 'https://[^ ]+' | head -1 || true)
+  if [ -n "$dom" ]; then setvar KEEPER_URL "$dom"; echo "Keeper URL: $dom (saved as KEEPER_URL)"; fi
+  echo "Check \$KEEPER_URL/health, /agents, /leaders. Logs: railway logs"
+}
+
+cmd_railway_keys() {
+  need railway "brew install railway"; load
+  cd "$ROOT/keeper"
+  n=$(agent_keys_json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')
+  # Own-funds agents only: their account keys (can move funds) so the keeper can pay withdrawals.
+  # Pool agents' account keys never leave this Mac.
+  acct=$(cli account-keys-json) || die "couldn't read agent modes from the keeper (is KEEPER_URL set?)"
+  m=$(printf '%s' "$acct" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')
+  railway variables --set "HL_AGENT_KEYS=$(agent_keys_json)" --set "HL_ACCOUNT_KEYS=$acct" \
+    --set "BUYBACK_WALLET=${BUYBACK_WALLET:-}" --set "DEV_WALLET=${DEV_WALLET:-}" >/dev/null
+  say "Pushed $n agent API key(s) and $m own-funds account key(s) to Railway (redeploys the keeper)"
+}
+
+cmd_new_agent() {
+  load; [ -n "${1:-}" ] || die "usage: ./echo.sh new-agent <agent_id>"
+  cli new-agent "$1"
+  read -r -p "Go ahead for real? (yes/no) " ok; [ "$ok" = yes ] || die "cancelled"
+  cli new-agent "$1" --execute
+}
+
+cmd_keeper_deploy() { need railway "brew install railway"; load; cd "$ROOT/keeper"; railway up --detach; }
+
+cmd_site() {
+  need railway "brew install railway"; load
+  [ -n "${KEEPER_URL:-}" ] || die "KEEPER_URL is empty in $ENV: run ./echo.sh railway first"
+  cd "$ROOT/site"
+  if ! railway status >/dev/null 2>&1; then
+    say "Link this folder to your echo-keeper project (pick echo-keeper / production; skip or pick any service)"
+    railway link
+  fi
+  if ! railway service echo-site >/dev/null 2>&1; then
+    say "Creating the echo-site service (choose Empty Service, name echo-site, press Esc at variables)"
+    railway add --service echo-site || die "couldn't create echo-site: add an empty service named echo-site in the dashboard, then rerun"
+    railway service echo-site >/dev/null 2>&1 || true
+  fi
+  railway status 2>/dev/null | grep -q "echo-site" || die "this folder isn't linked to echo-site: run 'railway service' in ~/dev/echo/site and pick echo-site"
+  say "Setting site variables"
+  railway variables --set "KEEPER_URL=$KEEPER_URL" --set "REGISTRY_ADDRESS=$REGISTRY_ADDRESS" \
+    --set "ELYSIUM_CHAIN_ID=$ELYSIUM_CHAIN_ID" --set "EXPLORER_URL=$EXPLORER" \
+    --set "TOKEN_ADDRESS=${TOKEN_ADDRESS:-}" --skip-deploys >/dev/null
+  say "Deploying the site"
+  railway up --detach
+  dom=$(railway domain 2>/dev/null | grep -Eo 'https://[^ ]+' | head -1 || true)
+  [ -n "$dom" ] && { setvar SITE_URL "$dom"; echo "Site: $dom (saved as SITE_URL)"; }
+}
+
+cmd_feeder() {
+  need cast "install Foundry"; load
+  if [ -z "${FEEDER_ADDRESS:-}" ]; then
+    read -r FA FK <<<"$(newwallet)"
+    setvar FEEDER_ADDRESS "$FA"
+    setvar FEEDER_KEY "$FK"
+    load
+    say "Created the pool-feeder wallet"
+  fi
+  echo "Pool feeder: $FEEDER_ADDRESS"
+  echo "Put this address in Montra's 40% slot. The keeper forwards whatever it receives to the DailyPool."
+  if command -v railway >/dev/null && (cd "$ROOT/keeper" && railway status >/dev/null 2>&1); then
+    (cd "$ROOT/keeper" && railway variables --set "FEEDER_KEY=$FEEDER_KEY" >/dev/null) && echo "Pushed FEEDER_KEY to the keeper on Railway (it redeploys)."
+  fi
+}
+
+cmd_bridge() {
+  load
+  need railway "npm i -g @railway/cli"
+  if [ -z "${ENSO_API_KEY:-}" ]; then
+    printf "Enso API key (input hidden): "; read -rs EK; echo
+    [ -n "$EK" ] || die "no key entered"
+    setvar ENSO_API_KEY "$EK"; load
+  fi
+  cd "$ROOT/keeper"
+  railway variables --set "ENSO_API_KEY=$ENSO_API_KEY" --set "AUTO_BRIDGE=true" \
+    --set "BRIDGE_MAX_FEE_BPS=${BRIDGE_MAX_FEE_BPS:-100}" --set "BRIDGE_MIN_HYPE=${BRIDGE_MIN_HYPE:-0.1}" >/dev/null
+  say "Fast bridge on. The keeper redeploys; with DRY_RUN=true it only logs the quotes it would use."
+  echo "Also needed for hands-off funding: AUTO_CORE_DEPOSIT=true (after one small HyperEVM -> Hyperliquid test send)."
+}
+
+cmd_evm_usdc() {  # USDC sent to an agent's address on HyperEVM -> that agent's Hyperliquid perps
+  need cast "install Foundry"; load
+  local id="${1:-}"; [ -n "$id" ] || die "usage: ./echo.sh evm-usdc <agent id>"
+  local KS="$ROOT/agents.$NETWORK.json" EVM_RPC="${HYPEREVM_RPC_URL:-https://rpc.hyperliquid.xyz/evm}"
+  local USDC CDW
+  if [ "$NETWORK" = mainnet ]; then
+    USDC=0xb88339CB7199b77E23DB6E890353E22632Ba630f; CDW=0x6B9E773128f453f5c2C60935Ee2DE2CBc5390A24
+  else
+    USDC=0x2B3370eE501B4a559b57D449569354196457D8Ab; CDW=0x0B80659a4076E9E93C7DbE0f10675A16a3e5C206
+  fi
+  local ACC AK
+  ACC=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))[sys.argv[2]]['account'])" "$KS" "$id") || die "agent $id not in $KS"
+  AK=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))[sys.argv[2]]['account_key'])" "$KS" "$id")
+  local bal gas
+  bal=$(cast call "$USDC" "balanceOf(address)(uint256)" "$ACC" --rpc-url "$EVM_RPC" | awk '{print $1}')
+  gas=$(cast balance "$ACC" --rpc-url "$EVM_RPC")
+  echo "agent $id account $ACC on HyperEVM: $(python3 -c "print($bal/1e6)") USDC, $(cast from-wei "$gas") HYPE"
+  [ "$bal" -gt 0 ] || die "no USDC on HyperEVM for this agent"
+  [ "$gas" -ge 300000000000000 ] || die "needs ~0.002 HYPE on HyperEVM for gas: send it to $ACC (HyperEVM network), then rerun"
+  read -r -p "Deposit all of it into the agent's Hyperliquid perps? (yes/no) " ok
+  [ "$ok" = yes ] || die "cancelled"
+  cast send "$USDC" "approve(address,uint256)" "$CDW" "$bal" --private-key "$AK" --rpc-url "$EVM_RPC" >/dev/null && echo "approved"
+  cast send "$CDW" "deposit(uint256,uint32)" "$bal" 0 --private-key "$AK" --rpc-url "$EVM_RPC" | grep -E "^(status|transactionHash)"
+  say "Deposited. It shows up in the agent's perps balance within a few seconds."
+}
+
+SEAL="$ROOT/seal.$NETWORK.pem"
+
+cmd_seal_setup() {
+  # The keeper creates agents' keys itself. Their account keys (which can move funds) are sealed
+  # to a public key; the private half (seal.<network>.pem) never leaves this Mac.
+  need railway "brew install railway"; load
+  if [ ! -f "$SEAL" ]; then
+    kpy -c "
+from Crypto.PublicKey import RSA
+import os
+k = RSA.generate(3072)
+open('$SEAL', 'wb').write(k.export_key())
+os.chmod('$SEAL', 0o600)
+"
+    say "Created $SEAL (back it up somewhere safe; without it the keeper-made agents' keys can't be opened)"
+  fi
+  [ -n "${KEYSTORE_SECRET:-}" ] || { setvar KEYSTORE_SECRET "$(python3 -c 'import secrets; print(secrets.token_hex(32))')"; load; }
+  PUB=$(kpy -c "
+from Crypto.PublicKey import RSA
+import base64
+print(base64.b64encode(RSA.import_key(open('$SEAL').read()).publickey().export_key()).decode())")
+  setvar SEAL_PUBLIC_KEY "$PUB"; load
+  # real-crypto self test: seal with the public key, open with seal.pem; encrypt/decrypt with the secret
+  SEAL_FILE="$SEAL" kpy -c "
+import os
+from keeper.keystore import seal, unseal, enc, dec
+k = '0x' + os.urandom(32).hex()
+assert unseal(open(os.environ['SEAL_FILE']).read(), seal(os.environ['SEAL_PUBLIC_KEY'], k)) == k
+assert dec(os.environ['KEYSTORE_SECRET'], enc(os.environ['KEYSTORE_SECRET'], k)) == k
+print('crypto self-test ok')
+" || die "crypto self-test failed: nothing was pushed"
+  cd "$ROOT/keeper"
+  railway variables --set "KEYSTORE_SECRET=$KEYSTORE_SECRET" --set "SEAL_PUBLIC_KEY=$SEAL_PUBLIC_KEY" \
+    --set "AUTO_ONBOARD=true" --set "BUYBACK_WALLET=${BUYBACK_WALLET:-}" --set "DEV_WALLET=${DEV_WALLET:-}" >/dev/null
+  say "Automatic agent setup is on. New deploys go Live by themselves within a few minutes."
+}
+
+cmd_sync_keys() { load; SEAL_PRIVATE_KEY_FILE="$SEAL" cli sync-keys; }
+
+cmd_status() { load; cli status; }
+cmd_settle_withdraw() { load; SEAL_PRIVATE_KEY_FILE="$SEAL" cli sync-keys; cli settle-withdraw "$@"; }
+cmd_settle_finalize() { load; cli settle-finalize "$@"; }
+
+case "${1:-}" in
+  keys) cmd_keys ;;
+  balances) cmd_balances ;;
+  deploy) cmd_deploy ;;
+  verify) cmd_verify ;;
+  keeper-setup) cmd_keeper_setup ;;
+  keeper-local) cmd_keeper_local ;;
+  railway) cmd_railway ;;
+  railway-keys) cmd_railway_keys ;;
+  evm-usdc) shift; cmd_evm_usdc "$@" ;;
+  seal-setup) cmd_seal_setup ;;
+  sync-keys) cmd_sync_keys ;;
+  feeder) cmd_feeder ;;
+  bridge) cmd_bridge ;;
+  keeper-deploy) cmd_keeper_deploy ;;
+  site) cmd_site ;;
+  new-agent) shift; cmd_new_agent "$@" ;;
+  status) cmd_status ;;
+  settle-withdraw) shift; cmd_settle_withdraw "$@" ;;
+  settle-finalize) shift; cmd_settle_finalize "$@" ;;
+  *) sed -n '2,27p' "$0"; exit 1 ;;
+esac

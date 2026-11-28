@@ -1,0 +1,4 @@
+hyperliquid-python-sdk>=0.10.0
+web3>=6.15,<8
+eth-account>=0.10
+pycryptodome>=3.18

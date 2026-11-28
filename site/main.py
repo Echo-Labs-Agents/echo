@@ -1,0 +1,72 @@
+"""Echo Labs site: static files + /config.js built from env. Railpack runs main.py.
+
+Env:
+  KEEPER_URL        e.g. https://echo-keeper-production.up.railway.app
+  REGISTRY_ADDRESS  AgentRegistry on Elysium
+  ELYSIUM_CHAIN_ID  99901
+  EXPLORER_URL      https://elysium.kinetiq.xyz
+  TOKEN_ADDRESS     $ECHO contract once launched (optional)
+"""
+
+import json
+import os
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "public")
+
+CONFIG = {
+    "keeperUrl": os.environ.get("KEEPER_URL", "").rstrip("/"),
+    "registry": os.environ.get("REGISTRY_ADDRESS", ""),
+    "chainId": int(os.environ.get("ELYSIUM_CHAIN_ID", "99901")),
+    "explorer": os.environ.get("EXPLORER_URL", "https://elysium.kinetiq.xyz").rstrip("/"),
+    "tokenAddress": os.environ.get("TOKEN_ADDRESS", ""),
+}
+CONFIG_JS = ("window.ECHO_CONFIG = " + json.dumps(CONFIG) + ";\n").encode()
+
+ROUTES = {"/app": "/app.html", "/app/": "/app.html", "/docs": "/docs.html", "/docs/": "/docs.html"}
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def do_GET(self):  # noqa: N802
+        path = self.path.split("?")[0]
+        if path == "/config.js":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript; charset=utf-8")
+            self.send_header("Content-Length", str(len(CONFIG_JS)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(CONFIG_JS)
+            return
+        if path == "/health":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.end_headers()
+            self.wfile.write(b"ok")
+            return
+        if path in ROUTES:
+            self.path = ROUTES[path]
+        return super().do_GET()
+
+    def end_headers(self):
+        p = self.path.split("?")[0]
+        if p.startswith("/css/") or p.startswith("/js/"):
+            self.send_header("Cache-Control", "public, max-age=300")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        super().end_headers()
+
+    def log_message(self, fmt, *args):
+        pass
+
+
+def main():
+    port = int(os.environ.get("PORT", "8080"))
+    server = ThreadingHTTPServer(("0.0.0.0", port), partial(Handler, directory=ROOT))
+    server.daemon_threads = True
+    print(f"echo site on :{port} (keeper {CONFIG['keeperUrl'] or 'not set'})", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

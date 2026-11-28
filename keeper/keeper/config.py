@@ -1,0 +1,116 @@
+"""All settings come from environment variables (Railway variables in production)."""
+
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass, field
+
+
+def _req(name: str) -> str:
+    v = os.environ.get(name, "").strip()
+    if not v:
+        raise RuntimeError(f"missing env var {name}")
+    return v
+
+
+def _opt(name: str, default: str) -> str:
+    return os.environ.get(name, default).strip() or default
+
+
+def _bool(name: str, default: str) -> bool:
+    return _opt(name, default).lower() == "true"
+
+
+@dataclass(frozen=True)
+class Config:
+    # Elysium
+    elysium_rpc: str
+    chain_id: int
+    registry: str
+    pool: str
+    router: str
+    splitter: str
+    operator_key: str  # keeper's Elysium hot wallet (the contracts' `operator`), gas only
+
+    # Hyperliquid
+    hl_testnet: bool
+    # agent account address -> its API wallet key (trade-only). From the local keystore.
+    hl_agent_keys: dict[str, str] = field(default_factory=dict)
+    # own-funds agents only: account keys that can move funds, for automatic withdrawals
+    hl_account_keys: dict[str, str] = field(default_factory=dict)
+    keystore_secret: str = ""     # encrypts keys the keeper creates (automatic onboarding)
+    seal_public_key: str = ""     # account keys are sealed to this; the private half stays on your Mac
+    auto_onboard: bool = True
+    buyback_wallet: str = ""
+    dev_wallet: str = ""
+
+    # Funding (automatic swap + send). The funding wallet only ever holds ~one day's pool.
+    funding_key: str = ""
+    feeder_key: str = ""  # receives the 40% creator-fee split on Montra; keeper forwards it to DailyPool
+    montra_fee_contract: str = ""   # Montra contract the feeder claims its fee share from
+    montra_claim_secs: int = 21600
+    auto_fund: bool = True
+    auto_core_deposit: bool = False  # HyperEVM HYPE -> HyperCore spot; enable after a test send
+    hyperevm_rpc: str = "https://rpc.hyperliquid.xyz/evm"
+    fund_check_secs: int = 300
+    # Elysium -> HyperEVM fast bridge via Enso (replaces the manual daily bridge)
+    enso_api_key: str = ""
+    auto_bridge: bool = False
+    bridge_max_fee_bps: int = 100      # refuse routes costing more than 1%
+    bridge_min_hype: float = 0.1       # don't bother bridging less than this
+
+    # Service
+    db_path: str = "/data/echo.db"
+    port: int = 8080
+    reconcile_secs: int = 60
+    agent_sync_secs: int = 60
+    activity_flush_secs: int = 900
+    min_profit_usd: float = 25.0
+    slippage: float = 0.01
+    distribute_hour_utc: int = 0
+    admin_token: str = ""
+    dry_run: bool = True
+
+
+def load(require_chain: bool = True) -> Config:
+    get = _req if require_chain else (lambda n: _opt(n, ""))
+    return Config(
+        elysium_rpc=get("ELYSIUM_RPC_URL"),
+        chain_id=int(_opt("ELYSIUM_CHAIN_ID", "99901")),
+        registry=get("REGISTRY_ADDRESS"),
+        pool=get("POOL_ADDRESS"),
+        router=get("ROUTER_ADDRESS"),
+        splitter=get("SPLITTER_ADDRESS"),
+        operator_key=get("OPERATOR_KEY"),
+        hl_testnet=_bool("HL_TESTNET", "false"),
+        hl_agent_keys={k.lower(): v for k, v in json.loads(_opt("HL_AGENT_KEYS", "{}")).items()},
+        hl_account_keys={k.lower(): v for k, v in json.loads(_opt("HL_ACCOUNT_KEYS", "{}")).items()},
+        keystore_secret=_opt("KEYSTORE_SECRET", ""),
+        seal_public_key=_opt("SEAL_PUBLIC_KEY", ""),
+        auto_onboard=_bool("AUTO_ONBOARD", "true"),
+        buyback_wallet=_opt("BUYBACK_WALLET", ""),
+        dev_wallet=_opt("DEV_WALLET", ""),
+        funding_key=_opt("FUNDING_KEY", ""),
+        feeder_key=_opt("FEEDER_KEY", ""),
+        montra_fee_contract=_opt("MONTRA_FEE_CONTRACT", ""),
+        montra_claim_secs=int(_opt("MONTRA_CLAIM_SECS", "21600")),
+        auto_fund=_bool("AUTO_FUND", "true"),
+        auto_core_deposit=_bool("AUTO_CORE_DEPOSIT", "false"),
+        hyperevm_rpc=_opt("HYPEREVM_RPC_URL", "https://rpc.hyperliquid.xyz/evm"),
+        fund_check_secs=int(_opt("FUND_CHECK_SECS", "300")),
+        enso_api_key=_opt("ENSO_API_KEY", ""),
+        auto_bridge=_bool("AUTO_BRIDGE", "false"),
+        bridge_max_fee_bps=int(_opt("BRIDGE_MAX_FEE_BPS", "100")),
+        bridge_min_hype=float(_opt("BRIDGE_MIN_HYPE", "0.1")),
+        db_path=_opt("DB_PATH", "/data/echo.db"),
+        port=int(_opt("PORT", "8080")),
+        reconcile_secs=int(_opt("RECONCILE_SECS", "60")),
+        agent_sync_secs=int(_opt("AGENT_SYNC_SECS", "60")),
+        activity_flush_secs=int(_opt("ACTIVITY_FLUSH_SECS", "900")),
+        min_profit_usd=float(_opt("MIN_PROFIT_USD", "25")),
+        slippage=float(_opt("SLIPPAGE", "0.01")),
+        distribute_hour_utc=int(_opt("DISTRIBUTE_HOUR_UTC", "0")),
+        admin_token=_opt("ADMIN_TOKEN", ""),
+        dry_run=_bool("DRY_RUN", "true"),
+    )

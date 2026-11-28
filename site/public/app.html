@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Echo Labs — app</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/echo.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Crect width='30' height='30' fill='%230b0c0b'/%3E%3Ccircle cx='15' cy='15' r='3.5' fill='%238ff0d4'/%3E%3Ccircle cx='15' cy='15' r='8' fill='none' stroke='%238ff0d4' stroke-width='1.5' opacity='.6'/%3E%3Ccircle cx='15' cy='15' r='13' fill='none' stroke='%238ff0d4' stroke-width='1.5' opacity='.3'/%3E%3C/svg%3E">
+<script src="/config.js"></script>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap row" style="max-width:none">
+    <a class="logo" href="/">
+      <svg width="26" height="26" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="3.5" fill="#8ff0d4"/><circle cx="15" cy="15" r="8" fill="none" stroke="#8ff0d4" stroke-width="1.5" opacity=".6"/><circle cx="15" cy="15" r="13" fill="none" stroke="#8ff0d4" stroke-width="1.5" opacity=".3"/></svg>
+      <span style="font-size:26px">Echo Labs</span>
+    </a>
+    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:14px;font-size:12px" class="muted">
+      <span class="stamp" data-phase>…</span>
+      <button class="btn ghost" id="connect" type="button">Connect wallet</button>
+    </div>
+  </div>
+</header>
+
+<section class="echoes" aria-label="Live trades">
+  <div class="wrap row" style="max-width:none;flex-direction:row;flex-wrap:wrap;align-items:center;gap:16px;padding-top:12px;padding-bottom:12px">
+    <div class="head" style="flex-direction:column;align-items:flex-start;gap:4px"><span class="live"><span class="dot pulse"></span>LIVE ECHOES</span></div>
+    <div class="ticker" id="ticker" style="flex:1 1 400px;min-width:0"></div>
+  </div>
+</section>
+
+<div class="app">
+  <nav class="side" aria-label="App">
+    <a href="#overview" class="on">Overview</a>
+    <a href="#agents">Agents</a>
+    <a href="#deploy">Deploy</a>
+    <a href="#leaders">Leaders</a>
+    <a href="/docs">Docs</a>
+    <a href="/">Home</a>
+  </nav>
+
+  <main class="main">
+    <section id="overview" style="display:flex;flex-direction:column;gap:20px">
+      <h1>Overview</h1>
+      <div class="banner warn" id="pausedBanner" hidden>Pre-launch: the contracts are paused until $ECHO launches on Montra. You can browse leaders now; deploys open at launch.</div>
+      <div class="stats">
+        <div class="stat"><span class="k">DAILY POOL</span><span class="v" id="sPool">—</span><span class="s">HYPE waiting for today's payout</span></div>
+        <div class="stat"><span class="k">ACTIVE AGENTS</span><span class="v" id="sActive">—</span><span class="s" id="sPer">share per agent: —</span></div>
+        <div class="stat"><span class="k">AGENTS DEPLOYED</span><span class="v" id="sCount">—</span><span class="s">on the registry</span></div>
+        <div class="stat"><span class="k">DEPLOY FEE</span><span class="v" id="sFee">—</span><span class="s">HYPE, one-time</span></div>
+      </div>
+    </section>
+
+    <section id="agents" style="display:flex;flex-direction:column;gap:16px">
+      <h2>Agents</h2>
+      <p class="muted" style="margin:-6px 0 0;font-size:13px">Live: each wire lights up when that leader trades on Hyperliquid, and the agent's face lights up when it echoes the trade.</p>
+      <div class="agentgrid" id="agentCards"><div class="empty">Loading…</div></div>
+    </section>
+
+    <section id="deploy" style="display:flex;flex-direction:column;gap:22px;border-top:1px solid var(--line);padding-top:32px">
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <h2>Deploy an agent</h2>
+        <p class="muted" style="margin:0">Pick up to three leaders, a risk profile, and how it's funded: by the daily pool from $ECHO fees, or by your own USDC.</p>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:10px" id="leaders">
+        <span class="steplabel">1 · LEADERS TO ECHO (PICK UP TO 3) · TOP WALLETS BY SCORE</span>
+        <div class="pick" id="leaderCards"><span class="muted">Loading leaders…</span></div>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
+          <label class="field" style="flex:1 1 360px">OR PASTE ANY HYPERLIQUID WALLET
+            <input id="customLeader" type="text" placeholder="0x…" autocomplete="off" spellcheck="false">
+          </label>
+          <button class="btn ghost" type="button" id="addLeader">Add</button>
+        </div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <span class="steplabel">2 · RISK PROFILE</span>
+        <div class="pick" id="riskCards"></div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <span class="steplabel">3 · HOW IT'S FUNDED · CAN'T BE CHANGED AFTER DEPLOYING</span>
+        <div class="pick" id="fundCards"></div>
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:16px">
+        <label class="field" style="flex:1 1 260px">4 · NAME (1–32 CHARACTERS)
+          <input id="agentName" type="text" maxlength="32" placeholder="e.g. ORACLE-07" autocomplete="off">
+        </label>
+        <button class="btn" type="button" id="deployBtn" disabled style="min-height:48px;padding:0 28px">Deploy agent →</button>
+      </div>
+      <div class="msg" id="summary"></div>
+      <div class="msg" id="deployMsg" role="status"></div>
+    </section>
+  </main>
+</div>
+
+<footer>
+  <div class="wrap row" style="max-width:none">
+    <span>ECHO LABS · <a href="/docs">docs</a> · <a id="regLink" href="#" target="_blank" rel="noopener">AgentRegistry on Elysium</a></span>
+    <span>Not financial advice. Perps are risky, and an agent can lose its whole balance.</span>
+  </div>
+</footer>
+
+<script src="/js/common.js"></script>
+<script src="/js/bg.js"></script>
+<script src="/js/wallet.js"></script>
+<script src="/js/agents.js"></script>
+<script src="/js/app.js"></script>
+</body>
+</html>

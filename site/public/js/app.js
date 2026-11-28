@@ -1,0 +1,266 @@
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const cfg = Echo.cfg;
+  const RISKS = [
+    { id: 0, label: "Conservative", caps: "2x max · 5% per position · 3% daily stop" },
+    { id: 1, label: "Balanced", caps: "5x max · 10% per position · 6% daily stop" },
+    { id: 2, label: "Degen", caps: "10x max · 20% per position · 12% daily stop" },
+  ];
+  const state = { leaders: [], picked: [], risk: 1, mode: "pool", status: null };
+  const MODES = [
+    { id: "pool", label: "Daily pool (fees)", lines: ["Funded every day from $ECHO creator fees. Nothing else to put in.",
+      "Profit: 40% stays in the agent · 20% to you · 30% buybacks · 10% dev", "Pool money can't be withdrawn"] },
+    { id: "own", label: "My own funds", lines: ["Runs only on USDC you add from your Hyperliquid balance. No pool money.",
+      "Profit: you keep 80% · 10% buybacks · 10% dev", "Withdraw any time to your own Hyperliquid account"] },
+  ];
+  const DEPLOYED_TOPIC = "0x1a53901dd4c1833b4f92463ba3ca4866a120b24f9115aa58305fd78d54426753"; // AgentDeployed
+
+  Echo.mountTicker($("ticker"));
+  Echo.startFeed();
+  if (cfg.explorer && cfg.registry) $("regLink").href = cfg.explorer + "/address/" + cfg.registry;
+
+  // ------------------------------------------------------------ side nav highlight
+  const links = document.querySelectorAll(".side a[href^='#']");
+  function onScroll() {
+    let cur = "overview";
+    ["overview", "agents", "deploy", "leaders"].forEach((id) => {
+      const el = $(id);
+      if (el && el.getBoundingClientRect().top < 140) cur = id;
+    });
+    links.forEach((a) => a.classList.toggle("on", a.getAttribute("href") === "#" + cur));
+  }
+  document.addEventListener("scroll", onScroll, { passive: true });
+
+  // ------------------------------------------------------------ status + agents
+  async function loadStatus() {
+    const st = (state.status = await Echo.loadStatus());
+    if (!st) {
+      $("deployMsg").textContent = "Can't reach the keeper right now.";
+      $("deployMsg").className = "msg err";
+      return;
+    }
+    $("pausedBanner").hidden = !st.registryPaused;
+    $("sPool").textContent = Echo.hype(st.poolBalanceWei, 4);
+    $("sActive").textContent = st.poolActiveAgents;
+    $("sPer").textContent = "share per agent: " + (st.poolActiveAgents ? Echo.hype(st.poolPerAgentWei, 4) + " HYPE" : "—");
+    $("sCount").textContent = st.agentCount;
+    $("sFee").textContent = Echo.hype(st.deployFeeWei, 4);
+    updateButton();
+  }
+
+  async function loadAgents() {
+    let list = [];
+    try {
+      list = await Echo.api("/agents");
+    } catch (_) {}
+    const empty = "No agents yet. " + (state.status && state.status.registryPaused ? "Deploys open at launch." : "Be the first.");
+    EchoAgents.update(list, $("agentCards"), empty);
+  }
+
+  // ------------------------------------------------------------ leaders + risk pickers
+  async function loadLeaders() {
+    try {
+      state.leaders = await Echo.api("/leaders");
+    } catch (_) {
+      state.leaders = [];
+    }
+    renderLeaders();
+  }
+
+  function pct(x) {
+    return x == null ? "—" : (x * 100).toFixed(x < 0.1 ? 1 : 0) + "%";
+  }
+
+  function lastTrade(l) {
+    if (!l.lastFillMs) return "";
+    const h = (Date.now() - l.lastFillMs) / 3600000;
+    const when = h < 1 ? Math.max(1, Math.round(h * 60)) + "m" : h < 48 ? Math.round(h) + "h" : Math.round(h / 24) + "d";
+    return `last trade ${when} ago` + (l.fills7d != null ? ` · ${l.fills7d} trades/7d` : "");
+  }
+
+  function renderLeaders() {
+    const box = $("leaderCards");
+    state.leaderLimit = state.leaderLimit || 24;
+    const shown = state.leaders.slice(0, state.leaderLimit);
+    const known = new Set(shown.map((l) => l.address));
+    const extra = state.picked.filter((a) => !known.has(a)).map((a) =>
+      state.leaders.find((l) => l.address === a) || { address: a, custom: true });
+    const all = [...shown, ...extra];
+    if (!all.length) {
+      box.innerHTML = `<span class="muted">No scored leaders yet. Paste a wallet below.</span>`;
+      return;
+    }
+    box.innerHTML = all
+      .map((l) => {
+        const on = state.picked.includes(l.address);
+        const body = l.custom
+          ? `<span class="m">your pick · not scored yet</span>`
+          : `<span class="big">${l.roi30d != null ? "+" + pct(l.roi30d) : "—"}</span>
+             <span class="m">30D · max DD ${pct(l.maxDrawdown30d)} · score ${l.score} · ${Echo.usd(l.accountValue).replace(/\.\d+$/, "")}</span>
+             ${lastTrade(l) ? `<span class="m" style="color:var(--accent)">${lastTrade(l)}</span>` : ""}`;
+        return `<button type="button" class="card" aria-pressed="${on}" data-addr="${l.address}">
+          <span class="t"><span>${Echo.short(l.address)}${l.name ? " · " + Echo.esc(l.name) : ""}</span><span style="color:var(--accent)">${on ? "● ECHOING" : ""}</span></span>
+          ${body}</button>`;
+      })
+      .join("")
+      + (state.leaders.length > state.leaderLimit
+        ? `<button type="button" class="btn ghost" id="moreLeaders" style="flex:1 1 100%">Show more leaders (${state.leaders.length - state.leaderLimit} more)</button>` : "");
+    box.querySelectorAll(".card").forEach((b) => b.addEventListener("click", () => toggleLeader(b.dataset.addr)));
+    const more = document.getElementById("moreLeaders");
+    if (more) more.addEventListener("click", () => { state.leaderLimit += 24; renderLeaders(); });
+    updateButton();
+  }
+
+  function toggleLeader(addr) {
+    addr = addr.toLowerCase();
+    const i = state.picked.indexOf(addr);
+    if (i >= 0) state.picked.splice(i, 1);
+    else if (state.picked.length < 3) state.picked.push(addr);
+    else return flash("You can echo up to 3 leaders.", true);
+    renderLeaders();
+  }
+
+  $("addLeader").addEventListener("click", () => {
+    const v = $("customLeader").value.trim();
+    if (!EchoWallet.isAddress(v)) return flash("That doesn't look like a wallet address.", true);
+    $("customLeader").value = "";
+    if (!state.picked.includes(v.toLowerCase())) toggleLeader(v);
+  });
+
+  function renderRisks() {
+    $("riskCards").innerHTML = RISKS.map(
+      (r) => `<button type="button" class="card" aria-pressed="${state.risk === r.id}" data-r="${r.id}" style="flex:1 1 200px">
+        <span class="t"><span style="letter-spacing:.06em;text-transform:uppercase">${r.label}</span></span><span class="m">${r.caps}</span></button>`
+    ).join("");
+    $("riskCards").querySelectorAll(".card").forEach((b) =>
+      b.addEventListener("click", () => {
+        state.risk = Number(b.dataset.r);
+        renderRisks();
+        updateButton();
+      })
+    );
+  }
+
+  function renderModes() {
+    $("fundCards").innerHTML = MODES.map(
+      (m) => `<button type="button" class="card" aria-pressed="${state.mode === m.id}" data-m="${m.id}" style="flex:1 1 280px">
+        <span class="t"><span style="letter-spacing:.06em;text-transform:uppercase">${m.label}</span></span>
+        ${m.lines.map((l) => `<span class="m">${l}</span>`).join("")}</button>`
+    ).join("");
+    $("fundCards").querySelectorAll(".card").forEach((b) =>
+      b.addEventListener("click", () => { state.mode = b.dataset.m; renderModes(); updateButton(); })
+    );
+  }
+
+  // Sign the agent's funding mode (own funds) right after deploying; the keeper locks it in.
+  async function setMode(agentId, mode) {
+    const time = Date.now();
+    const label = mode === "own" ? "my own funds" : "the daily pool (fees)";
+    const signature = await EchoWallet.signText(`Echo Labs: fund agent #${agentId} with ${label}\n\nTime: ${time}`);
+    const r = await fetch((Echo.cfg.keeperUrl || "").replace(/\/$/, "") + "/agents/mode", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agentId, mode, time, signature }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) throw new Error(j.error || "The keeper didn't accept the funding choice");
+  }
+  window.EchoSetMode = setMode;
+
+  function deployedId(receipt) {
+    const log = (receipt.logs || []).find((l) => (l.topics || [])[0] === DEPLOYED_TOPIC
+      && (l.address || "").toLowerCase() === String(state.status.registry || "").toLowerCase());
+    return log ? Number(BigInt(log.topics[1])) : null;
+  }
+
+  // ------------------------------------------------------------ deploy
+  function flash(text, err) {
+    $("deployMsg").textContent = text;
+    $("deployMsg").className = "msg" + (err ? " err" : "");
+  }
+
+  function updateButton() {
+    const st = state.status;
+    const name = $("agentName").value.trim();
+    const btn = $("deployBtn");
+    const ready = st && !st.registryPaused && state.picked.length > 0 && name.length > 0;
+    btn.disabled = !ready;
+    if (st && st.registryPaused) btn.textContent = "Opens at launch";
+    else if (!EchoWallet.account) btn.textContent = "Connect & deploy →";
+    else btn.textContent = `Deploy for ${Echo.hype(st ? st.deployFeeWei : 0, 4)} HYPE →`;
+    const risk = RISKS[state.risk];
+    $("summary").textContent = state.picked.length
+      ? `${(name || "Your agent").toUpperCase()} will echo ${state.picked.map(Echo.short).join(", ")} · ${risk.label} (${risk.caps})`
+      : "Pick at least one leader.";
+  }
+  $("agentName").addEventListener("input", updateButton);
+
+  async function connect() {
+    try {
+      const a = await EchoWallet.connect();
+      $("connect").textContent = Echo.short(a);
+      updateButton();
+      return a;
+    } catch (e) {
+      flash(e.message || String(e), true);
+      return null;
+    }
+  }
+  $("connect").addEventListener("click", connect);
+  document.addEventListener("echo:wallet", () => {
+    $("connect").textContent = EchoWallet.account ? Echo.short(EchoWallet.account) : "Connect wallet";
+    updateButton();
+  });
+
+  $("deployBtn").addEventListener("click", async () => {
+    const st = state.status;
+    if (!st || st.registryPaused) return;
+    if (!EchoWallet.account && !(await connect())) return;
+    const name = $("agentName").value.trim();
+    try {
+      flash("Confirm in your wallet…");
+      const hash = await EchoWallet.deploy({
+        registry: st.registry, chainId: st.chainId, feeWei: st.deployFeeWei,
+        name, leaders: state.picked, risk: state.risk,
+      });
+      flash("Sent. Waiting for Elysium to confirm…");
+      const r = await EchoWallet.waitReceipt(hash);
+      if (r && r.status === "0x1") {
+        const id = deployedId(r);
+        if (state.mode === "own" && id) {
+          flash(`Deployed as agent #${id}. Now sign once to set it to run on your own funds…`);
+          try {
+            await setMode(id, "own");
+            $("deployMsg").innerHTML = `Deployed agent #${id} on your own funds. It shows as “Setting up” until its Hyperliquid account is ready; then use <b>Fund</b> on its card to add USDC. <span class="muted">tx ${Echo.esc(hash)}</span>`;
+          } catch (e) {
+            $("deployMsg").innerHTML = `Deployed agent #${id}, but its funding isn't set yet (${Echo.esc(e.message || "not signed")}). Use <b>Use my own funds</b> on its card to finish. <span class="muted">tx ${Echo.esc(hash)}</span>`;
+          }
+        } else {
+          $("deployMsg").innerHTML = `Deployed${id ? " agent #" + id : ""}. It shows as “Setting up” until its Hyperliquid account is created, then the daily pool starts funding it. <span class="muted">tx ${Echo.esc(hash)}</span>`;
+        }
+        $("deployMsg").className = "msg ok";
+        setTimeout(() => { loadStatus(); loadAgents(); }, 4000);
+      } else if (r) {
+        flash("The transaction reverted. Nothing was charged except gas.", true);
+      } else {
+        flash("Still pending. Check your wallet's activity: tx " + hash, true);
+      }
+    } catch (e) {
+      flash(e && e.code === 4001 ? "Cancelled in wallet." : (e.message || String(e)), true);
+    }
+  });
+
+  // ------------------------------------------------------------ boot
+  renderRisks();
+  renderModes();
+  loadStatus().then(loadAgents);
+  loadLeaders();
+  setInterval(() => { loadStatus(); loadAgents(); }, 30000);
+  if (window.ethereum) {
+    window.ethereum.request({ method: "eth_accounts" }).then((a) => {
+      if (a && a[0]) {
+        EchoWallet.account = a[0];
+        document.dispatchEvent(new CustomEvent("echo:wallet"));
+      }
+    }).catch(() => {});
+  }
+})();

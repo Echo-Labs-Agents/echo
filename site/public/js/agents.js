@@ -1,0 +1,680 @@
+// Live agent cards for the app page. Each card shows:
+//   - the agent's ASCII face (blinks idle, lights up when it trades)
+//   - a wire per leader: a slow signal always flowing, a bright packet when that leader fills
+//     (straight from Hyperliquid's websocket), arriving at the agent
+//   - the agent's own fills from the keeper feed, its open positions with live PnL
+//   - a plain-English line saying what it's doing, or why it's idle (e.g. too small to trade)
+(function () {
+  const HL_INFO = "https://api.hyperliquid.xyz/info";
+  const HL_WS = "wss://api.hyperliquid.xyz/ws";
+  const MIN_ORDER = 10;
+  const TRACK = 22;
+  const RISK = ["Conservative", "Balanced", "Degen"];
+  const SPIN = ["|", "/", "-", "\\"];
+
+  const S = { agents: new Map(), leaders: new Map(), ws: null, wsLeaders: new Set(), mids: {} };
+  const esc = (s) => Echo.esc(String(s));
+  const money = (x) => (x < 0 ? "−" : "") + "$" + Math.abs(x).toLocaleString(undefined, { maximumFractionDigits: x >= 100 || x <= -100 ? 0 : 2 });
+
+  async function info(body) {
+    const r = await fetch(HL_INFO, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error("info " + r.status);
+    return r.json();
+  }
+
+  // ------------------------------------------------------------ data
+  async function loadBook(a) {
+    if (!a.account) return;
+    try {
+      const s = await info({ type: "clearinghouseState", user: a.account });
+      a.av = Number(s.marginSummary.accountValue) || 0;
+      a.positions = (s.assetPositions || [])
+        .map((p) => p.position)
+        .filter((p) => Number(p.szi))
+        .map((p) => ({ coin: p.coin, szi: Number(p.szi), value: Number(p.positionValue), upnl: Number(p.unrealizedPnl), lev: p.leverage && p.leverage.value }));
+    } catch (_) {}
+  }
+
+  function connectWs() {
+    if (S.ws && S.ws.readyState <= 1) return;
+    const ws = (S.ws = new WebSocket(HL_WS));
+    S.wsLeaders = new Set();
+    ws.onopen = () => subscribeLeaders();
+    ws.onmessage = (m) => {
+      let msg;
+      try { msg = JSON.parse(m.data); } catch (_) { return; }
+      if (msg.channel !== "userFills" || !msg.data || msg.data.isSnapshot) return;
+      const user = (msg.data.user || "").toLowerCase();
+      (msg.data.fills || []).forEach((f) => leaderFill(user, f));
+    };
+    ws.onclose = () => setTimeout(connectWs, 3000);
+    ws.onerror = () => ws.close();
+  }
+  setInterval(() => { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify({ method: "ping" })); }, 30000);
+
+  function subscribeLeaders() {
+    if (!S.ws || S.ws.readyState !== 1) return;
+    for (const l of S.leaders.keys()) {
+      if (S.wsLeaders.has(l)) continue;
+      S.ws.send(JSON.stringify({ method: "subscribe", subscription: { type: "userFills", user: l } }));
+      S.wsLeaders.add(l);
+    }
+  }
+
+  function leaderFill(leader, f) {
+    const now = Date.now();
+    const buy = f.side === "B";
+    for (const a of S.agents.values()) {
+      const i = a.leaders.indexOf(leader);
+      if (i < 0) continue;
+      a.packets.push({ lane: i, t0: now, dur: 1300, buy, label: `${buy ? "B" : "S"} ${f.coin}` });
+      a.lastLeaderMove = { leader, coin: f.coin, buy, t: now };
+    }
+  }
+
+  function agentFill(ev) {
+    const a = S.agents.get(ev.agentId);
+    if (!a) return;
+    a.hotUntil = Date.now() + 2200;
+    a.fills.unshift(ev);
+    a.fills = a.fills.slice(0, 4);
+    const card = document.getElementById("acard-" + a.id);
+    if (card) { card.classList.remove("flash"); void card.offsetWidth; card.classList.add("flash"); }
+    setTimeout(() => loadBook(a), 1500);
+  }
+
+  // ------------------------------------------------------------ what is it doing?
+  function stateLine(a) {
+    const now = Date.now();
+    if (a.status === "Pending") return { text: `${SPIN[Math.floor(Echo.tick / 3) % 4]} Setting up its Hyperliquid account: usually a few minutes`, cls: "muted" };
+    if (a.status === "Stopped") return { text: "Daily stop hit: sitting out until the next UTC day", cls: "rose" };
+    if (a.status === "Retired") return { text: "Retired by its deployer", cls: "muted" };
+    const c = a.controls || {};
+    if (c.paused) {
+      if (c.pausedReason === "drawdown stop") return { text: `Paused: agent stop hit (down ${c.maxDrawdownPct}% from its peak). Its deployer can resume it.`, cls: "rose" };
+      if (c.pausedReason === "profit target") return { text: `Paused: profit target hit (up ${c.takeProfitPct}%). Its deployer can resume it.`, cls: "accent" };
+      return { text: "Paused by its deployer: not copying, no open positions", cls: "muted" };
+    }
+    if (now < a.hotUntil && a.fills[0]) {
+      const f = a.fills[0];
+      return { text: `Echoing: ${f.side} ${f.coin} ${money(Number(f.notional) || 0)}`, cls: f.side === "SHORT" ? "rose" : "accent" };
+    }
+    const eq = a.av != null ? a.av : a.equity || 0;
+    if (a.caps) {
+      const frac = (a.caps.maxPositionBps / 10000) * a.caps.maxLeverage;
+      const cap = eq * frac;
+      if (cap < MIN_ORDER) {
+        const need = Math.ceil(MIN_ORDER / frac / 5) * 5;
+        return { text: `Too small to trade: max ${money(cap)} per coin, orders need $${MIN_ORDER}. Needs about $${need} to start.`
+          + (a.mode === "own" ? " Use Fund to add USDC." : " It stays in the daily pool until the pool funds it."), cls: "warn" };
+      }
+    }
+    const idle = (a.leaderInfo || []).filter((x) => x.inactive);
+    if (idle.length && idle.length === a.leaders.length && !(a.positions || []).length) {
+      return { text: `Its leader${idle.length > 1 ? "s haven't" : " hasn't"} traded in ${idleFor(Math.max(...idle.map((x) => x.lastFillMs || 0)))}, so it has nothing to copy. Its deployer can switch leaders.`, cls: "warn" };
+    }
+    if (a.lastLeaderMove && now - a.lastLeaderMove.t < 4000) {
+      return { text: `${Echo.short(a.lastLeaderMove.leader)} ${a.lastLeaderMove.buy ? "bought" : "sold"} ${a.lastLeaderMove.coin}: sizing the echo`, cls: "accent" };
+    }
+    const spin = SPIN[Math.floor(Echo.tick / 3) % 4];
+    const n = a.leaders.length;
+    return { text: `${spin} Watching ${n} leader${n === 1 ? "" : "s"}${a.positions.length ? `, holding ${a.positions.length} position${a.positions.length === 1 ? "" : "s"}` : ""}`, cls: "muted" };
+  }
+
+  // ------------------------------------------------------------ render
+  function wire(a, lane) {
+    // slow flowing signal + packets travelling left -> right
+    const now = Date.now();
+    const cells = new Array(TRACK).fill(null).map((_, k) => ((k - Math.floor(Echo.tick / 2)) % 5 === 0 ? { ch: "·", c: "dim" } : { ch: "-", c: "line" }));
+    let label = null;
+    a.packets.forEach((p) => {
+      if (p.lane !== lane) return;
+      const t = (now - p.t0) / p.dur;
+      if (t < 0 || t > 1) return;
+      const x = Math.min(TRACK - 1, Math.floor(t * TRACK));
+      const col = p.buy ? "accent" : "rose";
+      cells[x] = { ch: "●", c: col };
+      if (x > 0) cells[x - 1] = { ch: "•", c: col };
+      if (x > 1) cells[x - 2] = { ch: "·", c: col };
+      label = { text: p.label, c: col };
+    });
+    const leader = a.leaders[lane];
+    const hot = a.packets.some((p) => p.lane === lane && now - p.t0 < p.dur);
+    const li = (a.leaderInfo || []).find((x) => x.address === leader) || {};
+    let html = `<span class="${hot ? "accent" : li.inactive ? "rose" : "muted"}">${esc(Echo.short(leader))}</span> `;
+    html += cells.map((c) => `<span class="${c.c}">${c.ch}</span>`).join("");
+    html += `<span class="${hot ? "accent" : "dim"}">▸</span>`;
+    if (label) html += ` <span class="${label.c}">${esc(label.text)}</span>`;
+    else if (li.inactive) html += ` <span class="rose">idle ${idleFor(li.lastFillMs)}</span>`;
+    return html;
+  }
+
+  function idleFor(ms) {
+    if (!ms) return "7d+";
+    const h = (Date.now() - ms) / 3600000;
+    return h < 48 ? Math.round(h) + "h" : Math.round(h / 24) + "d";
+  }
+
+  function cardHtml(a) {
+    const risk = RISK[a.risk] || "";
+    return `<article class="acard" id="acard-${a.id}">
+      <header>
+        <b>#${a.id} ${esc(a.name)} <span class="amode" data-k="mode"></span></b>
+        <span class="astatus" data-k="status"></span>
+      </header>
+      <div class="abody">
+        <pre class="aface" data-k="face"></pre>
+        <div class="ameta">
+          <div><span class="k">EQUITY</span><span class="v" data-k="equity">—</span></div>
+          <div><span class="k">RISK</span><span class="v">${esc(risk)}</span></div>
+          <div><span class="k">ACCOUNT</span><span class="v">${a.account ? `<a href="https://app.hyperliquid.xyz/explorer/address/${a.account}" target="_blank" rel="noopener">${esc(Echo.short(a.account))}</a>` : "—"}</span></div>
+        </div>
+      </div>
+      <pre class="awires" data-k="wires"></pre>
+      <div class="aline" data-k="line"></div>
+      <div class="actl-sum" data-k="ctl"></div>
+      <div class="apos" data-k="pos"></div>
+      <div class="afills" data-k="fills"></div>
+      <div class="afund" data-k="fund"></div>
+    </article>`;
+  }
+
+  function paint() {
+    const now = Date.now();
+    for (const a of S.agents.values()) {
+      const card = document.getElementById("acard-" + a.id);
+      if (!card) continue;
+      a.packets = a.packets.filter((p) => now - p.t0 < p.dur + 200);
+      const hot = now < a.hotUntil;
+      card.classList.toggle("hot", hot);
+      const q = (k) => card.querySelector(`[data-k="${k}"]`);
+      q("face").textContent = Echo.avatar(a.id, hot || a.packets.length > 0);
+      q("wires").innerHTML = a.leaders.length ? a.leaders.map((_, i) => wire(a, i)).join("\n") : `<span class="dim">no leaders</span>`;
+      const st = stateLine(a);
+      q("line").className = "aline " + st.cls;
+      q("line").textContent = st.text;
+      if (Echo.tick % 10 === 0) {
+        q("ctl").textContent = ctlSummary(a);
+        q("mode").textContent = a.mode === "own" ? "OWN FUNDS" : "POOL";
+        q("mode").className = "amode " + (a.mode === "own" ? "own" : "pool");
+        const color = { Live: "accent", Stopped: "rose", Pending: "muted", Retired: "dim" }[a.status] || "muted";
+        q("status").className = "astatus " + color;
+        q("status").textContent = a.status === "Live" ? "● LIVE" : a.status === "Pending" ? "○ SETTING UP" : a.status === "Stopped" ? "■ DAILY STOP" : a.status.toUpperCase();
+        const eq = a.av != null ? a.av : a.equity;
+        q("equity").textContent = eq != null ? money(eq) : "—";
+        q("pos").innerHTML = a.positions.length
+          ? a.positions.map((p) => `<span><b class="${p.szi > 0 ? "accent" : "rose"}">${p.szi > 0 ? "LONG" : "SHORT"} ${esc(p.coin)}</b> ${money(p.value)}${p.lev ? " · " + p.lev + "x" : ""} <span class="${p.upnl >= 0 ? "accent" : "rose"}">${p.upnl >= 0 ? "+" : "−"}$${Math.abs(p.upnl).toFixed(2)}</span></span>`).join("")
+          : `<span class="dim">no open positions</span>`;
+        q("fills").innerHTML = a.fills.length
+          ? a.fills.slice(0, 3).map((f) => `<span><b class="${f.side === "SHORT" ? "rose" : f.side === "CLOSE" ? "" : "accent"}">${esc(f.side)}</b> ${esc(f.coin)} ${money(Number(f.notional) || 0)}<i>${ago(f.time)}</i></span>`).join("")
+          : `<span class="dim">no trades yet</span>`;
+      }
+    }
+  }
+
+  function ago(ms) {
+    const s = Math.max(0, Math.floor((Date.now() - (ms || Date.now())) / 1000));
+    if (s < 60) return s + "s";
+    if (s < 3600) return Math.floor(s / 60) + "m";
+    if (s < 86400) return Math.floor(s / 3600) + "h";
+    return Math.floor(s / 86400) + "d";
+  }
+
+  // ------------------------------------------------------------ fund (deployer tops up from Hyperliquid)
+  const isMine = (a) => window.EchoWallet && EchoWallet.account && a.deployer && EchoWallet.account.toLowerCase() === a.deployer;
+  const canAct = (a) => isMine(a) && a.account && (a.status === "Live" || a.status === "Stopped");
+  const canFund = (a) => canAct(a) && a.mode === "own";
+
+  function needToTrade(a) {
+    if (!a.caps) return null;
+    const frac = (a.caps.maxPositionBps / 10000) * a.caps.maxLeverage;
+    return Math.ceil(MIN_ORDER / frac / 5) * 5;
+  }
+
+  function renderFund(a) {
+    const card = document.getElementById("acard-" + a.id);
+    if (!card) return;
+    const el = card.querySelector('[data-k="fund"]');
+    const mine = isMine(a) && a.status !== "Retired";
+    if (!mine) { el.innerHTML = ""; a.panel = null; return; }
+    // deployed as own-funds but the signature didn't go through: let them finish it
+    const chooseMode = !a.modeLocked && a.mode !== "own"
+      ? `<button type="button" class="btn afund-btn" data-act="set-own" data-id="${a.id}">Use my own funds</button>` : "";
+    if (!canAct(a)) {
+      el.innerHTML = chooseMode ? `<div class="aact-row">${chooseMode}</div><span class="muted">Only if you deployed it to run on your own USDC. Can't be changed later.</span>` : "";
+      a.panel = null;
+      return;
+    }
+    if (a.panel === "ctl") { renderControls(a, el); return; }
+    if (a.panel === "leaders") { renderLeaders(a, el); return; }
+    if (a.panel === "withdraw" && a.mode === "own") { renderWithdraw(a, el); return; }
+    if (a.panel !== "fund" || !canFund(a)) {
+      const paused = a.controls && a.controls.paused;
+      el.innerHTML = `<div class="aact-row">
+        ${a.mode === "own" ? `<button type="button" class="btn ghost afund-btn" data-act="open-fund" data-id="${a.id}">Fund</button>
+        <button type="button" class="btn ghost afund-btn" data-act="open-withdraw" data-id="${a.id}">Withdraw</button>` : ""}
+        <button type="button" class="btn ghost afund-btn" data-act="open-ctl" data-id="${a.id}">Controls</button>
+        <button type="button" class="btn ghost afund-btn" data-act="open-leaders" data-id="${a.id}">Leaders</button>
+        ${paused ? `<button type="button" class="btn afund-btn" data-act="resume" data-id="${a.id}">Resume</button>` : ""}
+        ${chooseMode}
+      </div>`;
+      return;
+    }
+    const need = needToTrade(a);
+    const eq = a.av != null ? a.av : a.equity || 0;
+    const hint = need && eq < need ? `<span class="warn">Needs about $${need} in total to start trading (has ${money(eq)}).</span>` : "";
+    const src = a.fundSrc || "hl";
+    const tab = (id, label) => `<button type="button" class="afund-src" aria-pressed="${src === id}" data-act="src-${id}" data-id="${a.id}">${label}</button>`;
+    el.innerHTML = `<div class="afund-panel">
+      <div class="afund-srcs" role="group" aria-label="Deposit from">${tab("hl", "Hyperliquid balance")}${tab("evm", "HyperEVM wallet")}</div>
+      <label for="famt-${a.id}">Amount (USDC)</label>
+      <div class="afund-row">
+        <input id="famt-${a.id}" type="number" min="5" step="0.01" inputmode="decimal" placeholder="${need && eq < need ? need - Math.floor(eq) : 50}">
+        <button type="button" class="btn" data-act="send" data-id="${a.id}">${src === "evm" ? "Deposit from HyperEVM" : "Send from Hyperliquid"}</button>
+        <button type="button" class="btn ghost" data-act="close" data-id="${a.id}" aria-label="Cancel">Cancel</button>
+      </div>
+      <span class="muted" data-k="avail">Checking your balance…</span>
+      ${hint}
+      <ul>
+        ${src === "evm"
+          ? `<li>Deposits USDC from your wallet on HyperEVM straight into the agent's Hyperliquid account, through Circle's official deposit contract.</li>
+        <li>Two wallet steps the first time (approve USDC, then deposit), and a little HYPE on HyperEVM for gas.</li>`
+          : `<li>Moves USDC from your own Hyperliquid balance to the agent's account. One signature, no gas.</li>`}
+        <li>Counted as a deposit, never as profit.</li>
+        <li>You keep 80% of the profit it makes; 10% goes to $ECHO buybacks and 10% to dev, taken when profit is settled or withdrawn.</li>
+        <li>Withdraw any time with the Withdraw button, back to your own Hyperliquid account.</li>
+      </ul>
+      <div class="afund-msg" data-k="fmsg" role="status"></div>
+    </div>`;
+    const show = (t) => { const n = el.querySelector('[data-k="avail"]'); if (n) n.textContent = t; };
+    if (src === "evm") {
+      EchoWallet.evmBalances(EchoWallet.account)
+        .then((b) => show(`In your wallet on HyperEVM: ${money(b.usdc)} USDC · ${b.hype.toFixed(4)} HYPE for gas`))
+        .catch(() => show("Couldn't read your HyperEVM balance."));
+    } else {
+      EchoWallet.hlAvailable(EchoWallet.account)
+        .then((usd) => show(`Available on Hyperliquid: ${money(usd)}` + (usd < 5 ? " (or switch to HyperEVM wallet)" : "")))
+        .catch(() => show("Couldn't read your Hyperliquid balance."));
+    }
+  }
+
+  async function sendFund(a, btn) {
+    const card = document.getElementById("acard-" + a.id);
+    const input = card.querySelector(`#famt-${a.id}`);
+    const msg = card.querySelector('[data-k="fmsg"]');
+    const amt = Math.floor(Number(input.value) * 100) / 100;
+    if (!(amt >= 5)) { msg.className = "afund-msg rose"; msg.textContent = "Enter at least $5."; return; }
+    btn.disabled = true;
+    msg.className = "afund-msg muted";
+    msg.textContent = "Confirm the transfer in your wallet…";
+    try {
+      if ((a.fundSrc || "hl") === "evm") {
+        await EchoWallet.evmDeposit({ recipient: a.account, amount: amt, onStep: (t) => (msg.textContent = t) });
+      } else {
+        await EchoWallet.hlUsdSend({ destination: a.account, amount: amt });
+      }
+      msg.className = "afund-msg accent";
+      msg.textContent = `Sent ${money(amt)} to #${a.id} ${a.name}. It shows on the card in a few seconds.`;
+      input.value = "";
+      setTimeout(() => loadBook(a), 2500);
+    } catch (e) {
+      msg.className = "afund-msg rose";
+      msg.textContent = (e && e.message) || "Transfer failed.";
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // ------------------------------------------------------------ withdraw (own-funds agents)
+  function renderWithdraw(a, el) {
+    const eq = a.av != null ? a.av : a.equity || 0;
+    const basis = a.hwm != null ? a.hwm : eq;
+    const profit = eq - basis;
+    const fee = profit >= 5 ? Math.floor(profit * 0.2 * 100) / 100 : 0;
+    el.innerHTML = `<div class="afund-panel">
+      <label for="wamt-${a.id}">Withdraw (USDC)</label>
+      <div class="afund-row">
+        <input id="wamt-${a.id}" type="number" min="1" step="0.01" inputmode="decimal" placeholder="all">
+        <button type="button" class="btn" data-act="withdraw" data-id="${a.id}">Withdraw to my Hyperliquid</button>
+        <button type="button" class="btn ghost" data-act="close" data-id="${a.id}">Cancel</button>
+      </div>
+      <span class="muted" data-k="wfree">Checking what's free…</span>
+      <span class="muted">${fee ? `Profit since your last settlement is ${money(profit)}, so ${money(fee)} (20%) is taken first: half to $ECHO buybacks, half to dev.` : "No unsettled profit, so no fee."}</span>
+      <ul>
+        <li>Leave the amount empty to withdraw everything that's free.</li>
+        <li>Paid to your own Hyperliquid account (the deployer wallet), never anywhere else.</li>
+        <li>Money in open positions isn't free: pause the agent first to close them and withdraw it all.</li>
+      </ul>
+      <div class="afund-msg" data-k="fmsg" role="status"></div>
+    </div>`;
+    EchoWallet.hlAvailable(a.account).then((usd) => {
+      const n = el.querySelector('[data-k="wfree"]');
+      if (n) n.textContent = `Free to withdraw now: about ${money(Math.max(usd - fee, 0))}`;
+    }).catch(() => {});
+  }
+
+  async function sendWithdraw(a, btn) {
+    const card = document.getElementById("acard-" + a.id);
+    const input = card.querySelector(`#wamt-${a.id}`);
+    const msg = card.querySelector('[data-k="fmsg"]');
+    const raw = input.value.trim();
+    const amount = raw === "" ? "all" : (Math.floor(Number(raw) * 100) / 100).toFixed(2);
+    if (amount !== "all" && !(Number(amount) >= 1)) { msg.className = "afund-msg rose"; msg.textContent = "Enter at least $1, or leave it empty for everything."; return; }
+    const what = amount === "all" ? "all available USDC" : `${amount} USDC`;
+    const time = Date.now();
+    btn.disabled = true;
+    msg.className = "afund-msg muted";
+    msg.textContent = "Sign the withdrawal in your wallet…";
+    try {
+      const signature = await EchoWallet.signText(`Echo Labs: withdraw ${what} from agent #${a.id} to my Hyperliquid account\n\nTime: ${time}`);
+      msg.textContent = "Withdrawing…";
+      const r = await fetch((Echo.cfg.keeperUrl || "").replace(/\/$/, "") + "/agents/withdraw", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agentId: a.id, amount, time, signature }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) throw new Error(j.error || "The withdrawal didn't go through");
+      msg.className = "afund-msg accent";
+      msg.textContent = j.dryRun ? `Dry run: would send ${money(j.amount)}.` : `Sent ${money(j.amount)} to your Hyperliquid account${j.fee ? ` (fee ${money(j.fee)})` : ""}.`;
+      input.value = "";
+      setTimeout(() => loadBook(a), 2500);
+    } catch (e) {
+      msg.className = "afund-msg rose";
+      msg.textContent = (e && e.message) || "Withdrawal failed.";
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function setOwn(a, btn) {
+    if (!confirm(`Set agent #${a.id} to run only on your own funds? It won't get pool money, and this can't be changed.`)) return;
+    btn.disabled = true;
+    try {
+      await window.EchoSetMode(a.id, "own");
+      a.mode = "own"; a.modeLocked = true;
+      renderFund(a);
+    } catch (e) {
+      alert((e && e.message) || "Couldn't set it.");
+      btn.disabled = false;
+    }
+  }
+
+  // ------------------------------------------------------------ change leaders (one tx from the deployer)
+  let scored = null; // /leaders, cached for the session
+  async function scoredLeaders() {
+    if (!scored) scored = Echo.api("/leaders").catch(() => { scored = null; return []; });
+    return scored;
+  }
+  const lastTradeText = (ms) => (ms ? `last trade ${idleFor(ms)} ago` : "");
+
+  function renderLeaders(a, el) {
+    if (!a.draft) a.draft = a.leaders.slice();
+    const draft = a.draft;
+    const info = (addr) => (a.leaderInfo || []).find((x) => x.address === addr) || (a.scored || []).find((x) => x.address === addr) || {};
+    const chip = (addr) => {
+      const i = info(addr);
+      const note = i.inactive ? `<span class="rose">idle ${idleFor(i.lastFillMs)}</span>` : i.lastFillMs ? `<span class="muted">${lastTradeText(i.lastFillMs)}</span>` : "";
+      return `<span class="aldr-chip">${esc(Echo.short(addr))} ${note}
+        <button type="button" data-act="ldr-del" data-addr="${addr}" data-id="${a.id}" aria-label="Remove ${esc(addr)}">×</button></span>`;
+    };
+    const picks = (a.scored || []).filter((l) => !draft.includes(l.address)).slice(0, 8);
+    const changed = draft.slice().sort().join() !== a.leaders.slice().sort().join();
+    el.innerHTML = `<div class="afund-panel">
+      <label>Leaders it copies (1–3)</label>
+      <div class="aldr-chips">${draft.length ? draft.map(chip).join("") : '<span class="muted">None picked yet.</span>'}</div>
+      ${draft.length < 3 ? `<label>Add an active leader</label>
+      <div class="aldr-picks">${a.scored == null ? '<span class="muted">Loading scored leaders…</span>'
+        : picks.length ? picks.map((l) => `<button type="button" class="aldr-pick" data-act="ldr-add" data-addr="${l.address}" data-id="${a.id}">
+            <b>${esc(Echo.short(l.address))}</b> <span class="accent">${l.roi30d >= 0 ? "+" : ""}${Math.round(l.roi30d * 100)}%</span>
+            <span class="muted">score ${l.score}${l.lastFillMs ? " · " + lastTradeText(l.lastFillMs) : ""}${l.fills7d != null ? " · " + l.fills7d + "/7d" : ""}</span></button>`).join("")
+        : '<span class="muted">No scored leaders right now.</span>'}</div>
+      <div class="afund-row">
+        <input id="ladd-${a.id}" type="text" placeholder="or paste any Hyperliquid wallet 0x…" spellcheck="false" autocomplete="off">
+        <button type="button" class="btn ghost" data-act="ldr-paste" data-id="${a.id}">Add</button>
+      </div>` : ""}
+      <div class="afund-row">
+        <button type="button" class="btn" data-act="ldr-save" data-id="${a.id}" ${changed && draft.length ? "" : "disabled"}>Save leaders (1 tx on Elysium)</button>
+        <button type="button" class="btn ghost" data-act="close" data-id="${a.id}">Cancel</button>
+      </div>
+      <ul>
+        <li>The agent starts copying the new leaders within about a minute. Positions from a leader you drop are closed.</li>
+        <li>Same account, funds and controls. Nothing is redeployed and there's no deploy fee, just gas.</li>
+        <li>Only you, the deployer, can change this.</li>
+      </ul>
+      <div class="afund-msg" data-k="fmsg" role="status"></div>
+    </div>`;
+    if (a.scored == null) scoredLeaders().then((list) => { a.scored = list; if (a.panel === "leaders") renderFund(a); });
+  }
+
+  function leaderEdit(a, act, b) {
+    const say = (t) => { const m = document.querySelector(`#acard-${a.id} [data-k="fmsg"]`); if (m) { m.className = "afund-msg rose"; m.textContent = t; } };
+    if (act === "ldr-del") a.draft = a.draft.filter((x) => x !== b.dataset.addr);
+    else if (act === "ldr-add" && a.draft.length < 3 && !a.draft.includes(b.dataset.addr)) a.draft.push(b.dataset.addr);
+    else if (act === "ldr-paste") {
+      const v = (document.getElementById("ladd-" + a.id).value || "").trim().toLowerCase();
+      if (!EchoWallet.isAddress(v)) return say("That isn't a wallet address.");
+      if (a.draft.includes(v)) return say("Already on the list.");
+      if (a.draft.length >= 3) return say("Three leaders at most.");
+      a.draft.push(v);
+    }
+    renderFund(a);
+  }
+
+  async function saveLeaders(a, btn) {
+    const st = Echo.status;
+    const msg = document.querySelector(`#acard-${a.id} [data-k="fmsg"]`);
+    const say = (t, c) => { msg.className = "afund-msg " + (c || ""); msg.textContent = t; };
+    if (!st || !st.registry) return say("Can't reach the keeper right now.", "rose");
+    if (st.registryPaused) return say("Changes are paused right now.", "rose");
+    btn.disabled = true;
+    try {
+      say("Confirm in your wallet…");
+      const hash = await EchoWallet.setLeaders({ registry: st.registry, chainId: st.chainId, id: a.id, leaders: a.draft });
+      say("Sent. Waiting for Elysium to confirm…");
+      const r = await EchoWallet.waitReceipt(hash);
+      if (!r || r.status !== "0x1") throw new Error("The transaction failed on-chain.");
+      a.leaders = a.draft.slice();
+      a.pendingLeaders = { list: a.leaders.slice(), until: Date.now() + 3 * 60000 }; // until the keeper re-reads the chain
+      a.leaders.forEach((l) => S.leaders.set(l, true));
+      a.leaderInfo = a.leaders.map((addr) => (a.scored || []).find((x) => x.address === addr) || { address: addr });
+      a.draft = null; a.panel = null;
+      const card = document.getElementById("acard-" + a.id);
+      if (card) card.outerHTML = cardHtml(a);
+      renderFund(a);
+      subscribeLeaders();
+      const m2 = document.querySelector(`#acard-${a.id} [data-k="fund"]`);
+      if (m2) m2.insertAdjacentHTML("beforeend", `<div class="afund-msg accent">Leaders updated. The agent switches over within about a minute.</div>`);
+    } catch (e) {
+      say((e && e.message) || "Couldn't update leaders.", "rose");
+      btn.disabled = false;
+    }
+  }
+
+  // ------------------------------------------------------------ controls (deployer-signed, applied by the keeper)
+  function ctlSummary(a) {
+    const c = a.controls || {};
+    const parts = [];
+    if (c.slPct) parts.push(`SL ${c.slPct}%`);
+    if (c.tpPct) parts.push(`TP ${c.tpPct}%`);
+    if (c.maxDrawdownPct) parts.push(`agent stop −${c.maxDrawdownPct}%`);
+    if (c.takeProfitPct) parts.push(`target +${c.takeProfitPct}%`);
+    if (c.maxLeverage) parts.push(`max ${c.maxLeverage}x`);
+    if (c.sizePct && c.sizePct < 100) parts.push(`${c.sizePct}% size`);
+    if (c.coinMode === "only") parts.push(`only ${c.coins.join(", ")}`);
+    if (c.coinMode === "skip") parts.push(`skips ${c.coins.join(", ")}`);
+    if (c.benched && c.benched.length) parts.push(`sitting out ${c.benched.join(", ")} until its leader's next move`);
+    return parts.length ? "Controls: " + parts.join(" · ") : "";
+  }
+
+  function renderControls(a, el) {
+    const c = a.controls || {};
+    const tierLev = (a.caps && a.caps.maxLeverage) || 1;
+    const v = (x) => (x == null ? "" : x);
+    const levOpts = [`<option value="">tier max (${tierLev}x)</option>`]
+      .concat(Array.from({ length: tierLev }, (_, i) => tierLev - i).filter((n) => n < tierLev)
+        .map((n) => `<option value="${n}"${c.maxLeverage === n ? " selected" : ""}>${n}x</option>`)).join("");
+    const sizeOpts = [100, 90, 80, 70, 60, 50, 40, 30, 20, 10]
+      .map((n) => `<option value="${n}"${(c.sizePct || 100) === n ? " selected" : ""}>${n}% of normal</option>`).join("");
+    const mode = c.coinMode || "all";
+    const radio = (m, label) => `<label class="actl-radio"><input type="radio" name="coinMode-${a.id}" value="${m}"${mode === m ? " checked" : ""}> ${label}</label>`;
+    el.innerHTML = `<form class="afund-panel actl" data-id="${a.id}" onsubmit="return false">
+      <div class="actl-grid">
+        <label>Stop loss <i>per position, % price move</i><span class="actl-in"><input name="slPct" type="number" min="0.5" max="90" step="0.5" placeholder="off" value="${v(c.slPct)}">%</span></label>
+        <label>Take profit <i>per position, % price move</i><span class="actl-in"><input name="tpPct" type="number" min="0.5" max="1000" step="0.5" placeholder="off" value="${v(c.tpPct)}">%</span></label>
+        <label>Agent stop <i>pause if equity falls from its peak</i><span class="actl-in"><input name="maxDrawdownPct" type="number" min="1" max="90" step="1" placeholder="off" value="${v(c.maxDrawdownPct)}">%</span></label>
+        <label>Agent target <i>pause once up this much</i><span class="actl-in"><input name="takeProfitPct" type="number" min="1" max="1000" step="1" placeholder="off" value="${v(c.takeProfitPct)}">%</span></label>
+        <label>Max leverage<select name="maxLeverage">${levOpts}</select></label>
+        <label>Position size<select name="sizePct">${sizeOpts}</select></label>
+      </div>
+      <fieldset class="actl-coins"><legend>Coins</legend>
+        ${radio("all", "copy all")} ${radio("only", "only these")} ${radio("skip", "skip these")}
+        <input name="coins" type="text" placeholder="e.g. BTC, ETH, SOL" value="${esc((c.coins || []).join(", "))}" aria-label="Coins">
+      </fieldset>
+      <div class="afund-row">
+        <button type="button" class="btn" data-act="save" data-id="${a.id}">Save (sign in wallet)</button>
+        <button type="button" class="btn ghost" data-act="${c.paused ? "resume" : "pause"}" data-id="${a.id}">${c.paused ? "Resume agent" : "Pause agent"}</button>
+        <button type="button" class="btn ghost" data-act="close" data-id="${a.id}">Close</button>
+      </div>
+      <ul>
+        <li>Controls can only make the agent safer than its risk tier, and apply to everything in it.</li>
+        <li>Stops are checked about every 10 seconds and close at market, so the fill can land past the exact %.</li>
+        <li>After a stop loss or take profit, it sits that coin out until its leader closes or flips it.</li>
+        <li>Pausing (by you or by the agent stop/target) closes its positions. A paused agent doesn't trade, so it stops qualifying for the daily pool.</li>
+      </ul>
+      <div class="afund-msg" data-k="fmsg" role="status"></div>
+    </form>`;
+  }
+
+  function readControls(a) {
+    const f = document.querySelector(`form.actl[data-id="${a.id}"]`);
+    const c = { ...(a.controls || {}) };
+    if (!f) return c;
+    const num = (n) => { const x = f.elements[n].value.trim(); return x === "" ? null : Number(x); };
+    const mode = (f.querySelector(`input[name="coinMode-${a.id}"]:checked`) || {}).value || "all";
+    return {
+      paused: !!c.paused,
+      slPct: num("slPct"), tpPct: num("tpPct"), maxDrawdownPct: num("maxDrawdownPct"), takeProfitPct: num("takeProfitPct"),
+      maxLeverage: f.elements.maxLeverage.value ? Number(f.elements.maxLeverage.value) : null,
+      sizePct: Number(f.elements.sizePct.value),
+      coinMode: mode,
+      coins: mode === "all" ? [] : f.elements.coins.value.split(/[\s,]+/).map((x) => x.trim().toUpperCase()).filter(Boolean),
+    };
+  }
+
+  async function saveControls(a, btn, patch) {
+    const card = document.getElementById("acard-" + a.id);
+    const msg = card.querySelector('[data-k="fmsg"]');
+    const say = (text, cls) => { if (msg) { msg.className = "afund-msg " + cls; msg.textContent = text; } else if (cls === "rose") alert(text); };
+    const s = { ...readControls(a), ...patch };
+    const keep = ["paused", "slPct", "tpPct", "maxDrawdownPct", "takeProfitPct", "maxLeverage", "sizePct", "coinMode", "coins"];
+    const payload = JSON.stringify(Object.fromEntries(keep.map((k) => [k, s[k] ?? null])));
+    const time = Date.now();
+    btn.disabled = true;
+    say("Sign the change in your wallet…", "muted");
+    try {
+      const signature = await EchoWallet.signText(`Echo Labs: update agent #${a.id}\n\n${payload}\n\nTime: ${time}`);
+      const r = await fetch((Echo.cfg.keeperUrl || "").replace(/\/$/, "") + "/agents/settings", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agentId: a.id, payload, time, signature }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) throw new Error(j.error || "The keeper rejected the change");
+      a.controls = j.controls;
+      if (patch && "paused" in patch && !msg) { renderFund(a); return; }
+      renderFund(a);
+      const m2 = document.getElementById("acard-" + a.id).querySelector('[data-k="fmsg"]');
+      if (m2) { m2.className = "afund-msg accent"; m2.textContent = patch && patch.paused ? "Paused. Closing its positions now." : "Saved. The agent applies it right away."; }
+    } catch (e) {
+      say((e && e.message) || "Couldn't save.", "rose");
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function onClick(ev) {
+    const b = ev.target.closest("button[data-act]");
+    if (!b) return;
+    const a = S.agents.get(Number(b.dataset.id));
+    if (!a) return;
+    const act = b.dataset.act;
+    if (act === "open-fund" || act === "open-ctl" || act === "open-withdraw" || act === "open-leaders") {
+      a.panel = { "open-fund": "fund", "open-ctl": "ctl", "open-withdraw": "withdraw", "open-leaders": "leaders" }[act];
+      a.draft = null;
+      renderFund(a);
+    } else if (act === "ldr-del" || act === "ldr-add" || act === "ldr-paste") {
+      leaderEdit(a, act, b);
+    } else if (act === "ldr-save") {
+      saveLeaders(a, b);
+    } else if (act === "src-hl" || act === "src-evm") {
+      a.fundSrc = act === "src-evm" ? "evm" : "hl";
+      renderFund(a);
+    } else if (act === "withdraw") {
+      sendWithdraw(a, b);
+    } else if (act === "set-own") {
+      setOwn(a, b);
+    } else if (act === "close") {
+      a.panel = null; renderFund(a);
+    } else if (act === "send") {
+      sendFund(a, b);
+    } else if (act === "save") {
+      saveControls(a, b, {});
+    } else if (act === "pause") {
+      saveControls(a, b, { paused: true });
+    } else if (act === "resume") {
+      saveControls(a, b, { paused: false });
+    }
+  }
+  document.addEventListener("echo:wallet", () => S.agents.forEach((a) => renderFund(a)));
+
+  // ------------------------------------------------------------ public
+  window.EchoAgents = {
+    _leaderFill: leaderFill, // for testing/demo
+    _agentFill: agentFill,
+    // list: the keeper's /agents response
+    update(list, container, emptyText) {
+      if (!list.length) {
+        container.innerHTML = `<div class="empty">${esc(emptyText)}</div>`;
+        S.agents.clear();
+        return;
+      }
+      const seen = new Set();
+      list.sort((x, y) => x.id - y.id).forEach((src) => {
+        const acct = src.account && !/^0x0{40}$/i.test(src.account) ? src.account.toLowerCase() : null;
+        let a = S.agents.get(src.id);
+        if (!a) {
+          a = { id: src.id, packets: [], fills: [], positions: [], hotUntil: 0, av: null };
+          a.fills = Echo.feed.filter((ev) => ev.type === "fill" && ev.agentId === src.id).slice(0, 4);
+          S.agents.set(src.id, a);
+        }
+        if (!a.fills.length) a.fills = Echo.feed.filter((ev) => ev.type === "fill" && ev.agentId === src.id).slice(0, 4);
+        Object.assign(a, { name: src.name, status: src.status, leaders: (src.leaders || []).map((x) => x.toLowerCase()),
+          account: acct, equity: src.equity, risk: src.risk, caps: src.caps, deployer: (src.deployer || "").toLowerCase(),
+          controls: src.controls || a.controls || null, mode: src.mode || "pool", modeLocked: !!src.modeLocked,
+          hwm: src.hwm_usd, leaderInfo: src.leaderInfo || [] });
+        const pl = a.pendingLeaders;
+        if (pl && Date.now() < pl.until && a.leaders.slice().sort().join() !== pl.list.slice().sort().join()) a.leaders = pl.list.slice();
+        else a.pendingLeaders = null;
+        a.leaders.forEach((l) => S.leaders.set(l, true));
+        seen.add(src.id);
+      });
+      for (const id of [...S.agents.keys()]) if (!seen.has(id)) S.agents.delete(id);
+      const ids = [...S.agents.keys()].join(",");
+      if (!container.dataset.bound) { container.addEventListener("click", onClick); container.dataset.bound = "1"; }
+      if (container.dataset.ids !== ids) {
+        container.innerHTML = [...S.agents.values()].map(cardHtml).join("");
+        container.dataset.ids = ids;
+        S.agents.forEach((a) => { a.panel = null; renderFund(a); });
+      } else {
+        S.agents.forEach((a) => { if (!a.panel) renderFund(a); });
+      }
+      S.agents.forEach((a) => loadBook(a));
+      connectWs();
+      subscribeLeaders();
+      paint();
+    },
+  };
+
+  Echo.onFeed((ev, live) => { if (live && ev.type === "fill") agentFill(ev); });
+  document.addEventListener("echo:tick", paint);
+  setInterval(() => S.agents.forEach((a) => a.status === "Live" && loadBook(a)), 15000);
+})();

@@ -1,0 +1,93 @@
+"""Automatic withdrawals for own-funds agents.
+
+Only own-funds agents' account keys (which CAN move funds) are given to the keeper, in
+HL_ACCOUNT_KEYS; pool agents' keys stay offline. A withdrawal is signed by the agent's deployer
+and always pays out to that same deployer's Hyperliquid account; nothing in the request can
+change the destination.
+
+Before paying out, the 20% fee on profit since the last settlement goes to the buyback and dev
+wallets (10% each), so withdrawing can't skip the fee.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+
+from eth_account import Account
+from hyperliquid.exchange import Exchange
+
+from .controls import Controls
+from .db import DB
+from .feed import Feed
+from .hl import HL, action_ok
+from .modes import Modes
+from .sizing import withdraw_plan
+
+log = logging.getLogger("withdraw")
+MIN_WITHDRAW_USD = 1.0
+
+
+class Withdrawer:
+    def __init__(self, hl: HL, db: DB, feed: Feed, controls: Controls, modes: Modes,
+                 account_keys: dict[str, str], buyback_wallet: str, dev_wallet: str, dry_run: bool):
+        self.hl, self.db, self.feed, self.controls, self.modes = hl, db, feed, controls, modes
+        self.keys = {k.lower(): v for k, v in account_keys.items()}
+        self.buyback, self.dev = buyback_wallet, dev_wallet
+        self.dry_run = dry_run
+        self._lock = threading.Lock()
+
+    def enabled(self, account: str) -> bool:
+        return bool(account) and account.lower() in self.keys and bool(self.buyback) and bool(self.dev)
+
+    def _ex(self, account: str) -> Exchange:
+        return Exchange(Account.from_key(self.keys[account.lower()]), self.hl.url)
+
+    def withdraw(self, agent, requested: float | None, signed_ms: int) -> dict:
+        """agent: chain.Agent (own mode). requested None = everything that's free."""
+        account = agent.vault
+        if not self.enabled(account):
+            raise ValueError("withdrawals aren't switched on for this agent yet; try again shortly")
+        with self._lock:
+            book = self.hl.book(account)
+            free = self.hl.withdrawable(account)
+            st = self.db.agent(agent.id)
+            plan = withdraw_plan(book.account_value, st["hwm_usd"] if st else None, free, requested)
+            if plan["amount"] < MIN_WITHDRAW_USD:
+                msg = "nothing free to withdraw" if free < MIN_WITHDRAW_USD else "less than $1 left after the fee"
+                if book.positions:
+                    msg += ": funds are tied up in open positions (pause the agent to close them first)"
+                raise ValueError(msg)
+            log.info("agent %s withdraw: $%.2f to %s, fee $%.2f (free $%.2f)", agent.id, plan["amount"],
+                     agent.deployer, plan["fee"], free)
+            if self.dry_run:
+                return {**plan, "dryRun": True}
+            ex = self._ex(account)
+            paid_fee = 0.0
+            for to, usd in ((self.buyback, plan["buyback"]), (self.dev, plan["dev"])):
+                if usd >= 0.01:
+                    r = ex.usd_transfer(usd, to)
+                    if not action_ok(r):
+                        raise RuntimeError(f"fee transfer failed: {r}")
+                    paid_fee += usd
+            r = ex.usd_transfer(plan["amount"], agent.deployer)
+            if not action_ok(r):
+                # fee went out (profit settled) but the payout didn't: record the fee only
+                self.db.set_agent(agent.id, hwm_usd=book.account_value - paid_fee)
+                self.controls.flow(agent.id, -paid_fee)
+                self._record(agent, 0, paid_fee, signed_ms, "failed", str(r))
+                raise RuntimeError(f"withdrawal failed: {r}")
+            self.db.set_agent(agent.id, hwm_usd=plan["new_hwm"])
+            self.controls.flow(agent.id, -(paid_fee + plan["amount"]))
+            self._record(agent, plan["amount"], paid_fee, signed_ms, "sent", "")
+            event = {"type": "withdrawn", "agentId": agent.id, "name": agent.name, "usd": plan["amount"],
+                     "fee": paid_fee, "time": int(time.time() * 1000)}
+            self.db.push_feed(event)
+            self.feed.broadcast(event)
+            return plan
+
+    def _record(self, agent, amount: float, fee: float, signed_ms: int, status: str, detail: str) -> None:
+        self.db.x("INSERT INTO withdrawals(agent_id, amount_usd, fee_usd, to_address, signed_ms, created, status, detail) "
+                  "VALUES (?,?,?,?,?,?,?,?)",
+                  (agent.id, amount, fee, agent.deployer.lower(), signed_ms, int(time.time()), status, detail))

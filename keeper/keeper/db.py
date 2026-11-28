@@ -1,0 +1,140 @@
+"""SQLite state. On Railway, mount a volume at /data so this survives redeploys."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import threading
+import time
+from typing import Any
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS agent_state (
+    agent_id        INTEGER PRIMARY KEY,
+    hwm_usd         REAL,              -- high-water mark of the treasury's share of the vault
+    day             TEXT,              -- UTC date the start equity belongs to
+    day_start_equity REAL,
+    stopped_day     TEXT,              -- UTC date the daily stop fired, if any
+    last_fill_ms    INTEGER DEFAULT 0, -- latest qualifying fill
+    reported_ms     INTEGER DEFAULT 0  -- latest fill time already sent to the registry
+);
+CREATE TABLE IF NOT EXISTS feed (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts_ms   INTEGER,
+    body    TEXT
+);
+CREATE TABLE IF NOT EXISTS leaders (
+    address   TEXT PRIMARY KEY,
+    score     REAL,
+    slipping  INTEGER,
+    body      TEXT,
+    updated   INTEGER
+);
+CREATE TABLE IF NOT EXISTS funding_plan (
+    epoch     INTEGER,
+    agent_id  INTEGER,
+    amount_wei TEXT,
+    tx        TEXT,
+    status    TEXT DEFAULT 'pending',   -- pending -> funded
+    PRIMARY KEY (epoch, agent_id)
+);
+CREATE TABLE IF NOT EXISTS settlements (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent_id   INTEGER,
+    profit_usd REAL,
+    withdrawn_usd REAL,
+    created    INTEGER,
+    status     TEXT DEFAULT 'withdrawn',  -- withdrawn -> settled
+    tx         TEXT
+);
+"""
+
+
+class DB:
+    def __init__(self, path: str):
+        d = os.path.dirname(path)
+        if d:
+            os.makedirs(d, exist_ok=True)
+        self._conn = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.executescript(SCHEMA)
+        self._lock = threading.Lock()
+
+    def q(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
+        with self._lock:
+            self._conn.row_factory = sqlite3.Row
+            return list(self._conn.execute(sql, args))
+
+    def x(self, sql: str, args: tuple = ()) -> None:
+        with self._lock:
+            self._conn.execute(sql, args)
+
+    # ------------------------------------------------------------ agent state
+
+    def agent(self, agent_id: int) -> sqlite3.Row | None:
+        rows = self.q("SELECT * FROM agent_state WHERE agent_id=?", (agent_id,))
+        return rows[0] if rows else None
+
+    def ensure_agent(self, agent_id: int) -> None:
+        self.x("INSERT OR IGNORE INTO agent_state(agent_id) VALUES (?)", (agent_id,))
+
+    def set_agent(self, agent_id: int, **fields: Any) -> None:
+        self.ensure_agent(agent_id)
+        cols = ", ".join(f"{k}=?" for k in fields)
+        self.x(f"UPDATE agent_state SET {cols} WHERE agent_id=?", (*fields.values(), agent_id))
+
+    def note_fill(self, agent_id: int, ts_ms: int) -> None:
+        self.ensure_agent(agent_id)
+        self.x(
+            "UPDATE agent_state SET last_fill_ms=MAX(last_fill_ms, ?) WHERE agent_id=?",
+            (ts_ms, agent_id),
+        )
+
+    def unreported_activity(self) -> list[tuple[int, int]]:
+        rows = self.q("SELECT agent_id, last_fill_ms FROM agent_state WHERE last_fill_ms > reported_ms")
+        return [(r["agent_id"], r["last_fill_ms"]) for r in rows]
+
+    def mark_reported(self, items: list[tuple[int, int]]) -> None:
+        for agent_id, ts in items:
+            self.x("UPDATE agent_state SET reported_ms=? WHERE agent_id=?", (ts, agent_id))
+
+    # ------------------------------------------------------------ feed
+
+    def push_feed(self, event: dict) -> None:
+        self.x("INSERT INTO feed(ts_ms, body) VALUES (?, ?)", (int(time.time() * 1000), json.dumps(event)))
+        self.x("DELETE FROM feed WHERE id <= (SELECT MAX(id) - 500 FROM feed)")
+
+    def recent_feed(self, n: int = 50) -> list[dict]:
+        rows = self.q("SELECT body FROM feed ORDER BY id DESC LIMIT ?", (n,))
+        return [json.loads(r["body"]) for r in rows]
+
+    # ------------------------------------------------------------ leaders
+
+    def save_leaders(self, rows: list[dict]) -> None:
+        now = int(time.time())
+        for r in rows:
+            self.x(
+                "INSERT OR REPLACE INTO leaders(address, score, slipping, body, updated) VALUES (?,?,?,?,?)",
+                (r["address"].lower(), r["score"], int(r["slipping"]), json.dumps(r), now),
+            )
+        if rows:  # drop wallets that weren't in this run (fell off the leaderboard / out of the deep check)
+            self.x("DELETE FROM leaders WHERE updated < ?", (now,))
+
+    def slipping(self) -> set[str]:
+        return {r["address"] for r in self.q("SELECT address FROM leaders WHERE slipping=1")}
+
+    def top_leaders(self, n: int = 50, include_inactive: bool = False) -> list[dict]:
+        """Best copyable wallets. Inactive ones (no recent trades) are left out unless asked for."""
+        out = []
+        for r in self.q("SELECT body FROM leaders WHERE slipping=0 ORDER BY score DESC"):
+            b = json.loads(r["body"])
+            if include_inactive or not b.get("inactive"):
+                out.append(b)
+                if len(out) >= n:
+                    break
+        return out
+
+    def leader(self, address: str) -> dict | None:
+        rows = self.q("SELECT body FROM leaders WHERE address=?", (address.lower(),))
+        return json.loads(rows[0]["body"]) if rows else None

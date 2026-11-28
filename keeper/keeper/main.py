@@ -1,0 +1,213 @@
+"""Entry point for the Railway service: python -m keeper.main"""
+
+from __future__ import annotations
+
+import logging
+import threading
+
+from . import config
+from .chain import Chain
+from .bridge import EnsoBridge
+from .controls import Controls, message as controls_message, validate as validate_controls
+from .copier import Copier
+from .keystore import KeyStore
+from .modes import Modes, mode_message, withdraw_message
+from .onboard import Onboarder
+from .withdraw import Withdrawer
+from .deposits import DepositWatcher
+from .db import DB
+from .feed import Feed, serve
+from .funding import Funder
+from .hl import HL
+from .jobs import Jobs
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    log = logging.getLogger("echo")
+    cfg = config.load()
+    log.info("starting Echo keeper (testnet=%s, dry_run=%s, agent keys=%d, auto_fund=%s)",
+             cfg.hl_testnet, cfg.dry_run, len(cfg.hl_agent_keys), bool(cfg.funding_key) and cfg.auto_fund)
+
+    db = DB(cfg.db_path)
+    feed = Feed()
+    hl = HL(cfg.hl_testnet, cfg.hl_agent_keys, with_ws=True)
+    chain = Chain(cfg.elysium_rpc, cfg.chain_id, cfg.operator_key, cfg.registry, cfg.pool,
+                  cfg.router, cfg.splitter, dry_run=cfg.dry_run)
+    controls = Controls(db)
+    modes = Modes(db)
+    copier = Copier(hl, chain, db, feed, cfg.slippage, cfg.dry_run, controls)
+    copier.sync_agents()
+
+    funder = None
+    if cfg.funding_key:
+        funder = Funder(hl, db, feed, cfg.funding_key, cfg.slippage,
+                        cfg.hyperevm_rpc if cfg.auto_core_deposit else None, cfg.dry_run, controls, modes)
+        log.info("funding wallet %s", funder.address)
+
+    bridge = None
+    if cfg.funding_key and cfg.auto_bridge:
+        if not cfg.enso_api_key:
+            log.warning("AUTO_BRIDGE=true but ENSO_API_KEY is empty: bridge disabled")
+        else:
+            bridge = EnsoBridge(cfg.elysium_rpc, cfg.chain_id, cfg.funding_key, cfg.enso_api_key, db, feed,
+                                cfg.bridge_max_fee_bps, int(cfg.bridge_min_hype * 1e18), cfg.dry_run)
+            log.info("Enso bridge on (max fee %d bps, min %.2f HYPE)", cfg.bridge_max_fee_bps, cfg.bridge_min_hype)
+
+    deposits = DepositWatcher(hl, db, feed, funder.address if funder else None, controls)
+
+    withdrawer = Withdrawer(hl, db, feed, controls, modes, cfg.hl_account_keys, cfg.buyback_wallet,
+                            cfg.dev_wallet, cfg.dry_run)
+
+    # automatic onboarding: keys the keeper creates live in its own encrypted keystore
+    keys = None
+    onboarder = None
+    if cfg.keystore_secret and cfg.seal_public_key:
+        keys = KeyStore(db, cfg.keystore_secret, cfg.seal_public_key)
+        hl.agent_keys.update(keys.api_keys())
+        withdrawer.keys.update(keys.usable_account_keys(modes.own_ids()))
+        if cfg.auto_onboard and cfg.funding_key:
+            onboarder = Onboarder(hl, chain, db, feed, keys, modes, cfg.funding_key, withdrawer, cfg.dry_run)
+            log.info("automatic agent setup on")
+    else:
+        log.warning("KEYSTORE_SECRET / SEAL_PUBLIC_KEY not set: new agents need `echo.sh new-agent` by hand")
+
+    jobs = Jobs(cfg, hl, chain, db, copier, funder, bridge, deposits, modes, onboarder)
+    threading.Thread(target=copier.run_worker, name="copier", daemon=True).start()
+    threading.Thread(target=jobs.loop, name="jobs", daemon=True).start()
+
+    def agents_view():
+        out = []
+        for a in copier.agents.values():
+            st = db.agent(a.id)
+            out.append({
+                "id": a.id, "name": a.name, "status": a.status, "deployer": a.deployer.lower(), "leaders": a.leaders, "account": a.vault,
+                "equity": copier.equity.get(a.id), "hwm_usd": st["hwm_usd"] if st else None,
+                "hasKey": hl.has_key(a.vault),
+                "risk": a.risk,
+                "caps": {"maxLeverage": a.caps.max_leverage, "maxPositionBps": a.caps.max_position_bps,
+                         "dailyStopBps": a.caps.daily_stop_bps},
+                "controls": controls.public(a.id),
+                "mode": modes.get(a.id),
+                "leaderInfo": [
+                    {"address": l, "inactive": bool((db.leader(l) or {}).get("inactive")),
+                     "slipping": bool((db.leader(l) or {}).get("slipping")),
+                     "lastFillMs": (db.leader(l) or {}).get("lastFillMs")}
+                    for l in a.leaders],
+                "modeLocked": modes.is_set(a.id) or modes.ever_pool_funded(a.id)
+                              or (bool(int(a.vault, 16)) and a.vault.lower() not in withdrawer.keys
+                                  and not (keys and keys.has_usable(a.id))),
+                "withdrawals": modes.get(a.id) == "own" and withdrawer.enabled(a.vault),
+            })
+        return out
+
+    status_cache: dict = {"at": 0.0, "body": None}
+
+    def status_view():
+        import time as _t
+        if _t.time() - status_cache["at"] > 15 or status_cache["body"] is None:
+            body = chain.status()
+            body["dryRun"] = cfg.dry_run
+            body["hlTestnet"] = cfg.hl_testnet
+            status_cache.update(at=_t.time(), body=body)
+        return status_cache["body"]
+
+    def settled(body: dict):
+        agent_id = int(body["agent_id"])
+        db.set_agent(agent_id, hwm_usd=float(body["hwm_usd"]))
+        if body.get("withdrawn_usd"):
+            controls.flow(agent_id, -float(body["withdrawn_usd"]))
+        return {"ok": True}
+
+    def _signed(body: dict, text_for) -> tuple:
+        """Common checks for deployer-signed requests: fresh time, signer == on-chain deployer."""
+        import time as _t
+        from eth_account import Account as _Acct
+        from eth_account.messages import encode_defunct
+        agent_id, t_ms, sig = int(body["agentId"]), int(body["time"]), str(body["signature"])
+        a = copier.agents.get(agent_id)
+        if not a:
+            copier.sync_agents()  # just deployed: fetch it now
+            a = copier.agents.get(agent_id)
+        if not a:
+            raise ValueError("unknown agent")
+        if abs(_t.time() * 1000 - t_ms) > 10 * 60 * 1000:
+            raise ValueError("signature expired: try again")
+        signer = _Acct.recover_message(encode_defunct(text=text_for(agent_id, t_ms)), signature=sig)
+        if signer.lower() != a.deployer.lower():
+            raise ValueError("only this agent's deployer can do that")
+        return a, t_ms
+
+    def save_mode(body: dict):
+        mode = str(body["mode"])
+        a, t_ms = _signed(body, lambda i, t: mode_message(i, mode, t))
+        if mode == "own" and int(a.vault, 16) and a.vault.lower() not in withdrawer.keys and not (keys and keys.has_usable(a.id)):
+            raise ValueError("this agent is already set up as a pool agent; deploy a new one for your own funds")
+        modes.set_once(a.id, mode, t_ms)
+        log.info("agent %s funding mode set to %s by its deployer", a.id, mode)
+        return {"ok": True, "mode": mode}
+
+    def withdraw(body: dict):
+        amount = str(body.get("amount", "all"))
+        if amount != "all":
+            amount = f"{float(amount):.2f}"
+            if float(amount) <= 0:
+                raise ValueError("amount must be positive")
+        a, t_ms = _signed(body, lambda i, t: withdraw_message(i, amount, t))
+        if modes.get(a.id) != "own":
+            raise ValueError("only own-funds agents can withdraw; pool agents hold treasury money")
+        if t_ms <= modes.last_withdraw_ms(a.id):
+            raise ValueError("already handled a newer withdrawal")
+        plan = withdrawer.withdraw(a, None if amount == "all" else float(amount), t_ms)
+        return {"ok": True, "amount": plan["amount"], "fee": plan["fee"], "dryRun": plan.get("dryRun", False)}
+
+    def save_controls(body: dict):
+        """Deployer-signed settings from the site. The wallet signs controls_message(); we check
+        the signer is the agent's on-chain deployer, the time is fresh, and it's newer than the last."""
+        import json as _json
+        import time as _t
+        from eth_account import Account as _Acct
+        from eth_account.messages import encode_defunct
+        agent_id = int(body["agentId"])
+        payload, t_ms, sig = str(body["payload"]), int(body["time"]), str(body["signature"])
+        a = copier.agents.get(agent_id)
+        if not a:
+            raise ValueError("unknown agent")
+        if abs(_t.time() * 1000 - t_ms) > 10 * 60 * 1000:
+            raise ValueError("signature expired: try again")
+        row = controls.row(agent_id)
+        if row and t_ms <= (row["signed_ms"] or 0):
+            raise ValueError("already applied a newer change")
+        signer = _Acct.recover_message(encode_defunct(text=controls_message(agent_id, payload, t_ms)), signature=sig)
+        if signer.lower() != a.deployer.lower():
+            raise ValueError("only this agent's deployer can change its settings")
+        settings = validate_controls(_json.loads(payload), a.caps.max_leverage)
+        equity = copier.equity.get(agent_id)
+        if equity is None and int(a.vault, 16):
+            equity = hl.book(a.vault).account_value
+        controls.save(agent_id, settings, t_ms, equity)
+        log.info("agent %s settings updated by deployer: %s", agent_id, settings)
+        copier._enqueue(("all", agent_id))  # apply now
+        return {"ok": True, "controls": controls.public(agent_id)}
+
+    def sealed_keys(body: dict):
+        """Admin: sealed account keys, for `echo.sh sync-keys` (only your Mac can open them)."""
+        return keys.sealed() if keys else []
+
+    serve(cfg.port, feed, {
+        "/feed": lambda: db.recent_feed(50),
+        "/leaders": lambda: db.top_leaders(100),
+        "/agents": agents_view,
+        "/status": status_view,
+        "/funding-plan": lambda: [
+            {"epoch": r["epoch"], "agent_id": r["agent_id"], "amount_wei": r["amount_wei"], "tx": r["tx"],
+             "status": r["status"]}
+            for r in db.q("SELECT * FROM funding_plan ORDER BY epoch DESC, agent_id LIMIT 1000")
+        ],
+    }, post_routes={"/admin/settled": settled, "/admin/sealed-keys": sealed_keys}, admin_token=cfg.admin_token,
+       public_post_routes={"/agents/settings": save_controls, "/agents/mode": save_mode,
+                           "/agents/withdraw": withdraw})
+
+
+if __name__ == "__main__":
+    main()

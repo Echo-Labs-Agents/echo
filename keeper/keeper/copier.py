@@ -1,0 +1,328 @@
+"""The copy engine.
+
+- Subscribes to fills of every leader a Live agent follows, and to each agent account's own fills.
+  (The registry's `vault` field holds the agent's plain Hyperliquid account address.)
+- A leader fill queues a rebalance of that coin for every agent following the leader.
+- A periodic reconcile rebalances every agent fully (catches anything missed).
+- Each rebalance: check the daily stop, compute targets from leader books, place orders.
+- The vault's own fills feed the live trade bar and the "active" timestamp.
+"""
+
+from __future__ import annotations
+
+import logging
+import queue
+import threading
+import time
+from collections import defaultdict
+from datetime import datetime, timezone
+
+from .chain import Agent, Chain
+from .controls import Controls, adjust_targets, agent_exit, effective_caps, exit_hit
+from .db import DB
+from .feed import Feed
+from .hl import HL, direction, order_ok
+from .sizing import MIN_ORDER_USD, Book, daily_stop_hit, plan_orders, round_size, target_positions
+
+log = logging.getLogger("copier")
+
+LEADER_CACHE_SECS = 3.0
+PNL_CACHE_SECS = 30.0
+
+
+def utc_day() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+class Copier:
+    def __init__(self, hl: HL, chain: Chain, db: DB, feed: Feed, slippage: float, dry_run: bool,
+                 controls: Controls | None = None):
+        self.hl, self.chain, self.db, self.feed = hl, chain, db, feed
+        self.controls = controls or Controls(db)
+        self.slippage = slippage
+        self.dry_run = dry_run
+        self.agents: dict[int, Agent] = {}
+        self.by_leader: dict[str, set[int]] = defaultdict(set)
+        self.by_vault: dict[str, int] = {}
+        self.subs: dict[str, int] = {}
+        self.trigger: dict[tuple[int, str], tuple[str, int]] = {}
+        self.equity: dict[int, float] = {}
+        self._leader_cache: dict[str, tuple[float, Book]] = {}
+        self._pnl_cache: dict[int, tuple[float, tuple[float, float] | None]] = {}
+        self._no_key_warned: set[int] = set()
+        self._q: queue.Queue = queue.Queue()
+        self._pending: set[tuple] = set()
+        self._pending_lock = threading.Lock()
+
+    # ------------------------------------------------------------ agents + subscriptions
+
+    def sync_agents(self) -> None:
+        agents = {a.id: a for a in self.chain.agents()}
+        live = {i: a for i, a in agents.items() if a.status in ("Live", "Stopped")}
+        prev = self.agents
+        self.agents = agents
+        # deployer swapped leaders on-chain (setLeaders): re-aim right away instead of waiting for a fill
+        swapped = [a for i, a in live.items()
+                   if i in prev and sorted(prev[i].leaders) != sorted(a.leaders)]
+
+        by_leader: dict[str, set[int]] = defaultdict(set)
+        by_vault: dict[str, int] = {}
+        for a in live.values():
+            for leader in a.leaders:
+                by_leader[leader].add(a.id)
+            if int(a.vault, 16):
+                by_vault[a.vault.lower()] = a.id
+        self.by_leader, self.by_vault = by_leader, by_vault
+
+        wanted = {(addr, "leader") for addr in by_leader} | {(v, "vault") for v in by_vault}
+        current = set(self.subs)
+        for key in current - {k for k, _ in wanted}:
+            self.hl.off_fills(key, self.subs.pop(key))
+        for addr, kind in wanted:
+            if addr in self.subs:
+                continue
+            cb = self._on_leader_fills if kind == "leader" else self._on_vault_fills
+            self.subs[addr] = self.hl.on_fills(addr, cb)
+            log.info("subscribed %s %s", kind, addr)
+        for a in swapped:
+            log.info("agent %s: leaders changed to %s", a.id, ", ".join(a.leaders))
+            self._event(a, "leaders", leaders=a.leaders)
+            if a.status == "Live":
+                self._enqueue(("all", a.id))
+
+    # ------------------------------------------------------------ websocket callbacks (ws thread)
+
+    def _on_leader_fills(self, msg: dict) -> None:
+        data = msg.get("data") or {}
+        if data.get("isSnapshot"):
+            return
+        user = (data.get("user") or "").lower()
+        fills = data.get("fills") or []
+        if not fills:
+            return
+        self._leader_cache.pop(user, None)
+        t = max(int(f["time"]) for f in fills)
+        for coin in {f["coin"] for f in fills}:
+            for agent_id in self.by_leader.get(user, ()):
+                self.trigger[(agent_id, coin)] = (user, t)
+                self._enqueue(("coin", agent_id, coin))
+
+    def _on_vault_fills(self, msg: dict) -> None:
+        data = msg.get("data") or {}
+        if data.get("isSnapshot"):
+            return
+        agent_id = self.by_vault.get((data.get("user") or "").lower())
+        if agent_id is None:
+            return
+        a = self.agents.get(agent_id)
+        for f in data.get("fills") or []:
+            px, sz = float(f["px"]), float(f["sz"])
+            notional = px * sz
+            ts = int(f["time"])
+            if notional >= MIN_ORDER_USD:
+                self.db.note_fill(agent_id, ts)
+            leader, leader_ts = self.trigger.get((agent_id, f["coin"]), (None, None))
+            event = {
+                "type": "fill",
+                "agentId": agent_id,
+                "name": a.name if a else f"AGENT-{agent_id}",
+                "side": direction(f),
+                "coin": f["coin"],
+                "size": sz,
+                "px": px,
+                "notional": round(notional, 2),
+                "closedPnl": float(f.get("closedPnl", 0) or 0),
+                "leader": leader,
+                "lagMs": ts - leader_ts if leader_ts else None,
+                "time": ts,
+            }
+            self.db.push_feed(event)
+            self.feed.broadcast(event)
+
+    # ------------------------------------------------------------ work queue
+
+    def _enqueue(self, item: tuple) -> None:
+        with self._pending_lock:
+            if item in self._pending:
+                return
+            self._pending.add(item)
+        self._q.put(item)
+
+    def reconcile_all(self) -> None:
+        for a in list(self.agents.values()):
+            if a.status == "Live":
+                self._enqueue(("all", a.id))
+
+    def run_worker(self) -> None:
+        while True:
+            item = self._q.get()
+            with self._pending_lock:
+                self._pending.discard(item)
+            try:
+                if item[0] == "coin":
+                    self.rebalance(item[1], only=item[2])
+                else:
+                    self.rebalance(item[1])
+            except Exception:  # noqa: BLE001
+                log.exception("rebalance %s failed", item)
+
+    # ------------------------------------------------------------ core
+
+    def _leader_book(self, address: str) -> Book:
+        hit = self._leader_cache.get(address)
+        if hit and time.time() - hit[0] < LEADER_CACHE_SECS:
+            return hit[1]
+        b = self.hl.book(address)
+        self._leader_cache[address] = (time.time(), b)
+        return b
+
+    def rebalance(self, agent_id: int, only: str | None = None) -> None:
+        a = self.agents.get(agent_id)
+        if not a or a.status != "Live" or not int(a.vault, 16):
+            return
+        if not self.hl.has_key(a.vault):
+            if agent_id not in self._no_key_warned:
+                log.warning("agent %s: no API wallet key for %s (add it to HL_AGENT_KEYS)", agent_id, a.vault)
+                self._no_key_warned.add(agent_id)
+            return
+
+        vault_book = self.hl.book(a.vault)
+        equity = vault_book.account_value
+        self.equity[agent_id] = equity
+
+        if self._stop_check(agent_id, a, equity):
+            self.stop(a, vault_book, reason="daily stop")
+            return
+
+        # deployer controls: pause, agent-wide stop/target, tighter caps, size, coin filters, benched coins
+        ctl = self.controls.get(agent_id)
+        if ctl["paused"]:
+            if vault_book.positions:
+                self.flatten(a, vault_book, "paused")
+            return
+        self.controls.observe(agent_id, equity)
+        r = self.controls.row(agent_id)
+        hit = agent_exit(equity, r["baseline"] if r else None, r["peak"] if r else None, ctl)
+        if hit:
+            self.controls.pause(agent_id, hit)
+            self.flatten(a, vault_book, hit)
+            self._event(a, "paused", reason=hit)
+            return
+        caps = effective_caps(a.caps, ctl)
+
+        slipping = self.db.slipping()
+        leaders = [self._leader_book(l) for l in a.leaders if l not in slipping]
+        mids = self.hl.mids()
+        target = target_positions(equity, leaders, mids, caps, self.hl.coin_max_leverage())
+        target, release = adjust_targets(target, ctl, self.controls.bench(agent_id))
+        if release:
+            self.controls.release(agent_id, release)
+        current = vault_book.positions
+        if only:
+            target = {only: target[only]} if only in target else {}
+            current = {only: current[only]} if only in current else {}
+
+        meta = self.hl.meta()
+        max_lev = self.hl.coin_max_leverage()
+        for p in plan_orders(current, target, mids):
+            if p.coin not in meta:
+                continue
+            if self.dry_run:
+                log.info("DRY_RUN agent %s %s %+f%s", agent_id, p.coin, p.delta, " (close)" if p.closing else "")
+                continue
+            if p.closing:
+                resp = self.hl.close(a.vault, p.coin, self.slippage)
+            else:
+                size = round_size(p.delta, int(meta[p.coin]["szDecimals"]))
+                if size == 0:
+                    continue
+                self.hl.ensure_leverage(a.vault, p.coin, min(caps.max_leverage, max_lev.get(p.coin, 1)))
+                resp = self.hl.market(a.vault, p.coin, size, self.slippage)
+            if not order_ok(resp):
+                log.warning("order agent %s %s %+f failed: %s", agent_id, p.coin, p.delta, resp)
+
+    def check_exits(self) -> None:
+        """Per-position stop loss / take profit for agents that set them (runs every few seconds)."""
+        mids = None
+        for a in list(self.agents.values()):
+            if a.status != "Live" or not int(a.vault, 16) or not self.hl.has_key(a.vault):
+                continue
+            ctl = self.controls.get(a.id)
+            if ctl["paused"] or not (ctl["slPct"] or ctl["tpPct"]):
+                continue
+            book = self.hl.book(a.vault)
+            if not book.positions:
+                continue
+            mids = mids or self.hl.mids()
+            for coin, size in book.positions.items():
+                why = exit_hit(size, book.entries.get(coin, 0), mids.get(coin, 0), ctl["slPct"], ctl["tpPct"])
+                if not why:
+                    continue
+                log.info("agent %s %s %s: closing", a.id, coin, why)
+                self.controls.bench_coin(a.id, coin, 1 if size > 0 else -1)
+                if not self.dry_run:
+                    resp = self.hl.close(a.vault, coin, self.slippage)
+                    if not order_ok(resp):
+                        log.warning("close %s %s failed: %s", a.id, coin, resp)
+                self._event(a, "exit", coin=coin, reason=why)
+
+    def flatten(self, a: Agent, book: Book, why: str) -> None:
+        log.info("agent %s: closing all positions (%s)", a.id, why)
+        if self.dry_run:
+            return
+        for coin in book.positions:
+            resp = self.hl.close(a.vault, coin, self.slippage)
+            if not order_ok(resp):
+                log.warning("close %s %s failed: %s", a.id, coin, resp)
+
+    def _event(self, a: Agent, kind: str, **fields) -> None:
+        event = {"type": kind, "agentId": a.id, "name": a.name, "time": int(time.time() * 1000), **fields}
+        self.db.push_feed(event)
+        self.feed.broadcast(event)
+
+    def _stop_check(self, agent_id: int, a: Agent, equity: float) -> bool:
+        """Daily stop on 24h trading PnL (flow-adjusted). Falls back to UTC-day equity
+        change if the PnL history isn't available."""
+        now = time.time()
+        hit = self._pnl_cache.get(agent_id)
+        if not hit or now - hit[0] > PNL_CACHE_SECS:
+            hit = (now, self.hl.day_pnl(a.vault))
+            self._pnl_cache[agent_id] = hit
+        day = hit[1]
+        if day is not None:
+            pnl, start = day
+            return daily_stop_hit(start, start + pnl, a.caps)
+
+        today = utc_day()
+        st = self.db.agent(agent_id)
+        if st is None or st["day"] != today:
+            self.db.set_agent(agent_id, day=today, day_start_equity=equity)
+            return False
+        return daily_stop_hit(st["day_start_equity"] or equity, equity, a.caps)
+
+    def stop(self, a: Agent, vault_book: Book, reason: str) -> None:
+        log.warning("stopping agent %s (%s)", a.id, reason)
+        if not self.dry_run and self.hl.has_key(a.vault):
+            for coin in vault_book.positions:
+                resp = self.hl.close(a.vault, coin, self.slippage)
+                if not order_ok(resp):
+                    log.warning("close %s %s failed: %s", a.id, coin, resp)
+        self.chain.set_status(a.id, "Stopped")
+        self.db.set_agent(a.id, stopped_day=utc_day())
+        a.status = "Stopped"
+        event = {"type": "stop", "agentId": a.id, "name": a.name, "reason": reason, "time": int(time.time() * 1000)}
+        self.db.push_feed(event)
+        self.feed.broadcast(event)
+
+    def daily_reset(self) -> None:
+        """New UTC day: resume agents the daily stop paused yesterday (or earlier)."""
+        today = utc_day()
+        for row in self.db.q("SELECT agent_id, stopped_day FROM agent_state WHERE stopped_day IS NOT NULL"):
+            if row["stopped_day"] >= today:
+                continue
+            a = self.agents.get(row["agent_id"])
+            if a and a.status == "Stopped":
+                self.chain.set_status(a.id, "Live")
+                a.status = "Live"
+                log.info("resumed agent %s", a.id)
+            self.db.set_agent(row["agent_id"], stopped_day=None)

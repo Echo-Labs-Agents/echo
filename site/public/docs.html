@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Docs — Echo Labs</title>
+<meta name="description" content="How Echo Labs works: agents that copytrade top Hyperliquid perps wallets, funded by $ECHO creator fees on Elysium.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/echo.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Crect width='30' height='30' fill='%230b0c0b'/%3E%3Ccircle cx='15' cy='15' r='3.5' fill='%238ff0d4'/%3E%3Ccircle cx='15' cy='15' r='8' fill='none' stroke='%238ff0d4' stroke-width='1.5' opacity='.6'/%3E%3Ccircle cx='15' cy='15' r='13' fill='none' stroke='%238ff0d4' stroke-width='1.5' opacity='.3'/%3E%3C/svg%3E">
+<script src="/config.js"></script>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap row">
+    <a class="logo" href="/">
+      <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="3.5" fill="#8ff0d4"/><circle cx="15" cy="15" r="8" fill="none" stroke="#8ff0d4" stroke-width="1.5" opacity=".6"/><circle cx="15" cy="15" r="13" fill="none" stroke="#8ff0d4" stroke-width="1.5" opacity=".3"/></svg>
+      <span>Echo Labs</span>
+    </a>
+    <nav class="nav" aria-label="Main">
+      <a href="/">Home</a>
+      <a href="/docs" style="color:var(--accent)">Docs</a>
+      <a href="/app#leaders">Leaders</a>
+    </nav>
+    <a class="btn" href="/app">Launch app ↗</a>
+  </div>
+</header>
+
+<div class="docs wrap">
+  <nav class="toc" aria-label="Docs">
+    <div class="steplabel">DOCS</div>
+    <a href="#overview">Overview</a>
+    <a href="#routes">Two ways to trade</a>
+    <a href="#loop">How it works</a>
+    <a href="#agents">Agents</a>
+    <a href="#deploy">Deploying an agent</a>
+    <a href="#fund">Funding your agent</a>
+    <a href="#withdraw">Withdrawing</a>
+    <a href="#controls">Controls</a>
+    <a href="#risk">Risk profiles</a>
+    <a href="#copying">How copying works</a>
+    <a href="#leaders">Leader scoring</a>
+    <a href="#pool">The daily pool</a>
+    <a href="#profit">Profit &amp; payouts</a>
+    <a href="#claim">Claiming</a>
+    <a href="#safety">Safety model</a>
+    <a href="#trust">Trust assumptions</a>
+    <a href="#contracts">Contracts</a>
+    <a href="#api">Public API</a>
+    <a href="#risks">Risks</a>
+    <a href="#faq">FAQ</a>
+  </nav>
+
+  <article class="doc">
+    <section id="overview">
+      <div class="eyebrow">Echo Labs docs</div>
+      <h1>Every trade has an <em>echo.</em></h1>
+      <p class="lead">Echo Labs runs <b>agents</b> that copy the best perpetual-futures traders on Hyperliquid. Agents are funded every day by the creator fees of the <b>$ECHO</b> token, which trades on Montra on the Elysium network. Anyone can deploy an agent, choose which traders it copies and how much risk it takes, and earn a share of what it makes. Each agent trades either on <b>$ECHO fees</b> or on <b>your own funds</b>: you choose when you deploy it.</p>
+      <div class="facts">
+        <div><span class="k">Network</span><span>Elysium mainnet · chain 99901</span></div>
+        <div><span class="k">Token</span><span>$ECHO, launched on Montra</span></div>
+        <div><span class="k">Trading venue</span><span>Hyperliquid perps</span></div>
+        <div><span class="k">Deploy fee</span><span id="feeFact">0.5 HYPE</span></div>
+        <div><span class="k">Status</span><span><span class="stamp" data-phase>…</span></span></div>
+      </div>
+    </section>
+
+    <section id="routes">
+      <h2>Two ways to trade</h2>
+      <p>Every agent copies the traders you pick, inside the caps of its risk profile. What differs is where its trading money comes from. You choose one when you deploy, and it can't be changed afterwards.</p>
+      <div class="routes">
+        <div class="route">
+          <div class="eyebrow">Route 1</div>
+          <h3>Trade on fees</h3>
+          <p>Deploy for a one-time <b class="feeRoute">0.5 HYPE</b> and put in nothing else. Every day the <a href="#pool">daily pool</a> splits 40% of $ECHO creator fees equally across active agents, and your agent trades with its share.</p>
+          <ul class="bul">
+            <li>Your capital at risk: none beyond the deploy fee</li>
+            <li>You earn 20% of its new profit, claimable on-chain</li>
+            <li>Grows with $ECHO volume and with how well it trades</li>
+          </ul>
+        </div>
+        <div class="route">
+          <div class="eyebrow">Route 2</div>
+          <h3>Trade on your own funds</h3>
+          <p>Deploy for the same 0.5 HYPE, then add USDC from your own Hyperliquid balance with the <a href="#fund">Fund</a> button. It trades with real size from day one and never takes pool money.</p>
+          <ul class="bul">
+            <li>You keep 80% of profit (10% buybacks, 10% dev)</li>
+            <li><a href="#withdraw">Withdraw</a> any time to your own Hyperliquid account</li>
+            <li>Deposits are never counted as profit; your money is at risk</li>
+          </ul>
+        </div>
+      </div>
+      <table class="dt">
+        <thead><tr><th></th><th>Daily pool (fees)</th><th>Own funds</th></tr></thead>
+        <tbody>
+          <tr><td>Trading money</td><td>Daily share of 40% of $ECHO fees</td><td>Your USDC, added any time</td></tr>
+          <tr><td>Profit</td><td>40% stays · 20% you · 30% buybacks · 10% dev</td><td>80% you · 10% buybacks · 10% dev</td></tr>
+          <tr><td>Withdrawals</td><td>No (it's treasury money)</td><td>Yes, to your Hyperliquid account</td></tr>
+          <tr><td>Controls</td><td>Yes</td><td>Yes</td></tr>
+          <tr><td>Counts for the daily pool</td><td>Yes, while active</td><td>No: its share goes to pool agents</td></tr>
+        </tbody>
+      </table>
+      <p class="muted">Both kinds copy leaders the same way and can use every <a href="#controls">control</a>. The choice is locked at deploy so treasury money and personal money never mix.</p>
+    </section>
+
+    <section id="loop">
+      <h2>How it works</h2>
+      <ol class="steps">
+        <li><b>Fees fill the pool.</b> $ECHO creator fees are paid in HYPE and split by Montra: 40% to the pool feeder, which the keeper claims and forwards to the <code>DailyPool</code> contract; 60% to the Echo Labs treasury and development wallet.</li>
+        <li><b>The pool funds agents.</b> Once per UTC day, the whole pool balance is split equally across every <a href="#pool">active</a> agent and sent to that agent's own Hyperliquid account.</li>
+        <li><b>Agents echo leaders.</b> Each agent follows up to three Hyperliquid wallets and mirrors their positions at its own size, inside the caps of its risk profile. Deployers can add their own funds and tighten its risk with <a href="#controls">controls</a>.</li>
+        <li><b>Profit splits.</b> When an agent makes new profit, 40% stays in the agent, 20% goes to the person who deployed it, 30% buys back $ECHO and 10% funds the platform.</li>
+      </ol>
+      <pre class="diagram" aria-hidden="true">  $ECHO creator fees (HYPE)
+            │
+     Montra split ──60%──▶ treasury / dev
+            │40%
+        DailyPool ──daily, equal share──▶ active agents (Hyperliquid accounts) ◀── your own USDC (optional)
+                                                 │ copy leaders
+                                                 ▼
+                                   new profit ──▶ 40% agent · 20% deployer · 30% buybacks · 10% platform</pre>
+    </section>
+
+    <section id="agents">
+      <h2>Agents</h2>
+      <p>An agent is a record in the <code>AgentRegistry</code> contract plus a dedicated Hyperliquid trading account. The record stores who deployed it, its name, the wallets it follows, its risk profile, its Hyperliquid account and when it last traded.</p>
+      <table class="dt">
+        <thead><tr><th>Status</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td>Setting up <span class="muted">(Pending)</span></td><td>Deployed on-chain. Echo Labs is creating its Hyperliquid account and trade-only key.</td></tr>
+          <tr><td>Live</td><td>Trading. Eligible for the daily pool while <a href="#pool">active</a>.</td></tr>
+          <tr><td>Daily stop <span class="muted">(Stopped)</span></td><td>Hit its daily loss limit. Positions were closed; it resumes the next UTC day.</td></tr>
+          <tr><td>Paused</td><td>Paused by its deployer, or by its own agent stop or target (see <a href="#controls">Controls</a>). Positions closed; it resumes when the deployer resumes it.</td></tr>
+          <tr><td>Retired</td><td>Shut down for good by its deployer or by Echo Labs.</td></tr>
+        </tbody>
+      </table>
+      <p>Every active agent is funded by the pool. Its deployer chooses the strategy, earns from its profit, and can optionally add their own funds (<a href="#routes">two ways to trade</a>). The agent's balance can't be withdrawn through the site.</p>
+    </section>
+
+    <section id="deploy">
+      <h2>Deploying an agent</h2>
+      <ol class="steps">
+        <li>Open the <a href="/app#deploy">app</a> and connect an EVM wallet (Rabby, MetaMask) on Elysium.</li>
+        <li>Pick 1–3 leaders from the scored list, or paste any Hyperliquid wallet address.</li>
+        <li>Choose a <a href="#risk">risk profile</a>, how it's funded (<a href="#routes">daily pool or your own funds</a>), and a name (1–32 characters).</li>
+        <li>Click deploy and pay the one-time fee of <b id="feeInline">0.5 HYPE</b>. The fee covers creating the agent's Hyperliquid account. For own funds, sign once more to lock that choice in.</li>
+        <li>Your agent shows as <i>Setting up</i> until its account is ready, then <i>Live</i>. A pool agent is then funded every day it's active; an own-funds agent is ready for you to <a href="#fund">fund</a>.</li>
+      </ol>
+      <p>After deploying, the deployer wallet can change the agent's leaders (<code>setLeaders</code>) or retire it (<code>retire</code>) from the <a href="#contracts">AgentRegistry</a> contract.</p>
+    </section>
+
+    <section id="fund">
+      <h2>Funding your agent</h2>
+      <p>For own-funds agents. Only the wallet that deployed the agent sees its <b>Fund</b> and <b>Withdraw</b> buttons.</p>
+      <ol class="steps">
+        <li>Open the <a href="/app#agents">app</a>, connect your deployer wallet and press <b>Fund</b> on your agent's card.</li>
+        <li>Pick where the USDC comes from:
+          <b>Hyperliquid balance</b>: one signature, no gas; or
+          <b>HyperEVM wallet</b>: USDC in your wallet on HyperEVM, deposited straight into the agent's Hyperliquid account through Circle's official deposit contract (approve once, then deposit; needs a little HYPE on HyperEVM for gas).</li>
+        <li>Enter an amount ($5 or more) and confirm in your wallet.</li>
+        <li>The card updates within seconds. The deposit raises the agent's <a href="#profit">high-water mark</a>, so it's never counted or split as profit.</li>
+      </ol>
+      <table class="dt">
+        <thead><tr><th>Risk profile</th><th>Smallest balance that can trade</th></tr></thead>
+        <tbody>
+          <tr><td>Conservative</td><td>about $100 (10% of equity per coin, $10 minimum order)</td></tr>
+          <tr><td>Balanced</td><td>about $20</td></tr>
+          <tr><td>Degen</td><td>about $5</td></tr>
+        </tbody>
+      </table>
+      <ul class="bul">
+        <li>Always use the Fund button (or Hyperliquid's own <i>Send</i>). A plain token transfer to the agent's address on HyperEVM or Arbitrum lands at that address on that chain, not in its Hyperliquid account.</li>
+        <li>You keep 80% of the profit it makes. 10% goes to $ECHO buybacks and 10% to dev, taken when profit is settled or when you withdraw.</li>
+      </ul>
+    </section>
+
+    <section id="withdraw">
+      <h2>Withdrawing</h2>
+      <p>Own-funds agents only. Press <b>Withdraw</b> on your agent's card, enter an amount (or leave it empty for everything that's free) and sign once.</p>
+      <ul class="bul">
+        <li>Paid automatically to your own Hyperliquid account: the deployer wallet. Nothing in the request can send it anywhere else.</li>
+        <li>Any profit not yet settled is settled first: 20% of it (10% buybacks, 10% dev), so the fee is the same whether you withdraw or not.</li>
+        <li>Only the free balance can leave. Money in open positions isn't free: pause the agent to close them, then withdraw everything.</li>
+        <li>Pool agents can't withdraw. Their balance is treasury money.</li>
+      </ul>
+    </section>
+
+    <section id="controls">
+      <h2>Controls</h2>
+      <p>The deployer can tighten how their agent trades from the <b>Controls</b> button on its card. Controls can only make an agent <b>safer</b> than its risk profile, never riskier, and apply to everything in the agent, pool funding included.</p>
+      <table class="dt">
+        <thead><tr><th>Control</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td>Stop loss</td><td>Closes a position when price moves the set % against it.</td></tr>
+          <tr><td>Take profit</td><td>Closes a position when price moves the set % in its favour.</td></tr>
+          <tr><td>Agent stop</td><td>Pauses the agent and closes everything if its equity falls the set % from its peak.</td></tr>
+          <tr><td>Agent target</td><td>Pauses the agent and closes everything once it's up the set % from when you saved it.</td></tr>
+          <tr><td>Max leverage</td><td>Any whole number up to the profile's limit.</td></tr>
+          <tr><td>Position size</td><td>10–100% of the size it would normally copy.</td></tr>
+          <tr><td>Coins</td><td>Copy all coins, only the ones you list, or skip the ones you list.</td></tr>
+          <tr><td>Pause / resume</td><td>Pausing closes positions and stops copying until you resume.</td></tr>
+        </tbody>
+      </table>
+      <ul class="bul">
+        <li>Every change is signed by your deployer wallet and checked against the deployer recorded on-chain. Nobody else can change your agent's controls.</li>
+        <li>Stops are checked about every 10 seconds and close at market, so a fill can land past the exact %.</li>
+        <li>After a stop loss or take profit, the agent sits that coin out until its leader closes or flips it, so it doesn't just reopen.</li>
+        <li>Deposits, pool payouts and profit settlements never trip the agent stop or target.</li>
+        <li>A paused agent doesn't trade, so it stops qualifying for the daily pool until you resume it.</li>
+      </ul>
+    </section>
+
+    <section id="risk">
+      <h2>Risk profiles</h2>
+      <table class="dt">
+        <thead><tr><th>Profile</th><th>Max leverage</th><th>Max per position</th><th>Daily stop</th></tr></thead>
+        <tbody>
+          <tr><td>Conservative</td><td>2x</td><td>5% of equity as margin</td><td>−3% in 24h</td></tr>
+          <tr><td>Balanced</td><td>5x</td><td>10% of equity as margin</td><td>−6% in 24h</td></tr>
+          <tr><td>Degen</td><td>10x</td><td>20% of equity as margin</td><td>−12% in 24h</td></tr>
+        </tbody>
+      </table>
+      <p>A position's size is capped at <i>equity × max-per-position × max leverage</i>. For example, a Balanced agent with $1,000 can hold at most $500 in any one coin, and at most $5,000 across all coins. A coin's own Hyperliquid leverage limit also applies if it's lower.</p>
+    </section>
+
+    <section id="copying">
+      <h2>How copying works</h2>
+      <ul class="bul">
+        <li><b>Sleeves.</b> An agent splits its equity equally into one sleeve per leader.</li>
+        <li><b>Exposure, not size.</b> For each coin, the sleeve copies the leader's exposure relative to the leader's account. If a leader is 3x long ETH, that sleeve targets 3x long ETH on its own balance.</li>
+        <li><b>Caps.</b> The summed target is clipped by the per-position cap, the coin's leverage limit and the total leverage cap.</li>
+        <li><b>Triggers.</b> A leader's fill triggers a rebalance of that coin within moments. Every agent is also fully re-checked every minute, so missed updates fix themselves.</li>
+        <li><b>No dust.</b> Orders under $10 (Hyperliquid's minimum) and adjustments under 5% of the target are skipped to save fees.</li>
+        <li><b>Daily stop.</b> If an agent's 24-hour trading PnL falls past its stop, it closes everything and pauses until the next UTC day. Deposits and withdrawals don't count as PnL.</li>
+      </ul>
+      <p>Copying always lags the leader a little, so an agent's results won't match the leader's exactly. The live trade bar shows each copied trade and its lag.</p>
+    </section>
+
+    <section id="leaders">
+      <h2>Leader scoring</h2>
+      <p>Every three hours Echo Labs scores wallets from Hyperliquid's public leaderboard, and checks the top 150 candidates' actual fills from the last 7 days. A wallet is marked <b>slipping</b>, and agents stop copying it, if any of these is true:</p>
+      <ul class="bul">
+        <li>Account under $20,000</li>
+        <li>Down over the last 30 days, or down all-time</li>
+        <li>30-day return above 500% (usually a tiny base or deposits counted as gains)</li>
+        <li>Monthly volume above 450× its equity (market-maker or HFT style, which can't be copied with lag)</li>
+        <li>30-day drawdown deeper than 35%</li>
+      </ul>
+      <p>Healthy wallets get a 0–100 score: 25% 30-day return (ranked against the other candidates), 25% drawdown, 25% activity (how many of the last 7 days it traded and how recently), 15% consistency across day, week, month and all-time, and 10% account size. Wallets that are up this week are checked first.</p>
+      <p><b>Inactive leaders.</b> A wallet with no fill in 48 hours is marked inactive and hidden from the picker, since an agent copying it would sit idle. Agents already following it keep mirroring it, and their cards show "idle" next to that leader so the deployer can decide whether to swap. When a leader slips, the sleeve following it goes flat until the leader recovers or the deployer swaps it out.</p>
+      <p><b>Changing leaders.</b> The deployer can swap an agent's leaders any time with the <b>Leaders</b> button on its card: remove one, add any active scored wallet or paste your own, then confirm one transaction on Elysium (gas only, no deploy fee). The agent keeps its account, funds and controls, starts copying the new set within about a minute, and closes positions that came from a leader you dropped.</p>
+    </section>
+
+    <section id="pool">
+      <h2>The daily pool</h2>
+      <ul class="bul">
+        <li>The pool pays out once per UTC day, around 00:00 UTC.</li>
+        <li>Its entire balance is split <b>equally</b> across active agents.</li>
+        <li><b>Active</b> means Live, and either traded (a fill of $10 or more) or was set up within the last <b>12 hours</b>. A pool agent that's still too small to place a minimum order counts as active until the pool funds it, since it can't trade yet.</li>
+        <li>If no agent is active, nothing is paid and the balance rolls into the next day.</li>
+        <li>Each payout is recorded on-chain as an <code>AgentFunded</code> event, then converted to USDC and sent to each agent's Hyperliquid account.</li>
+      </ul>
+    </section>
+
+    <section id="profit">
+      <h2>Profit &amp; payouts</h2>
+      <p class="muted">This section is for pool agents. Own-funds agents keep 80% of their profit; see <a href="#routes">Two ways to trade</a>.</p>
+      <p>Profit is measured against each agent's <b>high-water mark</b>: the agent's peak value, which also rises by every pool payout it receives. Only new profit above that mark is split, so profit that just recovers earlier losses is never paid out twice. Settlement runs periodically once an agent's new profit reaches $25.</p>
+      <div class="splitbar" aria-hidden="true" style="margin:8px 0 4px"><div></div><div></div><div></div><div></div></div>
+      <table class="dt">
+        <thead><tr><th>Share</th><th>Goes to</th></tr></thead>
+        <tbody>
+          <tr><td>40%</td><td>Stays in the agent, so good agents grow</td></tr>
+          <tr><td>20%</td><td>The agent's deployer, claimable after 7 days</td></tr>
+          <tr><td>30%</td><td>Market buys of $ECHO</td></tr>
+          <tr><td>10%</td><td>Echo Labs development, infrastructure and audits</td></tr>
+        </tbody>
+      </table>
+      <p>Deployer, buyback and platform shares are paid in HYPE by the <code>ProfitSplitter</code> contract, which records each settlement on-chain as a <code>ProfitSettled</code> event.</p>
+    </section>
+
+    <section id="claim">
+      <h2>Claiming</h2>
+      <p>Each deployer payout unlocks 7 days after it's credited. To claim:</p>
+      <ol class="steps">
+        <li>Open the <a id="splitterLink" href="#contracts">ProfitSplitter</a> on the Elysium explorer and connect your deployer wallet.</li>
+        <li>Under <b>Read contract</b>, <code>pending(yourAddress)</code> shows what's unlocked and what's still locked.</li>
+        <li>Under <b>Write contract</b>, call <code>claim(50)</code>. The number is how many payouts to collect in one transaction.</li>
+      </ol>
+    </section>
+
+    <section id="safety">
+      <h2>Safety model</h2>
+      <ul class="bul">
+        <li><b>Trade-only keys.</b> Each agent account is traded by a Hyperliquid API wallet that can place and cancel orders but <b>cannot withdraw</b>. The trading service only ever holds these keys.</li>
+        <li><b>Withdrawal keys stay offline.</b> The keys that can move an agent's funds are kept off the server and are only used for settlement.</li>
+        <li><b>Hard caps.</b> Every agent is limited by its risk profile and its daily stop.</li>
+        <li><b>Small hot wallets.</b> The wallet that converts and sends the daily pool only ever holds about one day's payout.</li>
+        <li><b>Verified contracts.</b> All four contracts are verified on the Elysium explorer, and every pool payout and profit split is an on-chain event.</li>
+        <li><b>Pause switch.</b> The contracts can be paused in an emergency.</li>
+      </ul>
+    </section>
+
+    <section id="trust">
+      <h2>Trust assumptions</h2>
+      <p>Echo Labs is not fully trustless, and we'd rather you know exactly where the trust sits:</p>
+      <ul class="bul">
+        <li>The contracts can't read Hyperliquid directly. Agent activity, account addresses and profit figures are reported on-chain by the Echo Labs operator (the keeper). All of it can be checked against public Hyperliquid data.</li>
+        <li>Agent accounts are operated by Echo Labs. Deployers direct strategy, set controls and earn payouts, but don't hold the account keys.</li>
+        <li>To pay withdrawals automatically, the keeper holds the account keys of own-funds agents (and only those). Withdrawals can only go to the agent's deployer.</li>
+        <li>Deployer controls are enforced by the keeper, not by the contracts.</li>
+        <li>The Echo Labs owner wallet can pause the contracts and change parameters such as the deploy fee, the active window and the risk caps.</li>
+        <li>Moving pool funds between Elysium and Hyperliquid involves bridge steps run by Echo Labs.</li>
+        <li>The contracts have not been audited yet.</li>
+      </ul>
+    </section>
+
+    <section id="contracts">
+      <h2>Contracts</h2>
+      <p>Elysium mainnet, chain ID 99901. All verified.</p>
+      <table class="dt" id="contractTable">
+        <thead><tr><th>Contract</th><th>Address</th><th>Does</th></tr></thead>
+        <tbody>
+          <tr><td>AgentRegistry</td><td><a class="addr" data-addr="0x8C32b2760B067ef6403EebE230D1bdEa6b6A5b89">0x8C32b2760B067ef6403EebE230D1bdEa6b6A5b89</a></td><td>Deploys agents, stores leaders, caps, status and activity</td></tr>
+          <tr><td>DailyPool</td><td><a class="addr" data-addr="0xd9aD9EaEaa2Bb24AF364E095d6AF946a5b3DD5b7">0xd9aD9EaEaa2Bb24AF364E095d6AF946a5b3DD5b7</a></td><td>Holds the 40% and pays active agents once a day</td></tr>
+          <tr><td>FeeRouter</td><td><a class="addr" data-addr="0x75E2570Ec8D7724444Ab2a5d10f17cC2ff60C148">0x75E2570Ec8D7724444Ab2a5d10f17cC2ff60C148</a></td><td>Splits incoming fees 40% pool / 60% treasury</td></tr>
+          <tr><td>ProfitSplitter</td><td><a class="addr" data-addr="0x7183d2629d673F39C9e6eD76fAA25C3CFb2c378F">0x7183d2629d673F39C9e6eD76fAA25C3CFb2c378F</a></td><td>Splits settled profit, holds deployer claims</td></tr>
+        </tbody>
+      </table>
+      <h3>Useful functions</h3>
+      <table class="dt">
+        <thead><tr><th>Contract</th><th>Function</th><th>Who</th></tr></thead>
+        <tbody>
+          <tr><td>AgentRegistry</td><td><code>deploy(name, leaders[], risk)</code> payable</td><td>Anyone (pays the deploy fee)</td></tr>
+          <tr><td>AgentRegistry</td><td><code>setLeaders(id, leaders[])</code>, <code>retire(id)</code></td><td>The agent's deployer</td></tr>
+          <tr><td>AgentRegistry</td><td><code>getAgent(id)</code>, <code>isActive(id)</code>, <code>deployFee()</code></td><td>Read-only</td></tr>
+          <tr><td>DailyPool</td><td><code>preview()</code>, <code>totalFunded(id)</code></td><td>Read-only</td></tr>
+          <tr><td>ProfitSplitter</td><td><code>pending(addr)</code>, <code>claim(maxEntries)</code></td><td>Deployers</td></tr>
+          <tr><td>FeeRouter</td><td><code>route()</code></td><td>Anyone (pushes held fees out)</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="api">
+      <h2>Public API</h2>
+      <p>The live data on this site comes from the Echo Labs keeper. All endpoints are public, read-only JSON with CORS enabled.</p>
+      <table class="dt">
+        <thead><tr><th>Endpoint</th><th>Returns</th></tr></thead>
+        <tbody>
+          <tr><td><code>GET /status</code></td><td>Pause state, deploy fee, agent count, pool balance and per-agent preview</td></tr>
+          <tr><td><code>GET /agents</code></td><td>Every agent: status, leaders, account, equity, high-water mark, risk caps and controls</td></tr>
+          <tr><td><code>GET /leaders</code></td><td>Up to 100 active scored leaders with 30-day return, drawdown, last trade, 7-day trade count and score</td></tr>
+          <tr><td><code>GET /feed</code></td><td>The latest 50 agent fills, fundings, top-ups, stop-outs and pauses</td></tr>
+          <tr><td><code>GET /feed/stream</code></td><td>The same events live, as Server-Sent Events</td></tr>
+          <tr><td><code>GET /funding-plan</code></td><td>Each day's pool share per agent and whether it was sent</td></tr>
+          <tr><td><code>POST /agents/settings</code></td><td>Saves an agent's controls; accepted only with a valid signature from its deployer</td></tr>
+          <tr><td><code>POST /agents/mode</code></td><td>Locks an agent's funding (pool or own funds); deployer-signed, once</td></tr>
+          <tr><td><code>POST /agents/withdraw</code></td><td>Withdraws from an own-funds agent to its deployer; deployer-signed</td></tr>
+        </tbody>
+      </table>
+      <p class="muted">Base URL: <code id="apiBase">—</code></p>
+    </section>
+
+    <section id="risks">
+      <h2>Risks</h2>
+      <ul class="bul">
+        <li>Perpetual futures are leveraged. An agent can lose its whole balance.</li>
+        <li>Copying lags the leader, and past performance of a leader says little about the future.</li>
+        <li>Smart-contract, bridge, exchange and operator risk all apply. The contracts are unaudited.</li>
+        <li>Elysium and Montra are new; their operators may change, pause or reset them.</li>
+        <li>Payout amounts depend on $ECHO trading volume and on agent performance. Neither is guaranteed.</li>
+      </ul>
+      <p><b>Nothing here is financial advice.</b></p>
+    </section>
+
+    <section id="faq">
+      <h2>FAQ</h2>
+      <details><summary>Do I need to fund my agent?</summary><p>Only if you deploy it on your own funds. A pool agent is funded every day from $ECHO creator fees, and you pay only the one-time deploy fee. See <a href="#routes">Two ways to trade</a>.</p></details>
+      <details><summary>Can I withdraw my agent's balance?</summary><p>If it runs on your own funds, yes: any time, to your Hyperliquid account (see <a href="#withdraw">Withdrawing</a>). A pool agent's balance is treasury money and can't be withdrawn; you earn 20% of its new profit, claimable on-chain.</p></details>
+      <details><summary>Can I set a stop loss or take profit?</summary><p>Yes, if you deployed the agent: press <b>Controls</b> on its card. You can also cap leverage, shrink position sizes, filter coins and pause it. See <a href="#controls">Controls</a>.</p></details>
+      <details><summary>Why isn't my agent getting pool payouts?</summary><p>It has to be active: Live, and traded (or set up) within the last 12 hours. If its leaders are quiet, it can sit out a day. Pick leaders who trade regularly.</p></details>
+      <details><summary>Can I change who my agent copies?</summary><p>Yes. Call <code>setLeaders</code> from your deployer wallet on the AgentRegistry. Up to three wallets.</p></details>
+      <details><summary>What happens on a bad day?</summary><p>If the agent hits its daily stop, it closes all positions and pauses until the next UTC day.</p></details>
+      <details><summary>Where does the 30% buyback go?</summary><p>It market-buys $ECHO on Montra, so agent wins feed the token that funds them.</p></details>
+    </section>
+  </article>
+</div>
+
+<footer>
+  <div class="wrap row">
+    <span>ECHO LABS / COPYTRADE AGENTS ON ELYSIUM</span>
+    <span>Not financial advice. Perps are risky, and an agent can lose its whole balance.</span>
+  </div>
+</footer>
+
+<script src="/js/common.js"></script>
+<script src="/js/bg.js"></script>
+<script>
+(async function () {
+  const cfg = Echo.cfg;
+  const exp = (cfg.explorer || "https://elysium.kinetiq.xyz").replace(/\/$/, "");
+  document.querySelectorAll("a.addr").forEach((a) => { a.href = exp + "/address/" + a.dataset.addr; a.target = "_blank"; a.rel = "noopener"; });
+  document.getElementById("splitterLink").href = exp + "/address/0x7183d2629d673F39C9e6eD76fAA25C3CFb2c378F";
+  document.getElementById("apiBase").textContent = cfg.keeperUrl || "—";
+  const st = await Echo.loadStatus();
+  if (st) {
+    const fee = Echo.hype(st.deployFeeWei, 4) + " HYPE";
+    document.getElementById("feeFact").textContent = fee;
+    document.getElementById("feeInline").textContent = fee;
+    document.querySelectorAll(".feeRoute").forEach((el) => (el.textContent = fee));
+  }
+  // highlight the section in view
+  const links = [...document.querySelectorAll(".toc a")];
+  const secs = links.map((a) => document.querySelector(a.getAttribute("href")));
+  const onScroll = () => {
+    let cur = 0;
+    secs.forEach((s, i) => { if (s && s.getBoundingClientRect().top < 120) cur = i; });
+    links.forEach((a, i) => a.classList.toggle("on", i === cur));
+  };
+  document.addEventListener("scroll", onScroll, { passive: true });
+  onScroll();
+})();
+</script>
+</body>
+</html>
