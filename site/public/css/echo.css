@@ -299,3 +299,4 @@ body.has-bgfx { background: transparent; }  /* html keeps the page colour; the c
 .apay-log { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
 .afund-panel .apay-on { grid-column: 1 / -1; flex-direction: row; align-items: center; gap: 10px; min-height: 36px; font-size: 13px; color: var(--text); text-transform: none; letter-spacing: 0; }
 .apay-on input { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
+.aldr-pick[aria-pressed="true"] { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); }

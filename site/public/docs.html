@@ -230,7 +230,8 @@
         <li><b>Approved services only.</b> Paste an x402 URL in the <b>Payments</b> panel and press Check: you see its price and the address it gets paid to, then approve it. The address is locked; if the service ever asks to be paid somewhere else, or 3 paid calls fail, it's suspended until you approve it again.</li>
         <li><b>Ask your agent.</b> Paste a paid URL and press Fetch: the agent pays within the policy and shows the response. One signature lets your browser ask for 24 hours.</li>
         <li><b>Never touches trading.</b> Only free USDC is spent; no position is closed to pay. Payments count as money leaving the agent, like a withdrawal, so they don't trip stops or count as losses.</li>
-        <li><b>Pool agents can't pay.</b> Paying needs the agent's account key, and pool agents' keys are sealed offline. Trading keys can't move money at all.</li>
+        <li><b>Pay on Hyperliquid or Base.</b> Services that take USDC on Hyperliquid are paid directly. Most x402 APIs settle on Base: for those the agent keeps a small float at its own Base address, moving $3 from its Hyperliquid balance with Circle CCTP when it runs low (at most twice a day, never below what it keeps for trading). No ETH needed: the service's facilitator pays the gas.</li>
+        <li><b>Pool agents</b> can pay only services Echo approves, within platform caps ($0.25 a day, $0.05 a payment), and only when Echo switches pool payments on. Their deployer can't add services, so treasury money can't be steered to an address of their choosing. Trading keys can't move money at all.</li>
         <li>A Hyperliquid transfer can't be reversed, so the limits are the protection. Every payment is logged on the agent's card.</li>
       </ul>
       <h3>Echo Labs' paid endpoints</h3>

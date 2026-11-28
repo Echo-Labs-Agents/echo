@@ -110,14 +110,16 @@ def _usd(v, lo: float, hi: float, name: str) -> float:
     return round(x, 2)
 
 
-def validate(raw: dict) -> dict:
-    """Clean a policy from the site, or raise ValueError with a readable reason."""
+def validate(raw: dict, max_daily: float = BETA_MAX_DAILY_USD, max_per: float = BETA_MAX_PER_PAYMENT_USD,
+             allowed: list[dict] | None = None) -> dict:
+    """Clean a policy from the site, or raise ValueError with a readable reason.
+    Pool agents pass Echo's caps and its curated service list as `allowed`."""
     if not isinstance(raw, dict):
         raise ValueError("policy must be an object")
     p = dict(DEFAULTS)
     p["enabled"] = bool(raw.get("enabled", False))
-    p["dailyUsd"] = _usd(raw.get("dailyUsd", DEFAULTS["dailyUsd"]), 0.01, BETA_MAX_DAILY_USD, "daily budget")
-    p["perPaymentUsd"] = _usd(raw.get("perPaymentUsd", DEFAULTS["perPaymentUsd"]), 0.01, BETA_MAX_PER_PAYMENT_USD,
+    p["dailyUsd"] = _usd(raw.get("dailyUsd", min(DEFAULTS["dailyUsd"], max_daily)), 0.01, max_daily, "daily budget")
+    p["perPaymentUsd"] = _usd(raw.get("perPaymentUsd", min(DEFAULTS["perPaymentUsd"], max_per)), 0.01, max_per,
                               "per-payment max")
     if p["perPaymentUsd"] > p["dailyUsd"]:
         raise ValueError("per-payment max can't be more than the daily budget")
@@ -134,6 +136,11 @@ def validate(raw: dict) -> dict:
             continue
         seen.add(o)
         out.append({"origin": o, "payTo": _addr(s.get("payTo"))})
+    if allowed is not None:
+        ok = {(a["origin"], a["payTo"].lower()) for a in allowed}
+        for s in out:
+            if (s["origin"], s["payTo"]) not in ok:
+                raise ValueError(f"{s['origin']} isn't on Echo's approved list for pool agents")
     p["services"] = out
     return p
 
@@ -241,6 +248,11 @@ class Payments:
                          (agent_id, utc_day_start_s(now)))
         return float(rows[0]["s"] or 0)
 
+    def topups_today(self, agent_id: int, now: float | None = None) -> int:
+        rows = self.db.q("SELECT COUNT(*) AS n FROM agent_payments WHERE agent_id=? AND created>=? "
+                         "AND status IN ('bridging', 'bridged')", (agent_id, utc_day_start_s(now)))
+        return int(rows[0]["n"])
+
     def record(self, agent_id: int, url: str, origin: str, amount: float, pay_to: str, status: str,
                detail: str = "") -> int:
         self.db.x("INSERT INTO agent_payments(agent_id, created, url, origin, amount_usd, pay_to, status, detail) "
@@ -266,14 +278,21 @@ class Payments:
         rows = self.db.q("SELECT expires_ms FROM payment_sessions WHERE agent_id=? AND signature=?", (agent_id, signature))
         return bool(rows) and rows[0]["expires_ms"] > time.time() * 1000
 
-    def public(self, agent_id: int, equity: float | None) -> dict:
+    def public(self, agent_id: int, equity: float | None, pool: dict | None = None) -> dict:
+        """pool: Echo's pool-agent settings when this is a pool agent (caps + curated list)."""
         p = self.policy(agent_id)
-        daily = min(p["dailyUsd"], BETA_MAX_DAILY_USD)
+        daily = min(p["dailyUsd"], BETA_MAX_DAILY_USD, pool["dailyUsd"] if pool else BETA_MAX_DAILY_USD)
         if equity:
             daily = min(daily, equity * BETA_MAX_DAILY_EQUITY_PCT / 100)
         services = []
         for s in p["services"]:
             st = self.service(agent_id, s["origin"]) or {}
             services.append({**s, "suspended": st.get("suspended")})
-        return {**p, "services": services, "dailyEffectiveUsd": round(daily, 2),
-                "spentTodayUsd": round(self.spent_today(agent_id), 2), "log": self.log(agent_id)}
+        out = {**p, "services": services, "dailyEffectiveUsd": round(daily, 2),
+               "spentTodayUsd": round(self.spent_today(agent_id), 2), "log": self.log(agent_id)}
+        if pool:
+            out.update(curatedOnly=True, curated=pool.get("services", []),
+                       caps={"dailyUsd": pool["dailyUsd"], "perPaymentUsd": pool["perPaymentUsd"]})
+        else:
+            out.update(curatedOnly=False, caps={"dailyUsd": BETA_MAX_DAILY_USD, "perPaymentUsd": BETA_MAX_PER_PAYMENT_USD})
+        return out

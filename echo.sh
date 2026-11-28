@@ -17,6 +17,8 @@
 #   ./echo.sh new-agent <id>    give a deployed agent its own Hyperliquid account (+ trade-only API key)
 #   ./echo.sh evm-usdc <id>     move USDC that was sent to an agent on HyperEVM into its Hyperliquid perps
 #   ./echo.sh railway-keys      push agent API keys to Railway after new-agent
+#   ./echo.sh pool-payments '<json>'   let pool agents pay x402 services from Echo's approved list
+#   ./echo.sh pool-payments-off  turn pool agent payments off and remove their keys from Railway
 #   ./echo.sh status            agents on-chain + what the keeper sees
 #   ./echo.sh settle-withdraw   move 60% of each agent's new profit to the funding wallet
 #   ./echo.sh settle-finalize <hype_wei>   split HYPE on Elysium across settlements (ProfitSplitter)
@@ -378,6 +380,29 @@ print('crypto self-test ok')
 
 cmd_sync_keys() { load; SEAL_PRIVATE_KEY_FILE="$SEAL" cli sync-keys; }
 
+cmd_pool_payments() {  # pool agents may pay ONLY these Echo-approved services, within platform caps
+  need railway "brew install railway"; load
+  local services="${1:-}"
+  [ -n "$services" ] || die "usage: NETWORK=mainnet ./echo.sh pool-payments '[{\"origin\":\"https://…\",\"payTo\":\"0x…\"}]'"
+  printf '%s' "$services" | python3 -c 'import json,sys; v=json.load(sys.stdin); assert isinstance(v,list) and all(s.get("origin","").startswith("https://") and len(s.get("payTo",""))==42 for s in v)' \
+    || die "services must be a JSON list of {\"origin\": \"https://…\", \"payTo\": \"0x…\"}"
+  SEAL_PRIVATE_KEY_FILE="$SEAL" cli sync-keys >/dev/null
+  # pool agents' account keys go in their OWN variable: never HL_ACCOUNT_KEYS, which enables withdrawals
+  local keys n
+  keys=$(cli pool-keys-json) || die "couldn't read agents from the keeper (is KEEPER_URL set?)"
+  n=$(printf '%s' "$keys" | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')
+  cd "$ROOT/keeper"
+  railway variables --set "POOL_PAYMENTS=true" --set "POOL_PAY_SERVICES=$services" --set "HL_POOL_PAY_KEYS=$keys" >/dev/null
+  say "Pool payments on for $n pool agent(s); approved services: $services (redeploys the keeper)"
+}
+
+cmd_pool_payments_off() {
+  need railway "brew install railway"; load
+  cd "$ROOT/keeper"
+  railway variables --set "POOL_PAYMENTS=false" --set "HL_POOL_PAY_KEYS={}" >/dev/null
+  say "Pool payments off; pool agents' keys removed from Railway (redeploys the keeper)"
+}
+
 cmd_status() { load; cli status; }
 cmd_settle_withdraw() { load; SEAL_PRIVATE_KEY_FILE="$SEAL" cli sync-keys; cli settle-withdraw "$@"; }
 cmd_settle_finalize() { load; cli settle-finalize "$@"; }
@@ -399,8 +424,10 @@ case "${1:-}" in
   keeper-deploy) cmd_keeper_deploy ;;
   site) cmd_site ;;
   new-agent) shift; cmd_new_agent "$@" ;;
+  pool-payments) shift; cmd_pool_payments "$@" ;;
+  pool-payments-off) cmd_pool_payments_off ;;
   status) cmd_status ;;
   settle-withdraw) shift; cmd_settle_withdraw "$@" ;;
   settle-finalize) shift; cmd_settle_finalize "$@" ;;
-  *) sed -n '2,27p' "$0"; exit 1 ;;
+  *) sed -n '2,29p' "$0"; exit 1 ;;
 esac

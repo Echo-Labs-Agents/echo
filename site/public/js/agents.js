@@ -253,7 +253,7 @@
     }
     if (a.panel === "ctl") { renderControls(a, el); return; }
     if (a.panel === "leaders") { renderLeaders(a, el); return; }
-    if (a.panel === "pay" && a.mode === "own") { renderPayments(a, el); return; }
+    if (a.panel === "pay" && a.payments) { renderPayments(a, el); return; }
     if (a.panel === "withdraw" && a.mode === "own") { renderWithdraw(a, el); return; }
     if (a.panel !== "fund" || !canFund(a)) {
       const paused = a.controls && a.controls.paused;
@@ -263,6 +263,7 @@
         <button type="button" class="btn ghost afund-btn" data-act="open-pay" data-id="${a.id}">Payments</button>` : ""}
         <button type="button" class="btn ghost afund-btn" data-act="open-ctl" data-id="${a.id}">Controls</button>
         <button type="button" class="btn ghost afund-btn" data-act="open-leaders" data-id="${a.id}">Leaders</button>
+        ${a.mode !== "own" && a.payments ? `<button type="button" class="btn ghost afund-btn" data-act="open-pay" data-id="${a.id}">Payments</button>` : ""}
         ${paused ? `<button type="button" class="btn afund-btn" data-act="resume" data-id="${a.id}">Resume</button>` : ""}
         ${chooseMode}
       </div>`;
@@ -531,16 +532,22 @@
       <button type="button" data-act="pay-del" data-origin="${esc(x.origin)}" data-id="${a.id}" aria-label="Remove ${esc(x.origin)}">×</button></span>`;
     const pr = a.probe;
     const log = (p.log || []).slice(0, 5);
+    const caps = p.caps || { dailyUsd: 5, perPaymentUsd: 1 };
+    const curated = p.curatedOnly ? (p.curated || []) : null;
+    const picked = (o) => d.services.some((x) => x.origin === o);
     el.innerHTML = `<div class="afund-panel">
       <form id="payf-${a.id}" class="actl-grid" onsubmit="return false">
-        <label class="apay-on"><input type="checkbox" name="enabled" ${d.enabled ? "checked" : ""}> Let this agent pay for things from its own USDC</label>
-        <label>Daily budget <i>beta cap $5, and 5% of equity</i><span class="actl-in">$<input name="dailyUsd" type="number" min="0.01" max="5" step="0.01" value="${d.dailyUsd}"></span></label>
-        <label>Per payment <i>beta cap $1</i><span class="actl-in">$<input name="perPaymentUsd" type="number" min="0.01" max="1" step="0.01" value="${d.perPaymentUsd}"></span></label>
+        <label class="apay-on"><input type="checkbox" name="enabled" ${d.enabled ? "checked" : ""}> ${a.mode === "own" ? "Let this agent pay for things from its own USDC" : "Let this agent pay Echo-approved services from its pool funding"}</label>
+        <label>Daily budget <i>cap $${caps.dailyUsd}${curated ? " (pool agents)" : ", and 5% of equity"}</i><span class="actl-in">$<input name="dailyUsd" type="number" min="0.01" max="${caps.dailyUsd}" step="0.01" value="${d.dailyUsd}"></span></label>
+        <label>Per payment <i>cap $${caps.perPaymentUsd}</i><span class="actl-in">$<input name="perPaymentUsd" type="number" min="0.01" max="${caps.perPaymentUsd}" step="0.01" value="${d.perPaymentUsd}"></span></label>
         <label>Keep for trading <i>never pay below this</i><span class="actl-in">$<input name="keepUsd" type="number" min="0" step="1" value="${d.keepUsd}"></span></label>
       </form>
+      ${curated ? `<label>Services (Echo-approved for pool agents)</label>
+      <div class="aldr-chips">${curated.length ? curated.map((c) => `<button type="button" class="aldr-pick" aria-pressed="${picked(c.origin)}" data-act="pay-cur" data-origin="${esc(c.origin)}" data-payto="${esc(c.payTo)}" data-id="${a.id}">${picked(c.origin) ? "✓ " : ""}${esc(host(c.origin))}</button>`).join("") : '<span class="muted">Echo hasn\'t approved any services for pool agents yet.</span>'}</div>
+      <span class="muted">This agent runs on the daily pool, so it can only pay services Echo has approved.</span>` : `
       <label>Approved services (up to 3)</label>
-      <div class="aldr-chips">${d.services.length ? d.services.map(svc).join("") : '<span class="muted">None yet. The agent can only pay services you approve.</span>'}</div>
-      ${d.services.length < 3 ? `<div class="afund-row">
+      <div class="aldr-chips">${d.services.length ? d.services.map(svc).join("") : '<span class="muted">None yet. The agent can only pay services you approve.</span>'}</div>`}
+      ${!curated && d.services.length < 3 ? `<div class="afund-row">
         <input id="papr-${a.id}" type="text" placeholder="https://… an x402 URL to approve" spellcheck="false" autocomplete="off" value="${pr && pr.url ? esc(pr.url) : ""}">
         <button type="button" class="btn ghost" data-act="pay-probe" data-id="${a.id}">Check</button>
       </div>` : ""}
@@ -560,9 +567,9 @@
         <button type="button" class="btn ghost" data-act="pay-fetch" data-id="${a.id}">Fetch</button>
       </div>
       <pre class="apay-out" data-k="pout" hidden></pre>
-      ${log.length ? `<div class="apay-log">${log.map((l) => `<span><b class="${l.status === "paid" ? "accent" : l.status === "refused" ? "muted" : "rose"}">${esc(l.status.toUpperCase())}</b> $${l.usd} · ${esc(host(l.origin))}${l.detail ? ` <span class="muted">${esc(l.detail)}</span>` : ""}<i>${ago(l.time)}</i></span>`).join("")}</div>` : ""}
+      ${log.length ? `<div class="apay-log">${log.map((l) => `<span><b class="${l.status === "paid" || l.status === "bridged" ? "accent" : l.status === "refused" || l.status === "bridging" ? "muted" : "rose"}">${esc(l.status === "bridged" || l.status === "bridging" ? "TO BASE" : l.status.toUpperCase())}</b> $${l.usd} · ${esc(l.origin === "base" ? "float" : host(l.origin))}${l.detail ? ` <span class="muted">${esc(l.detail)}</span>` : ""}<i>${ago(l.time)}</i></span>`).join("")}</div>` : ""}
       <ul>
-        <li>Paid in USDC from this agent's own Hyperliquid balance with x402: gasless, and it can't be reversed.</li>
+        <li>Paid in USDC with x402, gasless, and it can't be reversed. Services on Hyperliquid are paid directly; services on Base are paid from a small float: the agent moves $3 from its Hyperliquid balance to its own Base address when it runs low.</li>
         <li>Only approved services, each locked to the address it gets paid to; 3 failed paid calls suspend a service.</li>
         <li>Only free USDC is spent; payments never close positions. Today's spending shows on the card.</li>
       </ul>
@@ -767,6 +774,11 @@
       probeService(a, b);
     } else if (act === "pay-approve") {
       readPayForm(a); payDraft(a).services.push(a.probe.service); a.probe = null; renderFund(a);
+    } else if (act === "pay-cur") {
+      readPayForm(a); const d = payDraft(a);
+      d.services = d.services.some((x) => x.origin === b.dataset.origin) ? d.services.filter((x) => x.origin !== b.dataset.origin)
+        : [...d.services, { origin: b.dataset.origin, payTo: b.dataset.payto }];
+      renderFund(a);
     } else if (act === "pay-del") {
       readPayForm(a); const d = payDraft(a); d.services = d.services.filter((x) => x.origin !== b.dataset.origin); renderFund(a);
     } else if (act === "pay-save") {

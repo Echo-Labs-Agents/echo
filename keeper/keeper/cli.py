@@ -318,6 +318,16 @@ def cmd_account_keys_json(cfg, db, args):
                       if e.get("account_key") and e["account"].lower() in own}))
 
 
+def cmd_pool_keys_json(cfg, db, args):
+    """Account keys for POOL agents, only for POOL_PAYMENTS (Echo-approved services, platform caps).
+    Kept out of HL_ACCOUNT_KEYS on purpose: those enable withdrawals, these must not."""
+    svc = _service("/agents") or []
+    pool = {a["account"].lower() for a in svc if a.get("mode") != "own" and a.get("account")}
+    ks = load_keystore()
+    print(json.dumps({e["account"].lower(): e["account_key"] for e in ks.values()
+                      if e.get("account_key") and e["account"].lower() in pool}))
+
+
 def cmd_settle_finalize(cfg, db, args):
     rows = db.q("SELECT * FROM settlements WHERE status='withdrawn' ORDER BY id")
     if not rows:
@@ -346,6 +356,7 @@ def main() -> None:
     s.add_argument("--execute", action="store_true")
     sub.add_parser("keys-json")
     sub.add_parser("account-keys-json")
+    sub.add_parser("pool-keys-json")
     sub.add_parser("sync-keys")
     sub.add_parser("scout")
     s = sub.add_parser("distribute-now")
@@ -357,7 +368,7 @@ def main() -> None:
     s.add_argument("--execute", action="store_true")
     args = p.parse_args()
 
-    cfg = config.load(require_chain=args.cmd not in ("keys-json", "account-keys-json", "sync-keys"))
+    cfg = config.load(require_chain=args.cmd not in ("keys-json", "account-keys-json", "pool-keys-json", "sync-keys"))
     db = DB(os.environ.get("CLI_DB_PATH", "./echo-cli.db"))
     {
         "status": cmd_status,
@@ -366,6 +377,7 @@ def main() -> None:
         "scout": cmd_scout,
         "distribute-now": cmd_distribute,
         "account-keys-json": cmd_account_keys_json,
+        "pool-keys-json": cmd_pool_keys_json,
         "sync-keys": cmd_sync_keys,
         "settle-withdraw": cmd_settle_withdraw,
         "settle-finalize": cmd_settle_finalize,

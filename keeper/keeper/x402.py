@@ -24,6 +24,7 @@ import urllib.request
 from decimal import Decimal, InvalidOperation
 from typing import Callable
 
+from .hl import action_ok
 from .payments import Payments, check_payment, origin_of, safe_host
 
 log = logging.getLogger("x402")
@@ -150,13 +151,33 @@ def preview(body: bytes, n: int = 4000) -> str:
 
 # ------------------------------------------------------------------ buyer: agents paying
 
+def pick_payable(required: dict, testnet: bool, base_ok: bool) -> tuple[str, dict]:
+    """("hl" | "base", requirement). Hyperliquid first (no bridging), then Base USDC."""
+    try:
+        return "hl", pick_requirement(required, testnet)
+    except ValueError:
+        pass
+    if base_ok:
+        from .base import is_base_requirement
+        for r in (required or {}).get("accepts") or []:
+            if is_base_requirement(r):
+                return "base", r
+    raise ValueError("the service doesn't accept USDC on Hyperliquid or Base (x402 exact)")
+
+
 class Payer:
-    def __init__(self, hl, db, feed, payments: Payments, controls, modes, account_key: Callable[[str], str | None],
-                 testnet: bool, dry_run: bool, get=http_get, sign=sdk_sign):
+    """Pays x402 services for an agent. `account_key(agent)` returns the agent's account key or None:
+    own-funds keys, plus pool agents' keys only when pool payments are on (never withdrawal keys)."""
+
+    def __init__(self, hl, db, feed, payments: Payments, controls, modes, account_key: Callable,
+                 testnet: bool, dry_run: bool, get=http_get, sign=sdk_sign, base=None, topup_usd: float = 3.0,
+                 pool: dict | None = None):
         self.hl, self.db, self.feed, self.payments = hl, db, feed, payments
         self.controls, self.modes = controls, modes
         self.account_key, self.testnet, self.dry_run = account_key, testnet, dry_run
-        self.get, self.sign = get, sign
+        self.get, self.sign, self.base, self.topup_usd = get, sign, base, topup_usd
+        # pool: {"enabled": bool, "dailyUsd": cap, "perPaymentUsd": cap, "services": [{"origin", "payTo"}]}
+        self.pool = pool or {"enabled": False}
         self._locks: dict[int, threading.Lock] = {}
 
     def account_exists(self, address: str) -> bool:
@@ -173,17 +194,33 @@ class Payer:
         code, hdrs, body = self.get(url)
         if code != 402:
             return {"origin": origin, "status": code, "free": code == 200}
-        req = pick_requirement(payment_required(code, hdrs, body), self.testnet)
-        return {"origin": origin, "status": 402, "price": str(req["amount"]), "payTo": req["payTo"].lower(),
-                "payToExists": self.account_exists(req["payTo"]),
-                "network": req["network"], "asset": req["asset"], "description": req.get("description")
-                or ((payment_required(code, hdrs, body).get("resource") or {}).get("description"))}
+        required = payment_required(code, hdrs, body)
+        rail, req = pick_payable(required, self.testnet, self.base is not None)
+        price = str(req["amount"]) if rail == "hl" else f"{self._base_usd(req):g}"
+        return {"origin": origin, "status": 402, "price": price, "payTo": req["payTo"].lower(),
+                "network": req["network"], "rail": rail, "asset": req["asset"],
+                "payToExists": self.account_exists(req["payTo"]) if rail == "hl" else True,
+                "description": req.get("description") or ((required.get("resource") or {}).get("description"))}
+
+    @staticmethod
+    def _base_usd(req: dict) -> float:
+        from .base import atomic_amount
+        return atomic_amount(req) / 1e6
+
+    def _policy_for(self, agent) -> tuple[dict, bool]:
+        mode = self.modes.get(agent.id)
+        policy = self.payments.policy(agent.id)
+        if mode == "own":
+            return policy, False
+        if not self.pool.get("enabled"):
+            raise ValueError("pool agents can't pay for things yet")
+        return {**policy, "dailyUsd": min(policy["dailyUsd"], self.pool["dailyUsd"]),
+                "perPaymentUsd": min(policy["perPaymentUsd"], self.pool["perPaymentUsd"])}, True
 
     def pay(self, agent, url: str) -> dict:
         """Fetch `url` for this agent, paying if the policy allows. Returns status, amount paid, body preview."""
-        if self.modes.get(agent.id) != "own":
-            raise ValueError("only own-funds agents can pay for things")
-        key = self.account_key(agent.vault)
+        policy, is_pool = self._policy_for(agent)
+        key = self.account_key(agent)
         if not key:
             raise ValueError("payments aren't switched on for this agent's account yet")
         origin = origin_of(url)
@@ -192,20 +229,22 @@ class Payer:
             code, hdrs, body = self.get(url)
             if code != 402:
                 return {"status": code, "paidUsd": 0, "body": preview(body)}
-            req = pick_requirement(payment_required(code, hdrs, body), self.testnet)
-            amount = dec(req["amount"])
-            usd = float(amount)
+            required = payment_required(code, hdrs, body)
+            rail, req = pick_payable(required, self.testnet, self.base is not None)
+            usd = float(dec(req["amount"])) if rail == "hl" else self._base_usd(req)
             pay_to = str(req["payTo"]).lower()
-            policy = self.payments.policy(agent.id)
             service = self.payments.service(agent.id, origin)
             if service and pay_to != service["payTo"] and not service["suspended"]:
                 self.payments.suspend(agent.id, origin, "pay-to address changed")
                 service = self.payments.service(agent.id, origin)
+            if is_pool and not any(c["origin"] == origin and c["payTo"] == pay_to for c in self.pool.get("services", [])):
+                service = None  # pool agents: Echo-approved services only
             free = self.hl.withdrawable(agent.vault)
             equity = self.hl.book(agent.vault).account_value
             try:
-                check_payment(policy, usd, self.payments.spent_today(agent.id), free, equity, pay_to, service)
-                if not self.account_exists(pay_to):
+                check_payment(policy, usd, self.payments.spent_today(agent.id),
+                              free if rail == "hl" else float("inf"), equity, pay_to, service)
+                if rail == "hl" and not self.account_exists(pay_to):
                     raise ValueError("the service's Hyperliquid account doesn't exist yet: Hyperliquid would charge "
                                      "this agent an extra $1 to create it, so the payment was refused")
             except ValueError as e:
@@ -213,14 +252,18 @@ class Payer:
                 raise
             if self.dry_run:
                 self.payments.record(agent.id, url, origin, usd, pay_to, "refused", "dry run: not paid")
-                return {"status": 402, "paidUsd": 0, "dryRun": True, "price": str(amount)}
-            pid = self.payments.record(agent.id, url, origin, usd, pay_to, "pending")
-            action = {"destination": req["payTo"], "sourceDex": "",
-                      "destinationDex": (req.get("extra") or {}).get("destinationDex", "spot"),
-                      "token": req["asset"], "amount": str(req["amount"]), "nonce": int(time.time() * 1000)}
-            signature = self.sign(key, full_action(action, self.testnet))
-            payload = {"x402Version": VERSION, "resource": {"url": url}, "accepted": req,
-                       "payload": {"signature": signature, "action": action}}
+                return {"status": 402, "paidUsd": 0, "dryRun": True, "price": f"{usd:g}"}
+            if rail == "base":
+                self._ensure_float(agent, key, usd, policy, free, is_pool)
+            pid = self.payments.record(agent.id, url, origin, usd, pay_to, "pending", "Base" if rail == "base" else "")
+            if rail == "hl":
+                action = {"destination": req["payTo"], "sourceDex": "",
+                          "destinationDex": (req.get("extra") or {}).get("destinationDex", "spot"),
+                          "token": req["asset"], "amount": str(req["amount"]), "nonce": int(time.time() * 1000)}
+                payload = {"x402Version": VERSION, "resource": {"url": url}, "accepted": req,
+                           "payload": {"signature": self.sign(key, full_action(action, self.testnet)), "action": action}}
+            else:
+                payload = self.base.payment(key, req, int(required.get("x402Version") or 2), url)
             token = b64(payload)
             try:
                 code2, hdrs2, body2 = self.get(url, {HEADER_PAY: token, "X-PAYMENT": token})
@@ -232,23 +275,54 @@ class Payer:
                 self.payments.update(pid, "failed", f"HTTP {code2}: {preview(body2, 300)}")
                 self.payments.failed(agent.id, origin)
                 raise ValueError(f"the service answered {code2} after payment")
-            self.payments.update(pid, "paid", "")
+            self.payments.update(pid, "paid", "Base" if rail == "base" else "")
             self.payments.succeeded(agent.id, origin)
-            self._outflow(agent, usd, origin)
-            return {"status": 200, "paidUsd": usd, "body": preview(body2),
+            if rail == "hl":
+                self._outflow(agent, usd, is_pool)
+            self._event(agent, usd, origin, rail)
+            return {"status": 200, "paidUsd": usd, "rail": rail, "body": preview(body2),
                     "contentType": hdrs2.get("CONTENT-TYPE", "")}
 
-    def _outflow(self, agent, usd: float, origin: str) -> None:
+    def _ensure_float(self, agent, key: str, usd: float, policy: dict, free: float, is_pool: bool) -> None:
+        """Make sure the agent's Base float covers `usd`, bridging one top-up from Hyperliquid if not."""
+        addr = self.base.address_of(key)
+        have = self.base.usdc_balance(addr)
+        if have >= usd:
+            return
+        if self.payments.topups_today(agent.id) >= 2:
+            raise ValueError("already moved funds to Base twice today; try again tomorrow")
+        topup = self.topup_usd
+        if free - topup < policy.get("keepUsd", 0):
+            raise ValueError(f"not enough free USDC to move ${topup:g} to Base without dipping below "
+                             f"${policy['keepUsd']:g} for trading")
+        rid = self.payments.record(agent.id, "", "base", topup, addr.lower(), "bridging", "Hyperliquid -> Base")
+        r = self.base.bridge(key, topup)
+        if not action_ok(r):
+            self.payments.update(rid, "failed", f"bridge refused: {r}")
+            raise ValueError("Hyperliquid refused the move to Base")
+        self._outflow(agent, topup, is_pool)  # the float has left the Hyperliquid account
+        arrived = self.base.wait_for(addr, usd)
+        if arrived < usd:
+            self.payments.update(rid, "bridged", "on its way to Base")
+            raise ValueError(f"moving ${topup:g} to Base for payments: it usually lands within a minute, try again")
+        self.payments.update(rid, "bridged", f"float on Base: ${arrived:.2f}")
+        log.info("agent %s moved $%s to Base (float now $%.2f)", agent.id, topup, arrived)
+
+    def _outflow(self, agent, usd: float, is_pool: bool) -> None:
+        """Money leaving the Hyperliquid account. Own funds: lower the high-water mark so it isn't a
+        trading loss. Pool (treasury) money: leave the mark alone, so refilling it never counts as profit."""
         st = self.db.agent(agent.id)
-        if st and st["hwm_usd"] is not None:
+        if not is_pool and st and st["hwm_usd"] is not None:
             self.db.set_agent(agent.id, hwm_usd=st["hwm_usd"] - usd)
         if self.controls:
             self.controls.flow(agent.id, -usd)
+
+    def _event(self, agent, usd: float, origin: str, rail: str) -> None:
         event = {"type": "paid", "agentId": agent.id, "name": agent.name, "usd": round(usd, 4),
-                 "service": origin.split("//", 1)[1], "time": int(time.time() * 1000)}
+                 "service": origin.split("//", 1)[1], "rail": rail, "time": int(time.time() * 1000)}
         self.db.push_feed(event)
         self.feed.broadcast(event)
-        log.info("agent %s paid $%s to %s", agent.id, usd, origin)
+        log.info("agent %s paid $%s to %s (%s)", agent.id, usd, origin, rail)
 
 
 # ------------------------------------------------------------------ seller: Echo's paid endpoints

@@ -88,7 +88,8 @@ An agent asks a URL for data; the service answers `402 Payment Required` with a 
 
 - Only free USDC is spent; no position is ever closed to pay. Payments count as money leaving the agent, so they don't trip stops or count as trading losses.
 - A service that changes its pay-to address, or fails 3 paid calls, is suspended until the deployer approves it again.
-- Pool agents can't pay: paying needs the account key, and theirs are sealed offline. Trading (API) keys can't move funds at all.
+- **Hyperliquid or Base.** Services paid on Hyperliquid get a direct gasless transfer. Most x402 APIs settle in USDC on Base: for those the agent keeps a small float at its own Base address, moving $3 from its Hyperliquid balance with Circle CCTP (`sendToEvmWithData`, domain 6) when it runs low, at most twice a day. It then pays with a standard EIP-3009 authorization, so it never needs ETH.
+- **Pool agents** can pay only services on Echo's approved list, within platform caps ($0.25/day, $0.05/payment), and only while `POOL_PAYMENTS` is on. Their keys live in a separate variable from own-funds keys, so they can never withdraw. Trading (API) keys can't move funds at all.
 - **Ask your agent:** paste a paid URL and the agent fetches it within the policy. One signature authorizes a browser for 24 hours.
 
 **Selling (Echo Labs' paid endpoints).** 100% of revenue goes to the $ECHO buyback wallet on Hyperliquid.

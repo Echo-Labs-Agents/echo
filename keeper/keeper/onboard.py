@@ -38,11 +38,12 @@ LOW_FLOAT_WARN_SECS = 3600
 
 class Onboarder:
     def __init__(self, hl: HL, chain: Chain, db: DB, feed: Feed, keys: KeyStore, modes: Modes,
-                 funding_key: str, withdrawer=None, dry_run: bool = False):
+                 funding_key: str, withdrawer=None, dry_run: bool = False, keep_pool_keys: bool = False):
         self.hl, self.chain, self.db, self.feed, self.keys, self.modes = hl, chain, db, feed, keys, modes
         self.funding = Account.from_key(funding_key)
         self.withdrawer = withdrawer
         self.dry_run = dry_run
+        self.keep_pool_keys = keep_pool_keys  # POOL_PAYMENTS: pool agents pay from Echo-approved services
         self._warned = 0.0
         self._failures: dict[int, int] = {}
 
@@ -130,7 +131,7 @@ class Onboarder:
         self.keys.mark(a.id, done=1)
         if own and self.withdrawer:
             self.withdrawer.keys[account.lower()] = account_key
-        else:
+        elif not self.keep_pool_keys:
             self.keys.wipe_usable(a.id)  # pool agent: from now on only the sealed copy exists
         log.info("agent %s (%s) set up as %s: account %s, activate tx %s", a.id, a.name,
                  "own funds" if own else "pool", account, tx)

@@ -46,6 +46,14 @@ class Config:
     echo_token: str = "0xa36d9618b15ea34e6bd116c820793fa697e13777"
     public_url: str = ""   # this keeper's public URL, for x402 resource links
     x402_sell: bool = True
+    base_payments: bool = True
+    base_rpc_url: str = "https://mainnet.base.org"
+    base_topup_usd: float = 3.0
+    pool_payments: bool = False
+    pool_pay_daily_usd: float = 0.25
+    pool_pay_per_usd: float = 0.05
+    pool_pay_services: list = None  # [{"origin": "https://…", "payTo": "0x…"}], Echo-curated
+    hl_pool_pay_keys: dict = None   # pool agents' account keys, only when POOL_PAYMENTS is on
     dev_wallet: str = ""
 
     # Funding (automatic swap + send). The funding wallet only ever holds ~one day's pool.
@@ -96,6 +104,14 @@ def load(require_chain: bool = True) -> Config:
         echo_token=_opt("ECHO_TOKEN", "0xa36d9618b15ea34e6bd116c820793fa697e13777"),
         public_url=_opt("PUBLIC_URL", _opt("KEEPER_URL", "")),
         x402_sell=_bool("X402_SELL", "true"),
+        base_payments=_bool("BASE_PAYMENTS", "true"),
+        base_rpc_url=_opt("BASE_RPC_URL", "https://mainnet.base.org"),
+        base_topup_usd=float(_opt("BASE_TOPUP_USD", "3")),
+        pool_payments=_bool("POOL_PAYMENTS", "false"),
+        pool_pay_daily_usd=float(_opt("POOL_PAY_DAILY_USD", "0.25")),
+        pool_pay_per_usd=float(_opt("POOL_PAY_PER_USD", "0.05")),
+        pool_pay_services=json.loads(_opt("POOL_PAY_SERVICES", "[]")),
+        hl_pool_pay_keys={k.lower(): v for k, v in json.loads(_opt("HL_POOL_PAY_KEYS", "{}")).items()},
         dev_wallet=_opt("DEV_WALLET", ""),
         funding_key=_opt("FUNDING_KEY", ""),
         feeder_key=_opt("FEEDER_KEY", ""),

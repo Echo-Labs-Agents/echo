@@ -16,6 +16,8 @@ from .onboard import Onboarder
 from .withdraw import Withdrawer
 from .payments import Payments, policy_message, session_message, validate as validate_policy, SESSION_MAX_MS
 from .x402 import Payer, X402Server
+from .base import BaseRail
+from .payments import origin_of
 from .deposits import DepositWatcher
 from .db import DB
 from .feed import Feed, serve
@@ -68,16 +70,41 @@ def main() -> None:
         keys = KeyStore(db, cfg.keystore_secret, cfg.seal_public_key)
         hl.agent_keys.update(keys.api_keys())
         withdrawer.keys.update(keys.usable_account_keys(modes.own_ids()))
+        if not cfg.pool_payments:  # pool payments off: no pool agent keeps a usable key
+            for r in db.q("SELECT agent_id FROM agent_keys WHERE done=1 AND account_key_enc IS NOT NULL"):
+                if r["agent_id"] not in modes.own_ids():
+                    keys.wipe_usable(r["agent_id"])
+                    log.info("agent %s: pool payments are off, wiped its usable account key", r["agent_id"])
         if cfg.auto_onboard and cfg.funding_key:
-            onboarder = Onboarder(hl, chain, db, feed, keys, modes, cfg.funding_key, withdrawer, cfg.dry_run)
+            onboarder = Onboarder(hl, chain, db, feed, keys, modes, cfg.funding_key, withdrawer, cfg.dry_run,
+                                  keep_pool_keys=cfg.pool_payments)
             log.info("automatic agent setup on")
     else:
         log.warning("KEYSTORE_SECRET / SEAL_PUBLIC_KEY not set: new agents need `echo.sh new-agent` by hand")
 
     # agent payments (x402 on Hyperliquid): own-funds agents pay from their own account, within a signed policy
     payments = Payments(db)
-    payer = Payer(hl, db, feed, payments, controls, modes, lambda acct: withdrawer.keys.get((acct or "").lower()),
-                  cfg.hl_testnet, cfg.dry_run)
+    pool_pay = {"enabled": cfg.pool_payments, "dailyUsd": cfg.pool_pay_daily_usd, "perPaymentUsd": cfg.pool_pay_per_usd,
+                "services": [{"origin": origin_of(s["origin"]), "payTo": str(s["payTo"]).lower()}
+                             for s in (cfg.pool_pay_services or [])]}
+    pool_keys = dict(cfg.hl_pool_pay_keys or {})
+
+    def payment_key(agent):
+        """The key an agent pays with. Own funds: its withdrawal key. Pool: a SEPARATE map, only when
+        POOL_PAYMENTS is on; pool keys never go into withdrawer.keys (that would allow withdrawals)."""
+        acct = (agent.vault or "").lower()
+        if modes.get(agent.id) == "own":
+            return withdrawer.keys.get(acct)
+        if not cfg.pool_payments:
+            return None
+        return pool_keys.get(acct) or (keys.account_key(agent.id) if keys else None)
+
+    base_rail = BaseRail(hl, cfg.base_rpc_url, cfg.hl_testnet) if cfg.base_payments else None
+    payer = Payer(hl, db, feed, payments, controls, modes, payment_key, cfg.hl_testnet, cfg.dry_run,
+                  base=base_rail, topup_usd=cfg.base_topup_usd, pool=pool_pay)
+    if cfg.pool_payments:
+        log.info("pool agent payments ON: %d Echo-approved service(s), caps $%s/day $%s/payment, %d key(s) loaded",
+                 len(pool_pay["services"]), cfg.pool_pay_daily_usd, cfg.pool_pay_per_usd, len(pool_keys))
     x402 = None
     if cfg.x402_sell and cfg.buyback_wallet:
         x402 = X402Server(hl, db, chain, cfg.buyback_wallet, cfg.hl_testnet, cfg.echo_token, base_url=cfg.public_url)
@@ -109,7 +136,9 @@ def main() -> None:
                               or (bool(int(a.vault, 16)) and a.vault.lower() not in withdrawer.keys
                                   and not (keys and keys.has_usable(a.id))),
                 "withdrawals": modes.get(a.id) == "own" and withdrawer.enabled(a.vault),
-                "payments": payments.public(a.id, copier.equity.get(a.id)) if modes.get(a.id) == "own" else None,
+                "payments": (payments.public(a.id, copier.equity.get(a.id)) if modes.get(a.id) == "own"
+                             else payments.public(a.id, copier.equity.get(a.id), pool_pay) if cfg.pool_payments
+                             else None),
             })
         return out
 
@@ -207,15 +236,17 @@ def main() -> None:
         import json as _json
         payload = str(body["payload"])
         a, t_ms = _signed(body, lambda i, t: policy_message(i, payload, t))
-        if modes.get(a.id) != "own":
-            raise ValueError("only own-funds agents can pay for things; pool agents hold treasury money")
+        is_pool = modes.get(a.id) != "own"
+        if is_pool and not cfg.pool_payments:
+            raise ValueError("pool agents can't pay for things yet")
         if t_ms <= payments.signed_ms(a.id):
             raise ValueError("already applied a newer change")
-        policy = validate_policy(_json.loads(payload))
+        policy = (validate_policy(_json.loads(payload), pool_pay["dailyUsd"], pool_pay["perPaymentUsd"], pool_pay["services"])
+                  if is_pool else validate_policy(_json.loads(payload)))
         payments.save_policy(a.id, policy, t_ms)
         log.info("agent %s payment policy updated by deployer: on=%s daily=$%s per=$%s services=%d", a.id,
                  policy["enabled"], policy["dailyUsd"], policy["perPaymentUsd"], len(policy["services"]))
-        return {"ok": True, "payments": payments.public(a.id, copier.equity.get(a.id))}
+        return {"ok": True, "payments": payments.public(a.id, copier.equity.get(a.id), pool_pay if is_pool else None)}
 
     def payment_session(body: dict):
         """One signature lets this browser ask the agent to fetch paid URLs for up to 24h."""

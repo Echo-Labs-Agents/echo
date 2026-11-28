@@ -91,7 +91,7 @@ def setup(tmp_path, free=60.0, policy=None, settle_ok=True):
     db.set_agent(4, hwm_usd=100.0)
     payments.save_policy(4, validate(policy or {"enabled": True, "dailyUsd": 0.5, "perPaymentUsd": 0.05,
                                                 "services": [{"origin": "https://keeper.test", "payTo": BUYBACK}]}), 1)
-    payer = X.Payer(hl, db, feed, payments, controls, modes, lambda a: AGENT_ACCT if a == AGENT_ACCT else None,
+    payer = X.Payer(hl, db, feed, payments, controls, modes, lambda agent: AGENT_ACCT if agent.vault == AGENT_ACCT else None,
                     False, False, get=get, sign=fake_sign)
     agent = SimpleNamespace(id=4, name="cat01", vault=AGENT_ACCT)
     return SimpleNamespace(db=db, hl=hl, feed=feed, server=server, get=get, payer=payer, payments=payments,
@@ -149,7 +149,7 @@ def test_keep_for_trading_floor(tmp_path):
 
 def test_pool_agent_or_missing_key_cannot_pay(tmp_path):
     t = setup(tmp_path)
-    with pytest.raises(ValueError, match="own-funds"):
+    with pytest.raises(ValueError, match="pool agents can't pay"):
         t.payer.pay(SimpleNamespace(id=1, name="mew", vault="0x" + "99" * 20), "https://keeper.test/x402/ping")
     t.payer.modes.set_once(5, "own", 1)
     with pytest.raises(ValueError, match="switched on"):
