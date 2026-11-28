@@ -14,6 +14,8 @@ from .keystore import KeyStore
 from .modes import Modes, mode_message, withdraw_message
 from .onboard import Onboarder
 from .withdraw import Withdrawer
+from .payments import Payments, policy_message, session_message, validate as validate_policy, SESSION_MAX_MS
+from .x402 import Payer, X402Server
 from .deposits import DepositWatcher
 from .db import DB
 from .feed import Feed, serve
@@ -72,6 +74,15 @@ def main() -> None:
     else:
         log.warning("KEYSTORE_SECRET / SEAL_PUBLIC_KEY not set: new agents need `echo.sh new-agent` by hand")
 
+    # agent payments (x402 on Hyperliquid): own-funds agents pay from their own account, within a signed policy
+    payments = Payments(db)
+    payer = Payer(hl, db, feed, payments, controls, modes, lambda acct: withdrawer.keys.get((acct or "").lower()),
+                  cfg.hl_testnet, cfg.dry_run)
+    x402 = None
+    if cfg.x402_sell and cfg.buyback_wallet:
+        x402 = X402Server(hl, db, chain, cfg.buyback_wallet, cfg.hl_testnet, cfg.echo_token, base_url=cfg.public_url)
+        log.info("x402 paid endpoints on: revenue to the buyback wallet %s", cfg.buyback_wallet)
+
     jobs = Jobs(cfg, hl, chain, db, copier, funder, bridge, deposits, modes, onboarder)
     threading.Thread(target=copier.run_worker, name="copier", daemon=True).start()
     threading.Thread(target=jobs.loop, name="jobs", daemon=True).start()
@@ -98,6 +109,7 @@ def main() -> None:
                               or (bool(int(a.vault, 16)) and a.vault.lower() not in withdrawer.keys
                                   and not (keys and keys.has_usable(a.id))),
                 "withdrawals": modes.get(a.id) == "own" and withdrawer.enabled(a.vault),
+                "payments": payments.public(a.id, copier.equity.get(a.id)) if modes.get(a.id) == "own" else None,
             })
         return out
 
@@ -190,6 +202,59 @@ def main() -> None:
         copier._enqueue(("all", agent_id))  # apply now
         return {"ok": True, "controls": controls.public(agent_id)}
 
+    def save_payments(body: dict):
+        """Deployer-signed spending policy (payments.policy_message)."""
+        import json as _json
+        payload = str(body["payload"])
+        a, t_ms = _signed(body, lambda i, t: policy_message(i, payload, t))
+        if modes.get(a.id) != "own":
+            raise ValueError("only own-funds agents can pay for things; pool agents hold treasury money")
+        if t_ms <= payments.signed_ms(a.id):
+            raise ValueError("already applied a newer change")
+        policy = validate_policy(_json.loads(payload))
+        payments.save_policy(a.id, policy, t_ms)
+        log.info("agent %s payment policy updated by deployer: on=%s daily=$%s per=$%s services=%d", a.id,
+                 policy["enabled"], policy["dailyUsd"], policy["perPaymentUsd"], len(policy["services"]))
+        return {"ok": True, "payments": payments.public(a.id, copier.equity.get(a.id))}
+
+    def payment_session(body: dict):
+        """One signature lets this browser ask the agent to fetch paid URLs for up to 24h."""
+        import time as _t
+        from eth_account import Account as _Acct
+        from eth_account.messages import encode_defunct
+        agent_id, expires, sig = int(body["agentId"]), int(body["expires"]), str(body["signature"])
+        a = copier.agents.get(agent_id)
+        if not a:
+            raise ValueError("unknown agent")
+        now = _t.time() * 1000
+        if not now < expires <= now + SESSION_MAX_MS + 60_000:
+            raise ValueError("session must end within 24 hours")
+        signer = _Acct.recover_message(encode_defunct(text=session_message(agent_id, expires)), signature=sig)
+        if signer.lower() != a.deployer.lower():
+            raise ValueError("only this agent's deployer can do that")
+        payments.add_session(agent_id, expires, sig)
+        return {"ok": True}
+
+    def pay(body: dict):
+        agent_id, url, sig = int(body["agentId"]), str(body["url"]), str(body.get("session", ""))
+        a = copier.agents.get(agent_id)
+        if not a:
+            raise ValueError("unknown agent")
+        if not payments.has_session(agent_id, sig):
+            raise ValueError("sign in to your agent again (session expired)")
+        return {"ok": True, **payer.pay(a, url)}
+
+    probe_times: list = []
+
+    def probe(body: dict):
+        import time as _t
+        now = _t.time()
+        probe_times[:] = [t for t in probe_times if now - t < 60][-60:]
+        if len(probe_times) >= 30:
+            raise ValueError("busy: try again in a minute")
+        probe_times.append(now)
+        return payer.probe(str(body["url"]))
+
     def sealed_keys(body: dict):
         """Admin: sealed account keys, for `echo.sh sync-keys` (only your Mac can open them)."""
         return keys.sealed() if keys else []
@@ -206,7 +271,10 @@ def main() -> None:
         ],
     }, post_routes={"/admin/settled": settled, "/admin/sealed-keys": sealed_keys}, admin_token=cfg.admin_token,
        public_post_routes={"/agents/settings": save_controls, "/agents/mode": save_mode,
-                           "/agents/withdraw": withdraw})
+                           "/agents/withdraw": withdraw, "/agents/payments": save_payments,
+                           "/agents/payments/session": payment_session, "/agents/pay": pay,
+                           "/agents/probe": probe},
+       x402=x402)
 
 
 if __name__ == "__main__":

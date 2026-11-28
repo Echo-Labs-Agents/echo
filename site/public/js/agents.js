@@ -175,6 +175,7 @@
       <div class="actl-sum" data-k="ctl"></div>
       <div class="apos" data-k="pos"></div>
       <div class="afills" data-k="fills"></div>
+      <div class="apays" data-k="pays"></div>
       <div class="afund" data-k="fund"></div>
     </article>`;
   }
@@ -208,6 +209,11 @@
         q("fills").innerHTML = a.fills.length
           ? a.fills.slice(0, 3).map((f) => `<span><b class="${f.side === "SHORT" ? "rose" : f.side === "CLOSE" ? "" : "accent"}">${esc(f.side)}</b> ${esc(f.coin)} ${money(Number(f.notional) || 0)}<i>${ago(f.time)}</i></span>`).join("")
           : `<span class="dim">no trades yet</span>`;
+        const pay = a.payments;
+        q("pays").innerHTML = pay && (pay.enabled || (pay.log || []).length)
+          ? `<span class="k">PAYMENTS</span> <span class="muted">$${(pay.spentTodayUsd || 0).toFixed(2)} of $${(pay.dailyEffectiveUsd || 0).toFixed(2)} today</span>`
+            + (pay.log || []).filter((l) => l.status === "paid").slice(0, 2).map((l) => `<span><b class="accent">PAID</b> $${l.usd} · ${esc(host(l.origin))}<i>${ago(l.time)}</i></span>`).join("")
+          : "";
       }
     }
   }
@@ -247,12 +253,14 @@
     }
     if (a.panel === "ctl") { renderControls(a, el); return; }
     if (a.panel === "leaders") { renderLeaders(a, el); return; }
+    if (a.panel === "pay" && a.mode === "own") { renderPayments(a, el); return; }
     if (a.panel === "withdraw" && a.mode === "own") { renderWithdraw(a, el); return; }
     if (a.panel !== "fund" || !canFund(a)) {
       const paused = a.controls && a.controls.paused;
       el.innerHTML = `<div class="aact-row">
         ${a.mode === "own" ? `<button type="button" class="btn ghost afund-btn" data-act="open-fund" data-id="${a.id}">Fund</button>
-        <button type="button" class="btn ghost afund-btn" data-act="open-withdraw" data-id="${a.id}">Withdraw</button>` : ""}
+        <button type="button" class="btn ghost afund-btn" data-act="open-withdraw" data-id="${a.id}">Withdraw</button>
+        <button type="button" class="btn ghost afund-btn" data-act="open-pay" data-id="${a.id}">Payments</button>` : ""}
         <button type="button" class="btn ghost afund-btn" data-act="open-ctl" data-id="${a.id}">Controls</button>
         <button type="button" class="btn ghost afund-btn" data-act="open-leaders" data-id="${a.id}">Leaders</button>
         ${paused ? `<button type="button" class="btn afund-btn" data-act="resume" data-id="${a.id}">Resume</button>` : ""}
@@ -490,6 +498,159 @@
     }
   }
 
+  // ------------------------------------------------------------ payments (x402: the agent pays from its own funds)
+  const host = (origin) => String(origin || "").replace(/^https?:\/\//, "");
+  const KEEPER = () => (Echo.cfg.keeperUrl || "").replace(/\/$/, "");
+  async function keeperPost(path, body) {
+    const r = await fetch(KEEPER() + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.error) throw new Error(j.error || "The keeper rejected that");
+    return j;
+  }
+  function payDraft(a) {
+    if (!a.payDraft) {
+      const p = a.payments || {};
+      a.payDraft = { enabled: !!p.enabled, dailyUsd: p.dailyUsd ?? 0.5, perPaymentUsd: p.perPaymentUsd ?? 0.05,
+        keepUsd: p.keepUsd ?? 10, services: (p.services || []).map((x) => ({ origin: x.origin, payTo: x.payTo, suspended: x.suspended })) };
+    }
+    return a.payDraft;
+  }
+  function readPayForm(a) {
+    const f = document.getElementById("payf-" + a.id);
+    if (!f) return;
+    const d = payDraft(a);
+    d.enabled = f.elements.enabled.checked;
+    for (const k of ["dailyUsd", "perPaymentUsd", "keepUsd"]) d[k] = Number(f.elements[k].value);
+  }
+
+  function renderPayments(a, el) {
+    const d = payDraft(a);
+    const p = a.payments || {};
+    const svc = (x) => `<span class="aldr-chip">${esc(host(x.origin))} <span class="muted">→ ${esc(Echo.short(x.payTo))}</span>
+      ${x.suspended ? `<span class="rose">suspended: ${esc(x.suspended)}</span>` : ""}
+      <button type="button" data-act="pay-del" data-origin="${esc(x.origin)}" data-id="${a.id}" aria-label="Remove ${esc(x.origin)}">×</button></span>`;
+    const pr = a.probe;
+    const log = (p.log || []).slice(0, 5);
+    el.innerHTML = `<div class="afund-panel">
+      <form id="payf-${a.id}" class="actl-grid" onsubmit="return false">
+        <label class="apay-on"><input type="checkbox" name="enabled" ${d.enabled ? "checked" : ""}> Let this agent pay for things from its own USDC</label>
+        <label>Daily budget <i>beta cap $5, and 5% of equity</i><span class="actl-in">$<input name="dailyUsd" type="number" min="0.01" max="5" step="0.01" value="${d.dailyUsd}"></span></label>
+        <label>Per payment <i>beta cap $1</i><span class="actl-in">$<input name="perPaymentUsd" type="number" min="0.01" max="1" step="0.01" value="${d.perPaymentUsd}"></span></label>
+        <label>Keep for trading <i>never pay below this</i><span class="actl-in">$<input name="keepUsd" type="number" min="0" step="1" value="${d.keepUsd}"></span></label>
+      </form>
+      <label>Approved services (up to 3)</label>
+      <div class="aldr-chips">${d.services.length ? d.services.map(svc).join("") : '<span class="muted">None yet. The agent can only pay services you approve.</span>'}</div>
+      ${d.services.length < 3 ? `<div class="afund-row">
+        <input id="papr-${a.id}" type="text" placeholder="https://… an x402 URL to approve" spellcheck="false" autocomplete="off" value="${pr && pr.url ? esc(pr.url) : ""}">
+        <button type="button" class="btn ghost" data-act="pay-probe" data-id="${a.id}">Check</button>
+      </div>` : ""}
+      ${pr && pr.service ? `<div class="apay-probe">
+        <span><b>${esc(host(pr.service.origin))}</b> charges <b class="accent">$${esc(pr.price)}</b> USDC per call, paid to ${esc(Echo.short(pr.service.payTo))}</span>
+        ${pr.description ? `<span class="muted">${esc(pr.description)}</span>` : ""}
+        <button type="button" class="btn ghost" data-act="pay-approve" data-id="${a.id}">Approve this service</button>
+      </div>` : pr && pr.note ? `<span class="muted">${esc(pr.note)}</span>` : ""}
+      <div class="afund-row">
+        <button type="button" class="btn" data-act="pay-save" data-id="${a.id}">Save policy (sign in wallet)</button>
+        <button type="button" class="btn ghost" data-act="close" data-id="${a.id}">Close</button>
+      </div>
+      <label for="pask-${a.id}">Ask your agent</label>
+      <div class="afund-row">
+        <input id="pask-${a.id}" type="text" placeholder="https://… a paid URL from an approved service" spellcheck="false" autocomplete="off">
+        <button type="button" class="btn ghost" data-act="pay-fetch" data-id="${a.id}">Fetch</button>
+      </div>
+      <pre class="apay-out" data-k="pout" hidden></pre>
+      ${log.length ? `<div class="apay-log">${log.map((l) => `<span><b class="${l.status === "paid" ? "accent" : l.status === "refused" ? "muted" : "rose"}">${esc(l.status.toUpperCase())}</b> $${l.usd} · ${esc(host(l.origin))}${l.detail ? ` <span class="muted">${esc(l.detail)}</span>` : ""}<i>${ago(l.time)}</i></span>`).join("")}</div>` : ""}
+      <ul>
+        <li>Paid in USDC from this agent's own Hyperliquid balance with x402: gasless, and it can't be reversed.</li>
+        <li>Only approved services, each locked to the address it gets paid to; 3 failed paid calls suspend a service.</li>
+        <li>Only free USDC is spent; payments never close positions. Today's spending shows on the card.</li>
+      </ul>
+      <div class="afund-msg" data-k="fmsg" role="status"></div>
+    </div>`;
+  }
+
+  async function probeService(a, btn) {
+    readPayForm(a);
+    const url = (document.getElementById("papr-" + a.id).value || "").trim();
+    const msg = document.querySelector(`#acard-${a.id} [data-k="fmsg"]`);
+    btn.disabled = true;
+    try {
+      const j = await keeperPost("/agents/probe", { url });
+      if (j.status !== 402) a.probe = { url, note: j.free ? "That URL is free: nothing to approve." : `That URL answered ${j.status}, not a payment request.` };
+      else a.probe = { url, price: j.price, description: j.description, service: { origin: j.origin, payTo: j.payTo } };
+      renderFund(a);
+    } catch (e) {
+      if (msg) { msg.className = "afund-msg rose"; msg.textContent = e.message; }
+    } finally { btn.disabled = false; }
+  }
+
+  async function savePayments(a, btn) {
+    readPayForm(a);
+    const d = payDraft(a);
+    const msg = document.querySelector(`#acard-${a.id} [data-k="fmsg"]`);
+    const say = (t, c) => { msg.className = "afund-msg " + c; msg.textContent = t; };
+    const payload = JSON.stringify({ enabled: d.enabled, dailyUsd: d.dailyUsd, perPaymentUsd: d.perPaymentUsd, keepUsd: d.keepUsd,
+      services: d.services.map((x) => ({ origin: x.origin, payTo: x.payTo })) });
+    const time = Date.now();
+    btn.disabled = true;
+    say("Sign the payment policy in your wallet…", "muted");
+    try {
+      const signature = await EchoWallet.signText(`Echo Labs: set payments for agent #${a.id}\n\n${payload}\n\nTime: ${time}`);
+      const j = await keeperPost("/agents/payments", { agentId: a.id, payload, time, signature });
+      a.payments = j.payments; a.payDraft = null;
+      renderFund(a);
+      const m2 = document.querySelector(`#acard-${a.id} [data-k="fmsg"]`);
+      if (m2) { m2.className = "afund-msg accent"; m2.textContent = a.payments.enabled ? "Saved. Payments are on within these limits." : "Saved. Payments are off."; }
+    } catch (e) {
+      say((e && e.message) || "Couldn't save.", "rose");
+    } finally { btn.disabled = false; }
+  }
+
+  // one signature per browser session (24h), so asking the agent doesn't need a signature every time
+  async function paySession(a) {
+    const key = `echo-pay-session-${a.id}-${EchoWallet.account}`;
+    try {
+      const s = JSON.parse(localStorage.getItem(key) || "null");
+      if (s && s.expires > Date.now() + 60_000) return s.signature;
+    } catch (_) {}
+    const expires = Date.now() + 24 * 3600 * 1000;
+    const signature = await EchoWallet.signText(`Echo Labs: let this browser ask agent #${a.id} to fetch paid URLs, within its payment policy, until ${expires}`);
+    await keeperPost("/agents/payments/session", { agentId: a.id, expires, signature });
+    try { localStorage.setItem(key, JSON.stringify({ expires, signature })); } catch (_) {}
+    return signature;
+  }
+
+  async function askAgent(a, btn) {
+    const url = (document.getElementById("pask-" + a.id).value || "").trim();
+    const card = document.getElementById("acard-" + a.id);
+    const msg = card.querySelector('[data-k="fmsg"]');
+    const out = card.querySelector('[data-k="pout"]');
+    const say = (t, c) => { msg.className = "afund-msg " + c; msg.textContent = t; };
+    if (!/^https:\/\//.test(url)) return say("Paste an https:// URL.", "rose");
+    btn.disabled = true;
+    try {
+      say("Checking it's you (one signature per day)…", "muted");
+      let session = await paySession(a);
+      say("Your agent is fetching it…", "muted");
+      let j;
+      try { j = await keeperPost("/agents/pay", { agentId: a.id, url, session }); }
+      catch (e) {
+        if (!/session/.test(e.message)) throw e;
+        try { localStorage.removeItem(`echo-pay-session-${a.id}-${EchoWallet.account}`); } catch (_) {}
+        session = await paySession(a);
+        j = await keeperPost("/agents/pay", { agentId: a.id, url, session });
+      }
+      say(j.paidUsd ? `Paid $${j.paidUsd} and got the response.` : j.dryRun ? `Dry run: it would pay $${j.price}.` : `No payment needed (HTTP ${j.status}).`, "accent");
+      out.hidden = false;
+      let text = j.body || "";
+      try { text = JSON.stringify(JSON.parse(text), null, 2); } catch (_) {}
+      out.textContent = text.slice(0, 4000);
+      setTimeout(() => window.EchoApp && EchoApp.reloadAgents && EchoApp.reloadAgents(), 800);
+    } catch (e) {
+      say((e && e.message) || "That didn't work.", "rose");
+    } finally { btn.disabled = false; }
+  }
+
   // ------------------------------------------------------------ controls (deployer-signed, applied by the keeper)
   function ctlSummary(a) {
     const c = a.controls || {};
@@ -597,10 +758,20 @@
     const a = S.agents.get(Number(b.dataset.id));
     if (!a) return;
     const act = b.dataset.act;
-    if (act === "open-fund" || act === "open-ctl" || act === "open-withdraw" || act === "open-leaders") {
-      a.panel = { "open-fund": "fund", "open-ctl": "ctl", "open-withdraw": "withdraw", "open-leaders": "leaders" }[act];
-      a.draft = null;
+    if (act === "open-fund" || act === "open-ctl" || act === "open-withdraw" || act === "open-leaders" || act === "open-pay") {
+      a.panel = { "open-fund": "fund", "open-ctl": "ctl", "open-withdraw": "withdraw", "open-leaders": "leaders", "open-pay": "pay" }[act];
+      a.draft = null; a.payDraft = null; a.probe = null;
       renderFund(a);
+    } else if (act === "pay-probe") {
+      probeService(a, b);
+    } else if (act === "pay-approve") {
+      readPayForm(a); payDraft(a).services.push(a.probe.service); a.probe = null; renderFund(a);
+    } else if (act === "pay-del") {
+      readPayForm(a); const d = payDraft(a); d.services = d.services.filter((x) => x.origin !== b.dataset.origin); renderFund(a);
+    } else if (act === "pay-save") {
+      savePayments(a, b);
+    } else if (act === "pay-fetch") {
+      askAgent(a, b);
     } else if (act === "ldr-del" || act === "ldr-add" || act === "ldr-paste") {
       leaderEdit(a, act, b);
     } else if (act === "ldr-save") {
@@ -650,7 +821,7 @@
         Object.assign(a, { name: src.name, status: src.status, leaders: (src.leaders || []).map((x) => x.toLowerCase()),
           account: acct, equity: src.equity, risk: src.risk, caps: src.caps, deployer: (src.deployer || "").toLowerCase(),
           controls: src.controls || a.controls || null, mode: src.mode || "pool", modeLocked: !!src.modeLocked,
-          hwm: src.hwm_usd, leaderInfo: src.leaderInfo || [] });
+          hwm: src.hwm_usd, leaderInfo: src.leaderInfo || [], payments: src.payments || null });
         const pl = a.pendingLeaders;
         if (pl && Date.now() < pl.until && a.leaders.slice().sort().join() !== pl.list.slice().sort().join()) a.leaders = pl.list.slice();
         else a.pendingLeaders = null;

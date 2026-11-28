@@ -8,6 +8,7 @@ GET /agents          -> agents with status, account, last seen equity, high-wate
 GET /funding-plan    -> each day's pool shares and whether they were sent
 POST /admin/settled  -> (X-Admin-Token) CLI reports a profit withdrawal: {"agent_id", "hwm_usd", "withdrawn_usd"}
 POST /agents/settings -> deployer-signed agent controls: {"agentId", "payload", "time", "signature"}
+GET /x402/*          -> paid endpoints (x402 on Hyperliquid), see x402.py
 """
 
 from __future__ import annotations
@@ -50,7 +51,7 @@ class Feed:
 
 def serve(port: int, feed: Feed, routes: dict[str, Callable[[], object]],
           post_routes: dict[str, Callable[[dict], object]] | None = None, admin_token: str = "",
-          public_post_routes: dict[str, Callable[[dict], object]] | None = None) -> None:
+          public_post_routes: dict[str, Callable[[dict], object]] | None = None, x402=None) -> None:
     class Handler(BaseHTTPRequestHandler):
         def _head(self, code: int, ctype: str) -> None:
             self.send_response(code)
@@ -68,6 +69,24 @@ def serve(port: int, feed: Feed, routes: dict[str, Callable[[], object]],
             if path == "/feed/stream":
                 self._stream()
                 return
+            if x402 is not None and path.startswith("/x402/"):
+                try:
+                    res = x402.handle(path, dict(self.headers.items()))
+                except Exception as e:  # noqa: BLE001
+                    log.exception("x402 %s", path)
+                    res = (500, {}, json.dumps({"error": str(e)}).encode())
+                if res is not None:
+                    code, extra, body = res
+                    self.send_response(code)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Access-Control-Allow-Origin", "*")
+                    self.send_header("Access-Control-Expose-Headers", "PAYMENT-REQUIRED, PAYMENT-RESPONSE")
+                    self.send_header("Cache-Control", "no-cache")
+                    for k, v in extra.items():
+                        self.send_header(k, v)
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
             fn = routes.get(path)
             if not fn:
                 self._head(404, "application/json")
@@ -86,7 +105,7 @@ def serve(port: int, feed: Feed, routes: dict[str, Callable[[], object]],
             self.send_response(204)
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, PAYMENT-SIGNATURE, X-PAYMENT, X-Echo-Holder")
             self.send_header("Access-Control-Max-Age", "86400")
             self.end_headers()
 

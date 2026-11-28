@@ -108,6 +108,7 @@
     if (ev.type === "funded") return { title: "FUNDED", color: "var(--accent)", detail: `+${Echo.usd(ev.usd)} from the daily pool`, via: "40% of creator fees" };
     if (ev.type === "topup") return { title: "TOPPED UP", color: "var(--accent)", detail: `+${Echo.usd(ev.usd)} from the deployer`, via: "not counted as profit" };
     if (ev.type === "bridged") return { title: "BRIDGED", color: "var(--muted)", detail: `${Number(ev.hype).toFixed(3)} HYPE to Hyperliquid`, via: "daily pool, on its way to agents" };
+    if (ev.type === "paid") return { title: "PAID", color: "var(--accent)", detail: `${ev.name} paid $${ev.usd} to ${ev.service}`, via: "x402 on Hyperliquid" };
     if (ev.type === "leaders") return { title: "NEW LEADERS", color: "var(--accent)", detail: `${ev.name} now copies ${(ev.leaders || []).map((l) => Echo.short(l)).join(", ")}`, via: "deployer's choice" };
     if (ev.type === "live") return { title: "LIVE", color: "var(--accent)", detail: `${ev.name} is set up${ev.mode === "own" ? " on its own funds" : ""}`, via: "new agent" };
     if (ev.type === "withdrawn") return { title: "WITHDRAWN", color: "var(--muted)", detail: `${Echo.usd(ev.usd)} to its deployer`, via: ev.fee ? `fee ${Echo.usd(ev.fee)}` : "own funds" };

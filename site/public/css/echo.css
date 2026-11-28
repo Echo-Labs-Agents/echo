@@ -288,3 +288,14 @@ body.has-bgfx { background: transparent; }  /* html keeps the page colour; the c
 .aldr-pick:hover { border-color: var(--accent); }
 .aldr-pick b { font-weight: 600; }
 @media (max-width: 520px) { .aldr-picks { grid-template-columns: 1fr; } }
+/* agent payments (x402) */
+.apays { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; }
+.apays:empty { display: none; }
+.apays .k { font-size: 10px; letter-spacing: .14em; color: var(--muted); }
+.apays i, .apay-log i { font-style: normal; color: var(--dim); margin-left: 8px; }
+.apay-probe { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line2); padding: 10px 12px; }
+.apay-probe .btn { align-self: flex-start; min-height: 40px; }
+.apay-out { margin: 0; max-height: 240px; overflow: auto; background: #111311; border: 1px solid var(--line); padding: 10px 12px; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+.apay-log { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.afund-panel .apay-on { grid-column: 1 / -1; flex-direction: row; align-items: center; gap: 10px; min-height: 36px; font-size: 13px; color: var(--text); text-transform: none; letter-spacing: 0; }
+.apay-on input { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }

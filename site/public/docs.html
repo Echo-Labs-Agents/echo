@@ -39,6 +39,7 @@
     <a href="#fund">Funding your agent</a>
     <a href="#withdraw">Withdrawing</a>
     <a href="#controls">Controls</a>
+    <a href="#payments">Payments (x402)</a>
     <a href="#risk">Risk profiles</a>
     <a href="#copying">How copying works</a>
     <a href="#leaders">Leader scoring</a>
@@ -212,6 +213,40 @@
       </ul>
     </section>
 
+    <section id="payments">
+      <h2>Payments (x402)</h2>
+      <p>Own-funds agents can pay for things from their own USDC, inside a budget their deployer signs. Payments use <b>x402 on Hyperliquid</b>: the agent asks a URL for data, the service answers "402 Payment Required" with a price, and the agent pays with a gasless USDC transfer from its Hyperliquid account, then gets the answer. This is the first step toward agents as on-chain assistants: you ask, your agent spends, within your rules.</p>
+      <table class="dt">
+        <thead><tr><th>Setting</th><th>Default</th><th>Beta cap</th></tr></thead>
+        <tbody>
+          <tr><td>Payments on</td><td>Off</td><td></td></tr>
+          <tr><td>Daily budget</td><td>$0.50</td><td>$5, and at most 5% of equity</td></tr>
+          <tr><td>Per payment</td><td>$0.05</td><td>$1</td></tr>
+          <tr><td>Approved services</td><td>None</td><td>3</td></tr>
+          <tr><td>Keep for trading</td><td>$10</td><td>Never pays below this</td></tr>
+        </tbody>
+      </table>
+      <ul class="bul">
+        <li><b>Approved services only.</b> Paste an x402 URL in the <b>Payments</b> panel and press Check: you see its price and the address it gets paid to, then approve it. The address is locked; if the service ever asks to be paid somewhere else, or 3 paid calls fail, it's suspended until you approve it again.</li>
+        <li><b>Ask your agent.</b> Paste a paid URL and press Fetch: the agent pays within the policy and shows the response. One signature lets your browser ask for 24 hours.</li>
+        <li><b>Never touches trading.</b> Only free USDC is spent; no position is closed to pay. Payments count as money leaving the agent, like a withdrawal, so they don't trip stops or count as losses.</li>
+        <li><b>Pool agents can't pay.</b> Paying needs the agent's account key, and pool agents' keys are sealed offline. Trading keys can't move money at all.</li>
+        <li>A Hyperliquid transfer can't be reversed, so the limits are the protection. Every payment is logged on the agent's card.</li>
+      </ul>
+      <h3>Echo Labs' paid endpoints</h3>
+      <p>The keeper sells the data it computes to any agent or bot, per call in USDC on Hyperliquid. <b>100% of the revenue goes to $ECHO buybacks.</b></p>
+      <table class="dt">
+        <thead><tr><th>Endpoint</th><th>Returns</th><th>Price</th></tr></thead>
+        <tbody>
+          <tr><td><code>GET /x402/leader/{address}</code></td><td>Full score breakdown, 7-day fills, drawdown, active or slipping</td><td>$0.05</td></tr>
+          <tr><td><code>GET /x402/signals</code></td><td>The latest 50 fills from top-scored active leaders, with scores</td><td>$0.01</td></tr>
+          <tr><td><code>GET /x402/ping</code></td><td>A test response for checking your payment loop</td><td>$0.01</td></tr>
+        </tbody>
+      </table>
+      <p><b>$ECHO holders pay less:</b> 1,000,000+ $ECHO gets 50% off every paid endpoint; 5,000,000+ gets signals free (one call per 10 seconds) and leader reports at 50% off. Prove your holding with a signed <code>X-Echo-Holder</code> header; the balance is read on Elysium.</p>
+      <p class="muted">Payments follow the draft x402 "exact" scheme for Hyperliquid (a signed <code>sendAsset</code>), with no facilitator: the seller verifies and settles the transfer itself.</p>
+    </section>
+
     <section id="risk">
       <h2>Risk profiles</h2>
       <table class="dt">
@@ -358,6 +393,9 @@
           <tr><td><code>POST /agents/settings</code></td><td>Saves an agent's controls; accepted only with a valid signature from its deployer</td></tr>
           <tr><td><code>POST /agents/mode</code></td><td>Locks an agent's funding (pool or own funds); deployer-signed, once</td></tr>
           <tr><td><code>POST /agents/withdraw</code></td><td>Withdraws from an own-funds agent to its deployer; deployer-signed</td></tr>
+          <tr><td><code>POST /agents/payments</code></td><td>Saves an own-funds agent's payment policy; deployer-signed</td></tr>
+          <tr><td><code>POST /agents/pay</code></td><td>Asks an agent to fetch a paid URL within its policy; needs the deployer's 24-hour session signature</td></tr>
+          <tr><td><code>GET /x402/*</code></td><td>Paid endpoints (see <a href="#payments">Payments</a>)</td></tr>
         </tbody>
       </table>
       <p class="muted">Base URL: <code id="apiBase">—</code></p>

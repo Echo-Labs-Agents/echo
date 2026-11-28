@@ -118,6 +118,12 @@ class Chain:
             ))
         return out
 
+    def erc20_balance(self, token: str, holder: str) -> int:
+        """Raw ERC-20 balance (balanceOf) on Elysium, e.g. $ECHO for x402 holder perks."""
+        data = "0x70a08231" + holder.lower().removeprefix("0x").rjust(64, "0")
+        raw = self.w3.eth.call({"to": Web3.to_checksum_address(token), "data": data})
+        return int.from_bytes(bytes(raw), "big") if raw else 0
+
     def status(self) -> dict:
         """Public numbers for the site (so the browser never needs our RPC key)."""
         r, p = self.registry.functions, self.pool.functions

@@ -43,6 +43,9 @@ class Config:
     seal_public_key: str = ""     # account keys are sealed to this; the private half stays on your Mac
     auto_onboard: bool = True
     buyback_wallet: str = ""
+    echo_token: str = "0xa36d9618b15ea34e6bd116c820793fa697e13777"
+    public_url: str = ""   # this keeper's public URL, for x402 resource links
+    x402_sell: bool = True
     dev_wallet: str = ""
 
     # Funding (automatic swap + send). The funding wallet only ever holds ~one day's pool.
@@ -90,6 +93,9 @@ def load(require_chain: bool = True) -> Config:
         seal_public_key=_opt("SEAL_PUBLIC_KEY", ""),
         auto_onboard=_bool("AUTO_ONBOARD", "true"),
         buyback_wallet=_opt("BUYBACK_WALLET", ""),
+        echo_token=_opt("ECHO_TOKEN", "0xa36d9618b15ea34e6bd116c820793fa697e13777"),
+        public_url=_opt("PUBLIC_URL", _opt("KEEPER_URL", "")),
+        x402_sell=_bool("X402_SELL", "true"),
         dev_wallet=_opt("DEV_WALLET", ""),
         funding_key=_opt("FUNDING_KEY", ""),
         feeder_key=_opt("FEEDER_KEY", ""),

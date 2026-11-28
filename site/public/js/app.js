@@ -252,6 +252,7 @@
   // ------------------------------------------------------------ boot
   renderRisks();
   renderModes();
+  window.EchoApp = { reloadAgents: () => loadAgents() };
   loadStatus().then(loadAgents);
   loadLeaders();
   setInterval(() => { loadStatus(); loadAgents(); }, 30000);
