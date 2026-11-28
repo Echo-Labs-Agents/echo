@@ -159,6 +159,14 @@ class Payer:
         self.get, self.sign = get, sign
         self._locks: dict[int, threading.Lock] = {}
 
+    def account_exists(self, address: str) -> bool:
+        """Sending to a Hyperliquid address that has never been used costs the SENDER a $1 account fee."""
+        try:
+            r = self.hl.info.post("/info", {"type": "userRole", "user": address}) or {}
+        except Exception:  # noqa: BLE001 - can't tell: don't risk the fee
+            return False
+        return r.get("role") not in (None, "missing")
+
     def probe(self, url: str) -> dict:
         """What a URL charges, without paying: for approving a service in the policy."""
         origin = origin_of(url)
@@ -167,6 +175,7 @@ class Payer:
             return {"origin": origin, "status": code, "free": code == 200}
         req = pick_requirement(payment_required(code, hdrs, body), self.testnet)
         return {"origin": origin, "status": 402, "price": str(req["amount"]), "payTo": req["payTo"].lower(),
+                "payToExists": self.account_exists(req["payTo"]),
                 "network": req["network"], "asset": req["asset"], "description": req.get("description")
                 or ((payment_required(code, hdrs, body).get("resource") or {}).get("description"))}
 
@@ -196,6 +205,9 @@ class Payer:
             equity = self.hl.book(agent.vault).account_value
             try:
                 check_payment(policy, usd, self.payments.spent_today(agent.id), free, equity, pay_to, service)
+                if not self.account_exists(pay_to):
+                    raise ValueError("the service's Hyperliquid account doesn't exist yet: Hyperliquid would charge "
+                                     "this agent an extra $1 to create it, so the payment was refused")
             except ValueError as e:
                 self.payments.record(agent.id, url, origin, usd, pay_to, "refused", str(e))
                 raise

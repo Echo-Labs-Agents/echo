@@ -547,6 +547,7 @@
       ${pr && pr.service ? `<div class="apay-probe">
         <span><b>${esc(host(pr.service.origin))}</b> charges <b class="accent">$${esc(pr.price)}</b> USDC per call, paid to ${esc(Echo.short(pr.service.payTo))}</span>
         ${pr.description ? `<span class="muted">${esc(pr.description)}</span>` : ""}
+        ${pr.exists ? "" : `<span class="rose">Its Hyperliquid account doesn't exist yet. Hyperliquid would charge your agent an extra $1 to create it, so payments are refused until it does.</span>`}
         <button type="button" class="btn ghost" data-act="pay-approve" data-id="${a.id}">Approve this service</button>
       </div>` : pr && pr.note ? `<span class="muted">${esc(pr.note)}</span>` : ""}
       <div class="afund-row">
@@ -577,7 +578,7 @@
     try {
       const j = await keeperPost("/agents/probe", { url });
       if (j.status !== 402) a.probe = { url, note: j.free ? "That URL is free: nothing to approve." : `That URL answered ${j.status}, not a payment request.` };
-      else a.probe = { url, price: j.price, description: j.description, service: { origin: j.origin, payTo: j.payTo } };
+      else a.probe = { url, price: j.price, description: j.description, exists: j.payToExists !== false, service: { origin: j.origin, payTo: j.payTo } };
       renderFund(a);
     } catch (e) {
       if (msg) { msg.className = "afund-msg rose"; msg.textContent = e.message; }

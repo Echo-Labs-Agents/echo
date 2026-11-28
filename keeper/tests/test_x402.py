@@ -34,8 +34,12 @@ class FakeInfo:
     def spot_meta(self):
         return {"tokens": [{"name": "USDC", "index": 0, "tokenId": USDC.split(":")[1]}]}
 
+    missing: set = set()
+
     def post(self, path, body):
         self.posts.append((path, body))
+        if body.get("type") == "userRole":
+            return {"role": "missing" if body["user"].lower() in self.missing else "user"}
         return []
 
 
@@ -214,3 +218,12 @@ def test_unknown_leader_is_404_not_charged(tmp_path):
     code, _, _ = t.get("https://keeper.test/x402/leader/0x" + "12" * 20)
     assert code == 404
     assert t.server.handle("/x402/nope", {}) is None
+
+
+def test_refuses_new_hyperliquid_accounts_to_avoid_the_1_dollar_fee(tmp_path):
+    t = setup(tmp_path)
+    t.hl.info.missing = {BUYBACK}
+    with pytest.raises(ValueError, match="extra \\$1"):
+        t.payer.pay(t.agent, "https://keeper.test/x402/ping")
+    assert t.settled == [] and t.payments.log(4)[0]["status"] == "refused"
+    assert t.payer.probe("https://keeper.test/x402/ping")["payToExists"] is False
