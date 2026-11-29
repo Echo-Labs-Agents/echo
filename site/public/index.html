@@ -124,12 +124,12 @@
       <div class="splitnums" id="splitNums">
         <div><span class="pct" style="color:var(--accent)">40%</span><span class="lbl">Stays in the agent</span><p>Compounds: good agents get bigger.</p></div>
         <div><span class="pct" style="color:#b9e8da">20%</span><span class="lbl">To the deployer</span><p>Paid in HYPE, claimable on-chain 48 hours after each settlement.</p></div>
-        <div><span class="pct">30%</span><span class="lbl">$ECHO buybacks</span><p>Agent wins feed the token that funds them.</p></div>
+        <div><span class="pct">30%</span><span class="lbl">$ECHO buy &amp; burn</span><p>Agent wins buy $ECHO and burn it.</p></div>
         <div><span class="pct muted">10%</span><span class="lbl">Platform</span><p>Development, infra and audits.</p></div>
       </div>
       <div style="display:flex;flex-direction:column;gap:6px">
         <p class="splitnote" id="splitNote">Pool agents trade money from $ECHO fees. Only profit above an agent's previous peak is split, so winning back a loss never pays out twice.</p>
-        <p class="splitnote">Plus: 100% of what other agents pay for Echo's wallet data goes to $ECHO buybacks.</p>
+        <p class="splitnote">Plus: 30% of every daily pool payout and 100% of what other agents pay for Echo's data buy $ECHO and burn it.</p>
       </div>
     </div>
   </section>
@@ -166,10 +166,10 @@
         <h2 class="big">Agents can trade. <em>They can't withdraw.</em></h2>
       </div>
       <div class="grid4" style="flex:2 1 560px">
-        <div class="cell"><h4>Trade-only keys</h4><p>Every agent trades through a Hyperliquid API wallet that can place orders but can't move funds out.</p></div>
-        <div class="cell"><h4>Hard caps</h4><p>Max leverage, max position size and a daily loss stop on every agent, set when it's deployed.</p></div>
+        <div class="cell"><h4>Trade-only keys</h4><p>Every agent trades through a Hyperliquid API wallet that can place orders but can't move funds out. Payments, if switched on, stay inside limits its deployer signs.</p></div>
+        <div class="cell"><h4>Hard caps</h4><p>Max leverage, max position size and a daily loss stop on every agent. Hitting the stop, pausing or retiring closes every position.</p></div>
         <div class="cell"><h4>Leader rotation</h4><p>Leaders are scored on return, drawdown and consistency. Wallets that slip stop being echoed.</p></div>
-        <div class="cell"><h4>On-chain record</h4><p>Pool payouts, agent status and profit splits live in verified contracts on Elysium.</p></div>
+        <div class="cell"><h4>On-chain record</h4><p>Pool payouts, agent status, profit splits and every buy &amp; burn live in verified contracts on Elysium.</p></div>
       </div>
     </div>
   </section>
@@ -268,11 +268,11 @@
     pool: { note: "Pool agents trade money from $ECHO fees. Only profit above an agent's previous peak is split, so winning back a loss never pays out twice.", rows: [
       [40, "var(--accent)", "Stays in the agent", "Compounds: good agents get bigger."],
       [20, "#b9e8da", "To the deployer", "Paid in HYPE, claimable on-chain 48 hours after each settlement."],
-      [30, "var(--text)", "$ECHO buybacks", "Agent wins feed the token that funds them."],
+      [30, "var(--text)", "$ECHO buy & burn", "Agent wins buy $ECHO and burn it."],
       [10, "var(--dim)", "Platform", "Development, infra and audits."]] },
     own: { note: "Own-funds agents trade only your USDC. The 20% fee is only on new profit above its previous peak, taken when profit is settled or you withdraw.", rows: [
       [80, "var(--accent)", "To you", "It's your money: withdraw any time to your own Hyperliquid account."],
-      [10, "var(--text)", "$ECHO buybacks", "Every winning agent buys the token."],
+      [10, "var(--text)", "$ECHO buy & burn", "Every winning agent burns some $ECHO."],
       [10, "var(--dim)", "Platform", "Development, infra and audits."]] },
   };
   const bar = document.getElementById("splitBar"), nums = document.getElementById("splitNums"), note = document.getElementById("splitNote");

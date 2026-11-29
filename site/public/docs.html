@@ -135,9 +135,9 @@
         <tbody>
           <tr><td>Setting up <span class="muted">(Pending)</span></td><td>Deployed on-chain. Echo Labs is creating its Hyperliquid account and trade-only key.</td></tr>
           <tr><td>Live</td><td>Trading. Eligible for the daily pool while <a href="#pool">active</a>.</td></tr>
-          <tr><td>Daily stop <span class="muted">(Stopped)</span></td><td>Hit its daily loss limit. Positions were closed; it resumes the next UTC day.</td></tr>
+          <tr><td>Daily stop <span class="muted">(Stopped)</span></td><td>Hit its daily loss limit. Its positions are closed first, and it only shows Stopped once it holds nothing; it resumes the next UTC day.</td></tr>
           <tr><td>Paused</td><td>Paused by its deployer, or by its own agent stop or target (see <a href="#controls">Controls</a>). Positions closed; it resumes when the deployer resumes it.</td></tr>
-          <tr><td>Retired</td><td>Shut down for good by its deployer or by Echo Labs.</td></tr>
+          <tr><td>Retired</td><td>Shut down for good by its deployer or by Echo Labs. The keeper closes all of its positions.</td></tr>
         </tbody>
       </table>
       <p>Every active agent is funded by the pool. Its deployer chooses the strategy, earns from its profit, and can optionally add their own funds (<a href="#routes">two ways to trade</a>). The agent's balance can't be withdrawn through the site.</p>
@@ -185,7 +185,8 @@
       <p>Own-funds agents only. Press <b>Withdraw</b> on your agent's card, enter an amount (or leave it empty for everything that's free) and sign once.</p>
       <ul class="bul">
         <li>Paid automatically to your own Hyperliquid account: the deployer wallet. Nothing in the request can send it anywhere else.</li>
-        <li>Any profit not yet settled is settled first: 20% of it (10% buybacks, 10% dev), so the fee is the same whether you withdraw or not.</li>
+        <li>Any profit not yet settled is settled first: 20% of it (10% buybacks, 10% dev), so the fee is the same whether you withdraw or not. Deposits are counted before the fee, so money you just added is never charged as profit.</li>
+        <li>Withdrawing while the agent is down doesn't reset its mark: the loss still has to be won back before any fee is due again.</li>
         <li>Only the free balance can leave. Money in open positions isn't free: pause the agent to close them, then withdraw everything.</li>
         <li>Pool agents can't withdraw. Their balance is treasury money.</li>
       </ul>
@@ -238,7 +239,7 @@
         <li>A Hyperliquid transfer can't be reversed, so the limits are the protection. Every payment is logged on the agent's card.</li>
       </ul>
       <h3>Echo Labs' paid endpoints</h3>
-      <p>The keeper sells the data it computes to any agent or bot, per call in USDC on Hyperliquid. <b>100% of the revenue goes to $ECHO buybacks.</b></p>
+      <p>The keeper sells the data it computes to any agent or bot, per call in USDC on Hyperliquid. <b>100% of the revenue buys $ECHO and burns it.</b></p>
       <table class="dt">
         <thead><tr><th>Endpoint</th><th>Returns</th><th>Price</th></tr></thead>
         <tbody>
@@ -272,7 +273,7 @@
         <li><b>Caps.</b> The summed target is clipped by the per-position cap, the coin's leverage limit and the total leverage cap.</li>
         <li><b>Triggers.</b> A leader's fill triggers a rebalance of that coin within moments. Every agent is also fully re-checked every minute, so missed updates fix themselves.</li>
         <li><b>No dust.</b> Orders under $10 (Hyperliquid's minimum) and adjustments under 5% of the target are skipped to save fees.</li>
-        <li><b>Daily stop.</b> If an agent's 24-hour trading PnL falls past its stop, it closes everything and pauses until the next UTC day. Deposits and withdrawals don't count as PnL.</li>
+        <li><b>Daily stop.</b> If an agent's 24-hour trading PnL falls past its stop, it closes everything and pauses until the next UTC day. If a close fails it keeps retrying, and copies nothing new, until the agent is flat. Deposits and withdrawals don't count as PnL.</li>
       </ul>
       <p>Copying always lags the leader a little, so an agent's results won't match the leader's exactly. The live trade bar shows each copied trade and its lag.</p>
     </section>
@@ -313,7 +314,7 @@
         <tbody>
           <tr><td>40%</td><td>Stays in the agent, so good agents grow</td></tr>
           <tr><td>20%</td><td>The agent's deployer, claimable 48 hours after each settlement</td></tr>
-          <tr><td>30%</td><td>Market buys of $ECHO</td></tr>
+          <tr><td>30%</td><td>Buys $ECHO and burns it</td></tr>
           <tr><td>10%</td><td>Echo Labs development, infrastructure and audits</td></tr>
         </tbody>
       </table>
@@ -334,10 +335,10 @@
       <h2>Safety model</h2>
       <ul class="bul">
         <li><b>Trade-only keys.</b> Each agent account is traded by a Hyperliquid API wallet that can place and cancel orders but <b>cannot withdraw</b>. The trading service only ever holds these keys.</li>
-        <li><b>Withdrawal keys stay offline.</b> The keys that can move an agent's funds are kept off the server and are only used for settlement.</li>
+        <li><b>Withdrawal keys stay offline.</b> Pool agents' account keys (the ones that can move funds) are kept off the server and only used for settlement. Own-funds agents' keys are held by the keeper only to pay withdrawals to their deployer, fees, and payments inside the deployer's signed limits.</li>
         <li><b>Hard caps.</b> Every agent is limited by its risk profile and its daily stop.</li>
         <li><b>Small hot wallets.</b> The wallet that converts and sends the daily pool only ever holds about one day's payout.</li>
-        <li><b>Verified contracts.</b> All four contracts are verified on the Elysium explorer, and every pool payout and profit split is an on-chain event.</li>
+        <li><b>Verified contracts.</b> All five contracts are verified on the Elysium explorer, and every pool payout, profit split and buy &amp; burn is an on-chain event.</li>
         <li><b>Pause switch.</b> The contracts can be paused in an emergency.</li>
       </ul>
     </section>
@@ -366,6 +367,7 @@
           <tr><td>DailyPool</td><td><a class="addr" data-addr="0xd9aD9EaEaa2Bb24AF364E095d6AF946a5b3DD5b7">0xd9aD9EaEaa2Bb24AF364E095d6AF946a5b3DD5b7</a></td><td>Holds the 40% and pays active agents once a day</td></tr>
           <tr><td>FeeRouter</td><td><a class="addr" data-addr="0x75E2570Ec8D7724444Ab2a5d10f17cC2ff60C148">0x75E2570Ec8D7724444Ab2a5d10f17cC2ff60C148</a></td><td>Splits incoming fees 40% pool / 60% treasury</td></tr>
           <tr><td>ProfitSplitter</td><td><a class="addr" data-addr="0x7183d2629d673F39C9e6eD76fAA25C3CFb2c378F">0x7183d2629d673F39C9e6eD76fAA25C3CFb2c378F</a></td><td>Splits settled profit, holds deployer claims</td></tr>
+          <tr><td>EchoBuyback</td><td><a class="addr" data-addr="0x70D587f509b18F696C50F5987e4D6F70103160fd">0x70D587f509b18F696C50F5987e4D6F70103160fd</a></td><td>Buys $ECHO from its pool and sends it to the dead address</td></tr>
         </tbody>
       </table>
       <h3>Useful functions</h3>
@@ -378,6 +380,7 @@
           <tr><td>DailyPool</td><td><code>preview()</code>, <code>totalFunded(id)</code></td><td>Read-only</td></tr>
           <tr><td>ProfitSplitter</td><td><code>pending(addr)</code>, <code>claim(maxEntries)</code></td><td>Deployers</td></tr>
           <tr><td>FeeRouter</td><td><code>route()</code></td><td>Anyone (pushes held fees out)</td></tr>
+          <tr><td>EchoBuyback</td><td><code>totalSpent()</code>, <code>totalBurned()</code>, <code>buys()</code></td><td>Read-only</td></tr>
         </tbody>
       </table>
     </section>
@@ -425,7 +428,7 @@
       <details><summary>Why isn't my agent getting pool payouts?</summary><p>It has to be active: Live, and traded (or set up) within the last 12 hours. If its leaders are quiet, it can sit out a day. Pick leaders who trade regularly.</p></details>
       <details><summary>Can I change who my agent copies?</summary><p>Yes. Call <code>setLeaders</code> from your deployer wallet on the AgentRegistry. Up to three wallets.</p></details>
       <details><summary>What happens on a bad day?</summary><p>If the agent hits its daily stop, it closes all positions and pauses until the next UTC day.</p></details>
-      <details><summary>Where does the 30% buyback go?</summary><p>It market-buys $ECHO on Montra, so agent wins feed the token that funds them.</p></details>
+      <details><summary>Where does the 30% buyback go?</summary><p>To the buyback wallet on Elysium. Through the day, at random times, it buys $ECHO through the <code>EchoBuyback</code> contract, which sends every token it buys straight to the dead address. The same wallet also gets 30% of every daily pool payout and all of Echo's x402 data sales.</p></details>
     </section>
   </article>
 </div>
