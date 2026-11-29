@@ -224,10 +224,27 @@
     } catch (_) {}
     try {
       const bb = await Echo.api("/buybacks");
+      if (!window.__flame) {
+        window.__flame = true;
+        // rows top to bottom: tips (dim) · body · base. Each frame shifts the tips and body a little.
+        const TIPS = [" ' ", "  '", " , ", "'  ", " . ", " ` "];
+        const BODY = ["(*)", "{^)", "(^}", "(*}", "{*)", "(^)"];
+        const BASE = ["\\#/", "\\@/", "\\#/", "\\%/"];
+        let f = 0;
+        document.addEventListener("echo:tick", () => {
+          if (Echo.tick % 2) return;
+          const pre = document.querySelector("#burned .flame");
+          if (!pre) return;
+          f++;
+          const r = (a, k) => a[(f * k + (f >> 2)) % a.length];
+          pre.innerHTML = `<span class="ft">${r(TIPS, 1)}</span>\n<span class="fb">${r(BODY, 3)}</span>\n<span class="fl">${r(BASE, 1)}</span>`;
+        });
+      }
       const el = document.getElementById("burned");
       if (bb.enabled && bb.totalEchoBurned > 0) {
         el.hidden = false;
-        el.textContent = "🔥 " + Number(bb.totalEchoBurned).toLocaleString(undefined, { maximumFractionDigits: 0 }) + " $ECHO BURNED";
+        el.innerHTML = `<pre class="flame" aria-hidden="true"></pre><span>${Number(bb.totalEchoBurned).toLocaleString(undefined, { maximumFractionDigits: 0 })} $ECHO BURNED</span>`;
+        el.setAttribute("aria-label", el.textContent.trim());
         if (cfg.explorer && bb.contract) el.href = cfg.explorer + "/address/" + bb.contract;
       }
     } catch (_) {}

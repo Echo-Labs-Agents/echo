@@ -254,3 +254,59 @@ def test_sales_summary_counts_what_echo_sold(tmp_path):
     assert t.server.public() == {"count": 0, "usd": 0.0}
     t.payer.pay(t.agent, "https://keeper.test/x402/ping")
     assert t.server.public() == {"count": 1, "usd": 0.01}
+
+
+def test_keeper_fetches_nothing_for_unapproved_services_or_when_payments_are_off(tmp_path):
+    t = setup(tmp_path)
+    fetched = []
+    t.payer.get = lambda url, headers=None: (fetched.append(url) or (200, {}, b"hi"))
+    with pytest.raises(ValueError, match="isn't approved"):
+        t.payer.pay(t.agent, "https://example.com/anything")
+    t.payments.save_policy(4, validate({"enabled": False, "services": [{"origin": "https://keeper.test", "payTo": BUYBACK}]}), 2)
+    with pytest.raises(ValueError, match="payments are off"):
+        t.payer.pay(t.agent, "https://keeper.test/x402/ping")
+    assert fetched == []
+
+
+def test_settled_payment_whose_service_then_fails_is_booked_as_money_out(tmp_path):
+    t = setup(tmp_path)
+    real_get = t.get
+    sent = {}
+    def get(url, headers=None):
+        if headers:                              # the paid retry: the transfer settles, then the service errors
+            sent["nonce"] = X.unb64(headers["PAYMENT-SIGNATURE"])["payload"]["action"]["nonce"]
+            return 500, {}, b"boom"
+        return real_get(url, headers)
+    t.payer.get = get
+    t.hl.info.post = lambda path, body: ([{"delta": {"type": "send", "nonce": sent["nonce"]}}]
+                                         if body.get("type") == "userNonFundingLedgerUpdates" else {"role": "user"})
+    with pytest.raises(ValueError, match="answered 500"):
+        t.payer.pay(t.agent, "https://keeper.test/x402/ping")
+    assert t.db.agent(4)["hwm_usd"] == pytest.approx(99.99)       # the $0.01 left the agent: not a trading loss
+    assert t.payments.log(4)[0]["detail"].startswith("paid, but the service failed")
+
+
+def test_unsettled_payment_whose_service_fails_changes_nothing(tmp_path):
+    t = setup(tmp_path)
+    real_get = t.get
+    t.payer.get = lambda url, headers=None: (500, {}, b"boom") if headers else real_get(url, headers)
+    with pytest.raises(ValueError):
+        t.payer.pay(t.agent, "https://keeper.test/x402/ping")
+    assert t.db.agent(4)["hwm_usd"] == 100.0
+
+
+def test_seller_settle_error_is_not_a_sale(tmp_path):
+    t = setup(tmp_path)
+    def boom(a, s):
+        raise ConnectionError("hyperliquid down")
+    t.server.settle = boom
+    code, _, _ = t.server.handle("/x402/ping", {"PAYMENT-SIGNATURE": X.b64(_payment(t))})
+    assert code == 402 and t.server.public()["count"] == 0
+
+
+def test_base_usdc_is_signed_with_the_token_contracts_own_domain():
+    from keeper.base import BASE_USDC, eip3009_typed
+    req = {"asset": BASE_USDC, "payTo": "0x" + "ab" * 20, "amount": "5000", "extra": {"name": "USDC", "version": "1"}}
+    d = eip3009_typed({"from": "0x" + "cd" * 20, "to": req["payTo"], "value": "5000", "validAfter": "0",
+                       "validBefore": "9", "nonce": "0x" + "00" * 32}, req)["domain"]
+    assert (d["name"], d["version"], d["chainId"]) == ("USD Coin", "2", 8453)

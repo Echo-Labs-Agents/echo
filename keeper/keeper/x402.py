@@ -238,6 +238,12 @@ class Payer:
         if not key:
             raise ValueError("payments aren't switched on for this agent's account yet")
         origin = origin_of(url)
+        # the keeper only fetches for an agent what its policy could pay for: payments on, service approved
+        # (otherwise "Ask your agent" would be a free proxy to any URL, and refusals would hide after a fetch)
+        if not policy.get("enabled"):
+            raise ValueError("payments are off for this agent")
+        if not self.payments.service(agent.id, origin):
+            raise ValueError("that service isn't approved in this agent's payment policy")
         lock = self._locks.setdefault(agent.id, threading.Lock())
         with lock:
             code, hdrs, body = self.get(url)
@@ -279,15 +285,14 @@ class Payer:
             else:
                 payload = self.base.payment(key, req, int(required.get("x402Version") or 2), url)
             token = b64(payload)
+            nonce = action["nonce"] if rail == "hl" else None
             try:
                 code2, hdrs2, body2 = self.get(url, {HEADER_PAY: token, "X-PAYMENT": token})
             except Exception as e:  # noqa: BLE001 - network error after signing: may or may not have settled
-                self.payments.update(pid, "failed", f"no answer after paying: {e}")
-                self.payments.failed(agent.id, origin)
+                self._failed_after_send(agent, pid, origin, usd, is_pool, nonce, f"no answer after paying: {e}")
                 raise ValueError("the service didn't answer after payment was sent") from e
             if code2 != 200:
-                self.payments.update(pid, "failed", f"HTTP {code2}: {preview(body2, 300)}")
-                self.payments.failed(agent.id, origin)
+                self._failed_after_send(agent, pid, origin, usd, is_pool, nonce, f"HTTP {code2}: {preview(body2, 300)}")
                 raise ValueError(f"the service answered {code2} after payment")
             self.payments.update(pid, "paid", "Base" if rail == "base" else "", settlement_tx(hdrs2))
             self.payments.succeeded(agent.id, origin)
@@ -296,6 +301,24 @@ class Payer:
             self._event(agent, usd, origin, rail)
             return {"status": 200, "paidUsd": usd, "rail": rail, "body": preview(body2),
                     "contentType": hdrs2.get("CONTENT-TYPE", "")}
+
+    def _failed_after_send(self, agent, pid: int, origin: str, usd: float, is_pool: bool, nonce, detail: str) -> None:
+        """The service failed after we sent a payment. On Hyperliquid, check whether the transfer actually
+        settled: if it did, the money has left the agent, so book it as an outflow (not a trading loss)."""
+        self.payments.failed(agent.id, origin)
+        if nonce is not None and self._hl_sent(agent.vault, nonce):
+            self._outflow(agent, usd, is_pool)
+            detail = "paid, but the service failed to answer: " + detail
+        self.payments.update(pid, "failed", detail)
+
+    def _hl_sent(self, account: str, nonce: int) -> bool:
+        try:
+            rows = self.hl.info.post("/info", {"type": "userNonFundingLedgerUpdates", "user": account,
+                                               "startTime": int(nonce) - 60_000}) or []
+        except Exception:  # noqa: BLE001 - can't tell: leave the books as they are
+            return False
+        return any(str((r.get("delta") or {}).get("type")) in ("send", "spotTransfer")
+                   and int((r.get("delta") or {}).get("nonce") or 0) == int(nonce) for r in rows)
 
     def _ensure_float(self, agent, key: str, usd: float, policy: dict, free: float, is_pool: bool) -> None:
         """Make sure the agent's Base float covers `usd`, bridging one top-up from Hyperliquid if not."""
@@ -533,7 +556,12 @@ class X402Server:
                     raise ValueError("payment already used")
                 self.db.x("INSERT INTO x402_sales(payer, nonce, endpoint, amount_usd, created) VALUES (?,?,?,?,?)",
                           (payer, act["nonce"], kind, float(dec(req["amount"])), int(time.time())))
-            if not self.settle(act, signature):
+            try:
+                ok = self.settle(act, signature)
+            except Exception as e:  # noqa: BLE001 - network trouble: the sale didn't happen
+                log.warning("x402 settle error: %s", e)
+                ok = False
+            if not ok:
                 self.db.x("DELETE FROM x402_sales WHERE payer=? AND nonce=?", (payer, act["nonce"]))
                 raise ValueError("Hyperliquid rejected the transfer")
         except (ValueError, KeyError, TypeError) as e:

@@ -86,9 +86,15 @@ def authorization(payer: str, req: dict, now_s: int) -> dict:
 
 def eip3009_typed(auth: dict, req: dict) -> dict:
     extra = req.get("extra") or {}
+    if str(req.get("asset", "")).lower() == BASE_USDC:
+        # the signing domain belongs to the USDC contract itself; some services put "USDC" in extra.name,
+        # and signing with that would make every payment to them fail (and count toward suspension)
+        name, version = "USD Coin", "2"
+    else:
+        name, version = extra.get("name", "USD Coin"), extra.get("version", "2")
     return {"types": {"EIP712Domain": DOMAIN_TYPES, "TransferWithAuthorization": EIP3009_TYPES},
             "primaryType": "TransferWithAuthorization",
-            "domain": {"name": extra.get("name", "USD Coin"), "version": extra.get("version", "2"),
+            "domain": {"name": name, "version": version,
                        "chainId": BASE_CHAIN_ID, "verifyingContract": req["asset"]},
             "message": {**auth, "value": int(auth["value"]), "validAfter": int(auth["validAfter"]),
                         "validBefore": int(auth["validBefore"])}}

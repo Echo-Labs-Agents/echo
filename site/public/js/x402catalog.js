@@ -3,7 +3,7 @@
 // address it gets paid to, and nothing is approved until the deployer approves it and signs the policy.
 // Prices here are indicative (as listed by the provider); the Check result is what the agent will pay.
 // "{keeper}" is replaced with this site's keeper URL. Approval is per origin: one approval covers every
-// endpoint of that service.
+// endpoint of that service. Agents pay with GET requests, so list GET endpoints only.
 window.ECHO_X402_CATALOG = [
   {
     name: "Echo Labs data", cat: "Signals", rail: "Hyperliquid", price: "$0.01",
@@ -28,7 +28,7 @@ window.ECHO_X402_CATALOG = [
   {
     name: "You.com", cat: "News & search", rail: "Base", price: "from $0.005",
     url: "https://api.you.com/v1/search?query=hyperliquid",
-    what: "Real-time web and news search with sources, plus deeper finance research (about $0.11 a question).",
+    what: "Real-time web and news search: ranked results with titles, links and snippets.",
   },
   {
     name: "Nodetrail", cat: "Risk", rail: "Base", price: "from $0.01",
