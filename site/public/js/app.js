@@ -211,6 +211,59 @@
     updateButton();
   });
 
+  // Pop-up after a successful deploy: the new agent's details and a way into its trading terminal.
+  function showDeployed(d) {
+    const old = document.getElementById("deployedModal");
+    if (old) old.remove();
+    const risk = RISKS[d.risk] || RISKS[1];
+    const exp = (Echo.cfg.explorer || "https://elysium.kinetiq.xyz").replace(/\/$/, "");
+    const scored = new Map((state.leaders || []).map((l) => [String(l.address).toLowerCase(), l]));
+    const leaderRows = d.leaders.map((addr) => {
+      const l = scored.get(String(addr).toLowerCase());
+      const score = l && l.score != null ? `<span class="muted">score ${Math.round(l.score)}</span>` : "";
+      return `<li><a href="https://app.hyperliquid.xyz/explorer/address/${Echo.esc(addr)}" target="_blank" rel="noopener">${Echo.esc(Echo.short(addr))}</a> ${score}</li>`;
+    }).join("");
+    const funding = d.mode === "own"
+      ? (d.modeOk ? "Your own USDC. Add funds from the terminal once its account is ready." : `<span class="rose">Not set yet${d.modeErr ? " (" + Echo.esc(d.modeErr) + ")" : ""}.</span> Finish it with <b>Use my own funds</b> in the terminal.`)
+      : "The daily pool. Its first share arrives with the next payout after its account is ready.";
+    const el = document.createElement("div");
+    el.id = "deployedModal";
+    el.className = "dmodal";
+    el.setAttribute("role", "dialog");
+    el.setAttribute("aria-modal", "true");
+    el.setAttribute("aria-labelledby", "dmTitle");
+    el.innerHTML = `
+      <div class="dmodal-box">
+        <button class="dmodal-x" type="button" aria-label="Close">×</button>
+        <div class="eyebrow">Agent deployed</div>
+        <div class="dmodal-head">
+          <pre class="dmodal-av">${Echo.esc(Echo.avatar(d.id || 0, true))}</pre>
+          <div><h2 id="dmTitle">${Echo.esc(d.name.toUpperCase())}</h2><span class="muted">${d.id ? "Agent #" + d.id + " · " : ""}live on Elysium</span></div>
+        </div>
+        <dl class="dmodal-list">
+          <dt>Leaders</dt><dd><ul>${leaderRows}</ul></dd>
+          <dt>Risk</dt><dd><b>${Echo.esc(risk.label)}</b> <span class="muted">${Echo.esc(risk.caps)}</span></dd>
+          <dt>Funded by</dt><dd>${funding}</dd>
+          <dt>Status</dt><dd>Setting up its Hyperliquid account, usually a few minutes. It starts flat and enters with its leaders' next trades.</dd>
+          <dt>Deploy tx</dt><dd><a href="${exp}/tx/${Echo.esc(d.hash)}" target="_blank" rel="noopener">${Echo.esc(Echo.short(d.hash))} ↗</a></dd>
+        </dl>
+        <div class="dmodal-ctas">
+          <a class="btn-blue" href="${d.id ? "/agent/" + d.id : "/app#agents"}">${d.id ? "Open trading terminal →" : "See my agents →"}</a>
+          <button class="btn ghost dmodal-stay" type="button">Stay here</button>
+        </div>
+        <p class="dmodal-note muted">${d.id ? "Fund it, pause it, change leaders and watch every trade live from its terminal." : "Your agent's card will appear under Agents in a moment."}</p>
+      </div>`;
+    const close = () => { el.remove(); document.removeEventListener("keydown", onKey); };
+    const onKey = (e) => { if (e.key === "Escape") close(); };
+    el.addEventListener("click", (e) => { if (e.target === el) close(); });
+    el.querySelector(".dmodal-x").addEventListener("click", close);
+    el.querySelector(".dmodal-stay").addEventListener("click", close);
+    document.addEventListener("keydown", onKey);
+    document.body.appendChild(el);
+    el.querySelector(".btn-blue").focus();
+  }
+  window.EchoDeployed = showDeployed; // handy for testing the pop-up
+
   $("deployBtn").addEventListener("click", async () => {
     const st = state.status;
     if (!st || st.registryPaused) return;
@@ -226,18 +279,22 @@
       const r = await EchoWallet.waitReceipt(hash);
       if (r && r.status === "0x1") {
         const id = deployedId(r);
+        const shown = { id, name, leaders: state.picked.slice(), risk: state.risk, mode: state.mode, hash, modeOk: false, modeErr: "" };
         if (state.mode === "own" && id) {
           flash(`Deployed as agent #${id}. Now sign once to set it to run on your own funds…`);
           try {
             await setMode(id, "own");
+            shown.modeOk = true;
             $("deployMsg").innerHTML = `Deployed agent #${id} on your own funds. It shows as “Setting up” until its Hyperliquid account is ready; then use <b>Fund</b> on its card to add USDC. <span class="muted">tx ${Echo.esc(Echo.short(hash))}</span>`;
           } catch (e) {
+            shown.modeErr = (e && e.message) || "not signed";
             $("deployMsg").innerHTML = `Deployed agent #${id}, but its funding isn't set yet (${Echo.esc(e.message || "not signed")}). Use <b>Use my own funds</b> on its card to finish. <span class="muted">tx ${Echo.esc(Echo.short(hash))}</span>`;
           }
         } else {
           $("deployMsg").innerHTML = `Deployed${id ? " agent #" + id : ""}. It shows as “Setting up” until its Hyperliquid account is created, then the daily pool starts funding it. <span class="muted">tx ${Echo.esc(Echo.short(hash))}</span>`;
         }
         $("deployMsg").className = "msg ok";
+        showDeployed(shown);
         setTimeout(() => { loadStatus(); loadAgents(); }, 4000);
       } else if (r) {
         flash("The transaction reverted. Nothing was charged except gas.", true);

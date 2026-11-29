@@ -477,3 +477,31 @@ body.has-bgfx { background: transparent; }  /* html keeps the page colour; the c
 .ap-why-row .s { font-size: 12px; color: var(--muted); }
 .ap-why-row .eq { border-left: 1px solid var(--line); }
 .ap-why-foot { padding: 12px 20px 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); line-height: 1.6; }
+
+/* app: pop-up after deploying an agent */
+.dmodal { position: fixed; inset: 0; z-index: 200; background: rgba(5, 6, 5, .78); display: flex; align-items: center; justify-content: center; padding: 20px; backdrop-filter: blur(3px); }
+.dmodal-box { position: relative; width: min(560px, 100%); max-height: calc(100vh - 40px); overflow: auto; background: var(--bg); border: 1px solid var(--line2, #3a3f3b); padding: 28px 28px 24px; display: flex; flex-direction: column; gap: 18px; box-shadow: 0 30px 80px rgba(0, 0, 0, .6); }
+.dmodal-x { position: absolute; top: 12px; right: 14px; background: none; border: 0; color: var(--muted); font-size: 22px; cursor: pointer; line-height: 1; }
+.dmodal-x:hover { color: var(--text); }
+.dmodal-head { display: flex; align-items: center; gap: 18px; }
+.dmodal-head h2 { font-family: var(--serif); font-weight: 400; font-size: 40px; line-height: 1; margin: 0 0 6px; word-break: break-word; }
+.dmodal-av { margin: 0; font-size: 11px; line-height: 12px; color: var(--accent); }
+.dmodal-list { display: grid; grid-template-columns: 96px 1fr; gap: 10px 16px; margin: 0; font-size: 13px; }
+.dmodal-list dt { color: var(--muted); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; padding-top: 2px; }
+.dmodal-list dd { margin: 0; line-height: 1.5; }
+.dmodal-list ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.dmodal-list a { color: var(--text); }
+.dmodal-ctas { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+.btn-blue { display: inline-flex; align-items: center; justify-content: center; padding: 14px 22px; background: var(--accent); color: var(--bg); font-weight: 600; text-decoration: none; border: 1px solid var(--accent); box-shadow: 0 0 0 1px rgba(143, 240, 212, .2), 0 8px 30px rgba(143, 240, 212, .32); transition: background .15s, box-shadow .15s; }
+.btn-blue:hover { background: #b2f6e3; box-shadow: 0 0 0 1px rgba(143, 240, 212, .35), 0 10px 36px rgba(143, 240, 212, .45); }
+.btn-blue:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.dmodal-note { font-size: 12px; margin: -4px 0 0; }
+@media (max-width: 520px) {
+  .dmodal-box { padding: 22px 18px 18px; }
+  .dmodal-head h2 { font-size: 30px; }
+  .dmodal-list { grid-template-columns: 1fr; gap: 2px 0; }
+  .dmodal-list dd { margin-bottom: 8px; }
+  .btn-blue { flex: 1 1 100%; }
+}
+.dmodal .rose { color: var(--rose); } .dmodal .accent { color: var(--accent); }
+.dmodal-ctas .btn.ghost { padding: 14px 20px; align-self: stretch; }
