@@ -19,6 +19,7 @@
 #   ./echo.sh railway-keys      push agent API keys to Railway after new-agent
 #   ./echo.sh pool-payments '<json>'   let pool agents pay x402 services from Echo's approved list
 #   ./echo.sh pool-payments-off  turn pool agent payments off and remove their keys from Railway
+#   ./echo.sh claim-delay 48 [--execute]  shorten how long deployer payouts wait before claiming (dry run without --execute)
 #   ./echo.sh status            agents on-chain + what the keeper sees
 #   ./echo.sh settle-withdraw   move 60% of each agent's new profit to the funding wallet
 #   ./echo.sh settle-finalize <hype_wei>   split HYPE on Elysium across settlements (ProfitSplitter)
@@ -403,6 +404,37 @@ cmd_pool_payments_off() {
   say "Pool payments off; pool agents' keys removed from Railway (redeploys the keeper)"
 }
 
+# Shorten how long deployer payouts wait before they can be claimed (ProfitSplitter.setClaimDelay).
+# The contract only allows shortening, and only payouts credited after the change use the new delay.
+cmd_claim_delay() {
+  need cast "install Foundry"; load
+  local hours="${1:-}"
+  [[ "$hours" =~ ^[0-9]+$ ]] && [ "$hours" -ge 1 ] || die "usage: NETWORK=mainnet ./echo.sh claim-delay <hours> [--execute]   e.g. claim-delay 48"
+  [ -n "${SPLITTER_ADDRESS:-}" ] || die "SPLITTER_ADDRESS isn't set in $ENV"
+  local secs=$((hours * 3600)) cur owner
+  cur=$(cast call "$SPLITTER_ADDRESS" "claimDelay()(uint64)" --rpc-url "$ELYSIUM_RPC_URL") || die "couldn't read the ProfitSplitter"
+  cur=${cur%% *}
+  owner=$(cast call "$SPLITTER_ADDRESS" "owner()(address)" --rpc-url "$ELYSIUM_RPC_URL")
+  say "ProfitSplitter $SPLITTER_ADDRESS"
+  echo "  claim delay: $((cur / 3600))h now -> ${hours}h"
+  echo "  owner:       $owner"
+  [ "$secs" -lt "$cur" ] || die "The delay can only be shortened, and it's already $((cur / 3600))h."
+  echo "  Payouts credited after this change unlock ${hours}h after settlement; earlier ones keep their old unlock time."
+  echo "  It can't be lengthened again later without deploying a new splitter."
+  if [ "${2:-}" != "--execute" ]; then echo "Dry run: nothing sent. Re-run with --execute to send it."; return; fi
+  local dep
+  dep=$(cast wallet address --private-key "$DEPLOYER_KEY" 2>/dev/null || true)
+  if [ "$(printf %s "$dep" | tr A-F a-f)" = "$(printf %s "$owner" | tr A-F a-f)" ]; then
+    cast send "$SPLITTER_ADDRESS" "setClaimDelay(uint64)" "$secs" --private-key "$DEPLOYER_KEY" --rpc-url "$ELYSIUM_RPC_URL" \
+      | grep -E "^(status|transactionHash)"
+    echo "  now: $(( $(cast call "$SPLITTER_ADDRESS" "claimDelay()(uint64)" --rpc-url "$ELYSIUM_RPC_URL" | cut -d' ' -f1) / 3600 ))h"
+  else
+    echo "The owner isn't a key in $ENV, so send it from the owner wallet ($owner):"
+    echo "  $EXPLORER/address/$SPLITTER_ADDRESS -> Write contract -> setClaimDelay($secs)"
+    echo "  or raw calldata: $(cast calldata "setClaimDelay(uint64)" "$secs")"
+  fi
+}
+
 cmd_status() { load; cli status; }
 cmd_settle_withdraw() { load; SEAL_PRIVATE_KEY_FILE="$SEAL" cli sync-keys; cli settle-withdraw "$@"; }
 cmd_settle_finalize() { load; cli settle-finalize "$@"; }
@@ -426,6 +458,7 @@ case "${1:-}" in
   new-agent) shift; cmd_new_agent "$@" ;;
   pool-payments) shift; cmd_pool_payments "$@" ;;
   pool-payments-off) cmd_pool_payments_off ;;
+  claim-delay) shift; cmd_claim_delay "$@" ;;
   status) cmd_status ;;
   settle-withdraw) shift; cmd_settle_withdraw "$@" ;;
   settle-finalize) shift; cmd_settle_finalize "$@" ;;

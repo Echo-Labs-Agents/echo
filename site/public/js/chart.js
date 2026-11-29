@@ -170,6 +170,20 @@
         if (mk.buy) { g.moveTo(mx, my - s); g.lineTo(mx - s, my + s * 0.8); g.lineTo(mx + s, my + s * 0.8); }
         else { g.moveTo(mx, my + s); g.lineTo(mx - s, my - s * 0.8); g.lineTo(mx + s, my - s * 0.8); }
         g.closePath(); g.stroke(); g.fill();
+        // a trade from the last 2 minutes gets a ring and a label, so a fresh echo is easy to spot
+        const age = Date.now() - mk.t;
+        if (age >= 0 && age < 120e3) {
+          const col = mk.buy ? c.acc : c.rose;
+          const pulse = 11 + 3 * Math.abs(Math.sin(Date.now() / 260));
+          g.strokeStyle = col; g.lineWidth = 1.5;
+          g.beginPath(); g.arc(mx, my, pulse, 0, Math.PI * 2); g.stroke(); g.lineWidth = 1;
+          const label = `${(mk.dir || (mk.buy ? "Buy" : "Sell")).toUpperCase()} ${fmtUsd(mk.usd)} @ ${fmtPx(mk.px)}`;
+          const tw = g.measureText(label).width + 12;
+          const lx = Math.max(PAD.l + 2, mx - tw - 18), ly = mk.buy ? my + 26 : my - 26;
+          g.fillStyle = col; g.fillRect(lx, ly - 10, tw, 20);
+          g.fillStyle = c.bg; g.textAlign = "left"; g.fillText(label, lx + 6, ly + 1);
+          g.strokeStyle = col; g.beginPath(); g.moveTo(lx + tw, ly); g.lineTo(mx - 8, my); g.stroke();
+        }
       });
 
       if (this.hover && this.hover.x > PAD.l && this.hover.x < w - PAD.r) {

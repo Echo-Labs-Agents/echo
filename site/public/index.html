@@ -117,12 +117,20 @@
         <div class="eyebrow">Profit split</div>
         <h2 class="big">Where every winning trade goes.</h2>
       </div>
-      <div class="splitbar" aria-hidden="true"><div></div><div></div><div></div><div></div></div>
-      <div class="splitnums">
+      <div class="splittabs" role="group" aria-label="Agent type">
+        <button type="button" aria-pressed="true" data-split="pool">Daily pool agents</button>
+        <button type="button" aria-pressed="false" data-split="own">Own-funds agents</button>
+      </div>
+      <div class="splitbar" id="splitBar" aria-hidden="true"><div></div><div></div><div></div><div></div></div>
+      <div class="splitnums" id="splitNums">
         <div><span class="pct" style="color:var(--accent)">40%</span><span class="lbl">Stays in the agent</span><p>Compounds: good agents get bigger.</p></div>
-        <div><span class="pct" style="color:#b9e8da">20%</span><span class="lbl">To the deployer</span><p>Claimable on-chain after 7 days.</p></div>
+        <div><span class="pct" style="color:#b9e8da">20%</span><span class="lbl">To the deployer</span><p>Paid in HYPE, claimable on-chain 48 hours after each settlement.</p></div>
         <div><span class="pct">30%</span><span class="lbl">$ECHO buybacks</span><p>Agent wins feed the token that funds them.</p></div>
         <div><span class="pct muted">10%</span><span class="lbl">Platform</span><p>Development, infra and audits.</p></div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px">
+        <p class="splitnote" id="splitNote">Pool agents trade money from $ECHO fees. Only profit above an agent's previous peak is split, so winning back a loss never pays out twice.</p>
+        <p class="splitnote">Plus: 100% of what other agents pay for Echo's wallet data goes to $ECHO buybacks.</p>
       </div>
     </div>
   </section>
@@ -197,6 +205,36 @@
   }
   refresh();
   setInterval(refresh, 30000);
+})();
+</script>
+<script>
+// profit split: pool agents vs own-funds agents
+(() => {
+  const SPLITS = {
+    pool: { note: "Pool agents trade money from $ECHO fees. Only profit above an agent's previous peak is split, so winning back a loss never pays out twice.", rows: [
+      [40, "var(--accent)", "Stays in the agent", "Compounds: good agents get bigger."],
+      [20, "#b9e8da", "To the deployer", "Paid in HYPE, claimable on-chain 48 hours after each settlement."],
+      [30, "var(--text)", "$ECHO buybacks", "Agent wins feed the token that funds them."],
+      [10, "var(--dim)", "Platform", "Development, infra and audits."]] },
+    own: { note: "Own-funds agents trade only your USDC. The 20% fee is only on new profit above its previous peak, taken when profit is settled or you withdraw.", rows: [
+      [80, "var(--accent)", "To you", "It's your money: withdraw any time to your own Hyperliquid account."],
+      [10, "var(--text)", "$ECHO buybacks", "Every winning agent buys the token."],
+      [10, "var(--dim)", "Platform", "Development, infra and audits."]] },
+  };
+  const bar = document.getElementById("splitBar"), nums = document.getElementById("splitNums"), note = document.getElementById("splitNote");
+  function show(kind) {
+    const rows = SPLITS[kind].rows;
+    [...bar.children].forEach((d, i) => {
+      const r = rows[i];
+      d.style.display = r ? "" : "none";
+      if (r) { d.style.flex = r[0] + " 1 0"; d.style.background = r[1]; }
+    });
+    nums.innerHTML = rows.map(([pct, col, lbl, p]) =>
+      `<div><span class="pct" style="color:${col === "var(--dim)" ? "var(--muted)" : col}">${pct}%</span><span class="lbl">${lbl}</span><p>${p}</p></div>`).join("");
+    note.textContent = SPLITS[kind].note;
+    document.querySelectorAll(".splittabs button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.split === kind)));
+  }
+  document.querySelectorAll(".splittabs button").forEach((b) => b.addEventListener("click", () => show(b.dataset.split)));
 })();
 </script>
 </body>

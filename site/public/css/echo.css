@@ -85,6 +85,12 @@ h2.big { margin: 0; font-family: var(--serif); font-weight: 400; font-size: clam
 .splitnums .pct { font-family: var(--serif); font-size: 84px; line-height: 1; }
 .splitnums .lbl { font-size: 13px; letter-spacing: .1em; text-transform: uppercase; }
 .splitnums p { margin: 0; color: var(--muted); font-size: 13px; }
+.splittabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.splittabs button { background: none; border: 1px solid var(--line2); color: var(--muted); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; padding: 8px 14px; cursor: pointer; }
+.splittabs button:hover { color: var(--text); }
+.splittabs button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--accent-bg); }
+.splitbar div { transition: flex-grow .4s ease, background-color .4s; }
+.splitnote { margin: 0; color: var(--muted); font-size: 13px; max-width: 760px; }
 .cta { background: var(--accent); color: var(--bg); }
 .cta .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 28px; padding-top: 72px; padding-bottom: 72px; }
 .cta .btn { background: var(--bg); color: var(--text); min-height: 56px; padding: 0 32px; }
