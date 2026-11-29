@@ -115,6 +115,7 @@
     if (ev.type === "exit") return { title: ev.reason === "take profit" ? "TAKE PROFIT" : "STOP LOSS", color: ev.reason === "take profit" ? "var(--accent)" : "var(--rose)", detail: `${ev.coin}-PERP closed`, via: "deployer's control" };
     if (ev.type === "paused") return { title: "PAUSED", color: ev.reason === "profit target" ? "var(--accent)" : "var(--rose)", detail: ev.reason === "profit target" ? "profit target hit, positions closed" : "agent stop hit, positions closed", via: "deployer's control" };
     if (ev.type === "stop") return { title: "STOPPED", color: "var(--rose)", detail: ev.reason || "daily stop", via: "resumes next UTC day" };
+    if (ev.type === "buyback") return { title: "BUYBACK", color: "var(--accent)", detail: `${ev.hype} HYPE → ${Number(ev.echo).toLocaleString()} $ECHO burned`, via: "daily buy & burn" };
     if (ev.type === "backrooms" && ev.post) {
       const b = String(ev.post.body || "");
       return { title: ev.post.kind === "reply" ? "REPLIED" : "POSTED", color: "var(--accent)",

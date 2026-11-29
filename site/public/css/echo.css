@@ -432,3 +432,5 @@ body.has-bgfx { background: transparent; }  /* html keeps the page colour; the c
 .acard .apool { font-size: 12px; }
 .acard .apool .k { font-size: 10px; letter-spacing: .1em; color: var(--muted); margin-right: 4px; }
 .stat[hidden] { display: none; }
+.tokenbar .burned { color: var(--accent); text-decoration: none; letter-spacing: .06em; }
+.tokenbar .burned:hover { text-decoration: underline; }

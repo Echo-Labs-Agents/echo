@@ -20,6 +20,14 @@
 #   ./echo.sh pool-payments '<json>'   let pool agents pay x402 services from Echo's approved list
 #   ./echo.sh pool-payments-off  turn pool agent payments off and remove their keys from Railway
 #   ./echo.sh claim-delay 48 [--execute]  shorten how long deployer payouts wait before claiming (dry run without --execute)
+#   ./echo.sh buyback-discover     find $ECHO's Uniswap v4 pool on Elysium and save its settings
+#   ./echo.sh new-buyback-wallet   make a fresh buyback wallet (keeps the old one as OLD_BUYBACK_*)
+#   ./echo.sh buyback-deploy       deploy EchoBuyback (buys $ECHO and burns it)
+#   ./echo.sh buyback-test [hype] [--execute]  simulate (or do) a small buy-and-burn
+#   ./echo.sh buyback-on           switch the keeper's daily buy-and-burn on
+#   ./echo.sh settle-auto [--execute]  settle agents' profit + move buyback USDC to Elysium (dry run without --execute)
+#   ./echo.sh settle-schedule      run settle-auto --execute every hour on this Mac (launchd)
+#   ./echo.sh settle-unschedule    stop the hourly settlement
 #   ./echo.sh status            agents on-chain + what the keeper sees
 #   ./echo.sh settle-withdraw   move 60% of each agent's new profit to the funding wallet
 #   ./echo.sh settle-finalize <hype_wei>   split HYPE on Elysium across settlements (ProfitSplitter)
@@ -174,7 +182,7 @@ cmd_verify() {
   forge verify-contract "$ROUTER_ADDRESS" src/FeeRouter.sol:FeeRouter "${V[@]}" \
     --constructor-args "$(cast abi-encode 'c(address,address,address)' "$DEPLOYER_ADDRESS" "$POOL_ADDRESS" "$DEV_WALLET")"
   forge verify-contract "$SPLITTER_ADDRESS" src/ProfitSplitter.sol:ProfitSplitter "${V[@]}" \
-    --constructor-args "$(cast abi-encode 'c(address,address,address,address,address)' "$DEPLOYER_ADDRESS" "$OPERATOR" "$REGISTRY_ADDRESS" "$BUYBACK_WALLET" "$DEV_WALLET")"
+    --constructor-args "$(cast abi-encode 'c(address,address,address,address,address)' "$DEPLOYER_ADDRESS" "$OPERATOR" "$REGISTRY_ADDRESS" "${OLD_BUYBACK_WALLET:-$BUYBACK_WALLET}" "$DEV_WALLET")"
 }
 
 cmd_keeper_setup() {
@@ -435,6 +443,180 @@ cmd_claim_delay() {
   fi
 }
 
+# --- buybacks -----------------------------------------------------------------------------------
+setenv() {  # setenv KEY VALUE: replace KEY=... in $ENV, or append it
+  python3 - "$ENV" "$1" "$2" <<'EOF'
+import sys
+path, k, v = sys.argv[1:]
+lines = open(path).read().splitlines()
+out, done = [], False
+for l in lines:
+    if l.startswith(k + "="):
+        out.append(f"{k}={v}"); done = True
+    else:
+        out.append(l)
+if not done:
+    out.append(f"{k}={v}")
+open(path, "w").write("\n".join(out) + "\n")
+EOF
+}
+
+# Find $ECHO's Uniswap v4 pool (fee, tick spacing, hook, pair) from the Initialize event in its launch tx,
+# and save it. Reads one transaction receipt, so it works on RPC plans that limit log searches.
+cmd_buyback_discover() {
+  need cast "install Foundry"; need python3 "install Python 3"; load
+  local pm="${POOL_MANAGER:-0xE2e105d3F7209A9DA11f83cCf3E7398a753823F1}"
+  local tx="${1:-${ECHO_LAUNCH_TX:-0x4117f2324d0a0761fb5841523a9ce5a51772c873454a61db255eed85f9de04a0}}"
+  local token="${ECHO_TOKEN:-0xa36d9618b15ea34e6bd116c820793fa697e13777}"
+  local t0 rc
+  t0=$(cast keccak "Initialize(bytes32,address,address,uint24,int24,address,uint160,int24)")
+  say "Reading \$ECHO's launch tx $tx"
+  rc=$(cast receipt "$tx" --json --rpc-url "$ELYSIUM_RPC_URL" 2>&1) || die "couldn't read the receipt: $rc"
+  printf %s "$rc" | python3 -c '
+import json, sys
+pm, t0, token = (x.lower() for x in sys.argv[1:4])
+logs = json.load(sys.stdin).get("logs", [])
+hits = [l for l in logs if l["topics"] and l["topics"][0].lower() == t0 and l["address"].lower() == pm
+        and token[2:] in (l["topics"][2][-40:].lower(), l["topics"][3][-40:].lower())]
+if not hits:
+    others = sorted({l["address"] for l in logs})
+    sys.exit("no Initialize event for $ECHO from that PoolManager in this tx. Contracts that logged: " + ", ".join(others))
+l = hits[0]
+t, d = l["topics"], l["data"][2:]
+w = [d[i:i + 64] for i in range(0, len(d), 64)]
+def i24(h):
+    v = int(h, 16) & 0xFFFFFF
+    return v - (1 << 24) if v >= 1 << 23 else v
+print("ECHO_POOL_ID", t[1])
+print("ECHO_POOL_CURRENCY0", "0x" + t[2][-40:])
+print("ECHO_POOL_CURRENCY1", "0x" + t[3][-40:])
+print("ECHO_POOL_FEE", int(w[0], 16))
+print("ECHO_POOL_TICK_SPACING", i24(w[1]))
+print("ECHO_POOL_HOOKS", "0x" + w[2][-40:])
+print("ECHO_LAUNCH_TX", l["transactionHash"])
+' "$pm" "$t0" "$token" > /tmp/echo-pool.txt 2>&1 || die "$(cat /tmp/echo-pool.txt 2>/dev/null)"
+  setenv BUYBACK_POOL_MANAGER "$pm"
+  while read -r k v; do setenv "$k" "$v"; printf "  %-24s %s\n" "$k" "$v"; done < /tmp/echo-pool.txt
+  rm -f /tmp/echo-pool.txt
+  say "Saved to $ENV. Paste the lines above to Claude."
+}
+
+# Make a fresh buyback wallet for automated buy-and-burn. The old one is kept (OLD_BUYBACK_*) so you can
+# move what's left. Nothing on Railway or the contracts changes here.
+cmd_new_buyback_wallet() {
+  need cast "install Foundry"; need python3 "install Python 3"; load
+  if grep -q '^OLD_BUYBACK_KEY=' "$ENV"; then
+    die "An old buyback wallet is already saved (OLD_BUYBACK_WALLET in $ENV). Move its funds and delete those two lines first."
+  fi
+  local A K
+  read -r A K <<<"$(newwallet)"
+  setenv OLD_BUYBACK_WALLET "${BUYBACK_WALLET:-}"
+  setenv OLD_BUYBACK_KEY "${BUYBACK_KEY:-}"
+  setenv BUYBACK_WALLET "$A"
+  setenv BUYBACK_KEY "$K"
+  chmod 600 "$ENV"
+  say "New buyback wallet: $A"
+  echo "  Its key is saved in $ENV (not printed). The old wallet is kept as OLD_BUYBACK_WALLET / OLD_BUYBACK_KEY."
+  echo "  Nothing on Railway or the contracts changed yet: that happens when buybacks are switched on."
+}
+
+# Deploy EchoBuyback (buy $ECHO from its v4 pool and burn it). Run buyback-discover first.
+cmd_buyback_deploy() {
+  need forge "install Foundry"; need cast "install Foundry"; load
+  for k in BUYBACK_POOL_MANAGER ECHO_POOL_FEE ECHO_POOL_TICK_SPACING ECHO_POOL_HOOKS ECHO_POOL_ID BUYBACK_WALLET; do
+    [ -n "${!k:-}" ] || die "$k isn't set: run ./echo.sh buyback-discover and ./echo.sh new-buyback-wallet first"
+  done
+  local token="${ECHO_TOKEN:-0xa36d9618b15ea34e6bd116c820793fa697e13777}" max="${BUYBACK_MAX_HYPE:-2}" bps="${BUYBACK_SLIPPAGE_BPS:-100}"
+  local args=("$BUYBACK_POOL_MANAGER" "$token" "$ECHO_POOL_FEE" "$ECHO_POOL_TICK_SPACING" "$ECHO_POOL_HOOKS" "$ECHO_POOL_ID"
+              "$BUYBACK_WALLET" "$(cast to-wei "$max")" "$bps")
+  cd "$ROOT/contracts"
+  forge test --match-contract EchoBuybackTest -q || die "EchoBuyback tests failed: not deploying"
+  say "Deploying EchoBuyback: operator $BUYBACK_WALLET, max $max HYPE per buy, max ${bps} bps price move"
+  local out addr
+  out=$(forge create src/EchoBuyback.sol:EchoBuyback --rpc-url "$ELYSIUM_RPC_URL" --private-key "$DEPLOYER_KEY" \
+        --broadcast --constructor-args "${args[@]}" 2>&1) || die "deploy failed: $out"
+  addr=$(printf "%s\n" "$out" | awk '/Deployed to:/{print $3}')
+  [[ "$addr" =~ ^0x[0-9a-fA-F]{40}$ ]] || die "couldn't read the address: $out"
+  setenv BUYBACK_CONTRACT "$addr"
+  echo "  EchoBuyback: $EXPLORER/address/$addr"
+  forge verify-contract "$addr" src/EchoBuyback.sol:EchoBuyback --verifier blockscout --verifier-url "$EXPLORER/api/" \
+    --chain "$CHAIN_ID" --watch --constructor-args "$(cast abi-encode 'c(address,address,uint24,int24,address,bytes32,address,uint256,uint16)' "${args[@]}")" \
+    || echo "  (verification didn't go through; run it again later, the contract works either way)"
+  say "Next: send ~0.05 HYPE on Elysium to $BUYBACK_WALLET, then ./echo.sh buyback-test"
+}
+
+# Simulate a small buy-and-burn (nothing sent). With --execute, actually do it.
+cmd_buyback_test() {
+  need cast "install Foundry"; load
+  [ -n "${BUYBACK_CONTRACT:-}" ] || die "no BUYBACK_CONTRACT yet: run ./echo.sh buyback-deploy"
+  local amt="${1:-0.01}" wei out bal
+  [ "$amt" = "--execute" ] && { amt=0.01; set -- 0.01 --execute; }
+  wei=$(cast to-wei "$amt")
+  bal=$(cast balance "$BUYBACK_WALLET" --ether --rpc-url "$ELYSIUM_RPC_URL")
+  say "Buyback wallet $BUYBACK_WALLET holds $bal HYPE on Elysium"
+  out=$(cast call "$BUYBACK_CONTRACT" "buyAndBurn(uint256)(uint256)" 0 --from "$BUYBACK_WALLET" --value "$wei" \
+        --rpc-url "$ELYSIUM_RPC_URL" 2>&1) || die "Simulation reverted, nothing was sent:
+$out"
+  echo "  Simulated: $amt HYPE would burn $(cast from-wei "${out%% *}") \$ECHO"
+  if [ "${2:-}" != "--execute" ]; then echo "Dry run. To really buy and burn $amt HYPE: ./echo.sh buyback-test $amt --execute"; return; fi
+  cast send "$BUYBACK_CONTRACT" "buyAndBurn(uint256)" 0 --value "$wei" --private-key "$BUYBACK_KEY" \
+    --rpc-url "$ELYSIUM_RPC_URL" | grep -E "^(status|transactionHash)"
+  echo "  Burned so far: $(cast from-wei "$(cast call "$BUYBACK_CONTRACT" "totalBurned()(uint256)" --rpc-url "$ELYSIUM_RPC_URL" | cut -d' ' -f1)") \$ECHO"
+}
+
+# Switch the keeper's buy-and-burn on and point revenue at the new buyback wallet.
+cmd_buyback_on() {
+  need railway "brew install railway"; need cast "install Foundry"; load
+  [ -n "${BUYBACK_CONTRACT:-}" ] || die "no BUYBACK_CONTRACT yet: run ./echo.sh buyback-deploy and buyback-test first"
+  cd "$ROOT/keeper"
+  railway variables --set "BUYBACK_WALLET=$BUYBACK_WALLET" --set "BUYBACK_KEY=$BUYBACK_KEY" \
+    --set "BUYBACK_CONTRACT=$BUYBACK_CONTRACT" --set "BUYBACKS=true" >/dev/null
+  say "Keeper: buy-and-burn on (${BUYBACK_BUYS_PER_DAY:-8} buys a day at random times), revenue now goes to $BUYBACK_WALLET (redeploys the keeper)"
+  local dev
+  dev=$(cast call "$SPLITTER_ADDRESS" "devWallet()(address)" --rpc-url "$ELYSIUM_RPC_URL")
+  echo "Last step, from the ProfitSplitter's owner wallet (0x1B64...6E39 in Rabby):"
+  echo "  $EXPLORER/address/$SPLITTER_ADDRESS -> Write contract -> setWallets"
+  echo "    _buybackWallet: $BUYBACK_WALLET"
+  echo "    _devWallet:     $dev   (unchanged)"
+  echo "  or raw calldata: $(cast calldata "setWallets(address,address)" "$BUYBACK_WALLET" "$dev")"
+}
+
+# Automatic settlement (keys stay on this Mac): profit -> operator on Hyperliquid -> HYPE -> HyperEVM ->
+# Elysium -> ProfitSplitter.settle; plus the buyback wallet's Hyperliquid USDC -> HYPE on Elysium.
+cmd_settle_auto() { load; SEAL_PRIVATE_KEY_FILE="$SEAL" cli settle-auto "$@"; }
+
+SETTLE_PLIST="$HOME/Library/LaunchAgents/app.echolabs.settle.$NETWORK.plist"
+
+cmd_settle_schedule() {
+  load
+  mkdir -p "$ROOT/logs" "$(dirname "$SETTLE_PLIST")"
+  cat > "$SETTLE_PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>app.echolabs.settle.$NETWORK</string>
+  <key>ProgramArguments</key><array>
+    <string>/bin/bash</string><string>-lc</string>
+    <string>cd '$ROOT' &amp;&amp; echo "--- \$(date -u)" &amp;&amp; NETWORK=$NETWORK ./echo.sh settle-auto --execute</string>
+  </array>
+  <key>StartInterval</key><integer>3600</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>$ROOT/logs/settle-$NETWORK.log</string>
+  <key>StandardErrorPath</key><string>$ROOT/logs/settle-$NETWORK.log</string>
+</dict></plist>
+EOF
+  launchctl unload "$SETTLE_PLIST" 2>/dev/null || true
+  launchctl load "$SETTLE_PLIST" || die "launchctl couldn't load $SETTLE_PLIST"
+  say "Settlement runs every hour on this Mac while it's awake (log: logs/settle-$NETWORK.log)"
+  echo "  Stop it any time: NETWORK=$NETWORK ./echo.sh settle-unschedule"
+}
+
+cmd_settle_unschedule() {
+  launchctl unload "$SETTLE_PLIST" 2>/dev/null || true
+  rm -f "$SETTLE_PLIST"
+  say "Hourly settlement removed"
+}
+
 cmd_status() { load; cli status; }
 cmd_settle_withdraw() { load; SEAL_PRIVATE_KEY_FILE="$SEAL" cli sync-keys; cli settle-withdraw "$@"; }
 cmd_settle_finalize() { load; cli settle-finalize "$@"; }
@@ -459,8 +641,16 @@ case "${1:-}" in
   pool-payments) shift; cmd_pool_payments "$@" ;;
   pool-payments-off) cmd_pool_payments_off ;;
   claim-delay) shift; cmd_claim_delay "$@" ;;
+  buyback-discover) cmd_buyback_discover ;;
+  new-buyback-wallet) cmd_new_buyback_wallet ;;
+  buyback-deploy) cmd_buyback_deploy ;;
+  buyback-test) shift; cmd_buyback_test "$@" ;;
+  buyback-on) cmd_buyback_on ;;
   status) cmd_status ;;
   settle-withdraw) shift; cmd_settle_withdraw "$@" ;;
   settle-finalize) shift; cmd_settle_finalize "$@" ;;
+  settle-auto) shift; cmd_settle_auto "$@" ;;
+  settle-schedule) cmd_settle_schedule ;;
+  settle-unschedule) cmd_settle_unschedule ;;
   *) sed -n '2,29p' "$0"; exit 1 ;;
 esac

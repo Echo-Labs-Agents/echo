@@ -1,0 +1,121 @@
+import random
+from datetime import datetime, timezone
+from types import SimpleNamespace as NS
+
+from keeper.buyback import WEI, Buybacks
+from keeper.db import DB
+
+DAY0 = datetime(2026, 11, 29, tzinfo=timezone.utc).timestamp()
+H = 3600
+
+
+class FakeBuyer:
+    address = "0xfc9D5DF10B033Ae446f62CDceFEAb145A5E63fC4"
+    c = NS(address="0x0000000000000000000000000000000000000B0B")
+
+    def __init__(self, bal):
+        self.bal, self.sent, self.fail_sim = bal, [], False
+
+    def balance(self):
+        return self.bal
+
+    def gas_cost(self):
+        return 0
+
+    def simulate(self, v):
+        if self.fail_sim:
+            raise RuntimeError("execution reverted: hook says no")
+        return v * 5000
+
+    def send(self, v):
+        self.sent.append(v)
+        self.bal -= v
+        return "0x" + "ab" * 32, v, v * 5000
+
+
+class Clock:
+    def __init__(self, s):
+        self.s = s
+
+    def __call__(self):
+        return self.s
+
+
+def make(tmp_path, bal, **kw):
+    clock, feed = Clock(DAY0), NS(events=[])
+    feed.broadcast = feed.events.append
+    b = FakeBuyer(bal)
+    bb = Buybacks(DB(str(tmp_path / "b.db")), feed, b, now=clock, rng=random.Random(7), keep_hype=0, **kw)
+    return bb, b, clock, feed
+
+
+def tick_through(bb, clock, seconds, step=60):
+    end = clock.s + seconds
+    while clock.s < end:
+        bb.maybe_run()
+        clock.s += step
+
+
+def test_one_buy_per_window_at_random_times_spreading_the_balance(tmp_path):
+    bb, b, clock, feed = make(tmp_path, int(1.6 * WEI))
+    tick_through(bb, clock, 24 * H)
+    assert len(b.sent) == 8                                   # 8 windows, one buy each
+    assert all(abs(v - int(0.2 * WEI)) < WEI // 1000 for v in b.sent)   # 1.6 HYPE spread evenly
+    times = [e["time"] / 1000 for e in feed.events]
+    windows = [int((t - DAY0) // (3 * H)) for t in times]
+    assert windows == list(range(8))                          # one in each 3-hour window
+    offsets = {round((t - DAY0) % (3 * H)) for t in times}
+    assert len(offsets) > 4                                   # not at the same minute every window
+
+
+def test_money_arriving_midday_is_spread_over_the_rest_of_the_day(tmp_path):
+    bb, b, clock, _ = make(tmp_path, 0)
+    tick_through(bb, clock, 12 * H)                           # nothing to buy in the first 4 windows
+    assert b.sent == []
+    b.bal = 2 * WEI                                           # a settlement lands at noon
+    tick_through(bb, clock, 12 * H)
+    assert len(b.sent) == 4 and abs(sum(b.sent) - 2 * WEI) < WEI // 1000
+
+
+def test_per_buy_cap_and_dust(tmp_path):
+    bb, b, clock, _ = make(tmp_path, 100 * WEI, max_hype=2)
+    tick_through(bb, clock, 3 * H)
+    assert b.sent == [2 * WEI]                                # capped by the per-buy limit
+    (tmp_path / "x").mkdir(exist_ok=True)
+    bb2, b2, clock2, _ = make(tmp_path / "x", int(0.1 * WEI))
+    tick_through(bb2, clock2, 24 * H)
+    assert b2.sent == [] or all(v >= int(0.02 * WEI) for v in b2.sent)   # never buys dust
+
+
+def test_reverting_simulation_never_sends_and_retries_in_the_same_window(tmp_path):
+    bb, b, clock, _ = make(tmp_path, 8 * WEI, buys_per_day=1)
+    b.fail_sim = True
+    tick_through(bb, clock, 20 * H, step=300)
+    assert b.sent == []
+    b.fail_sim = False
+    tick_through(bb, clock, 4 * H - 1, step=300)
+    assert len(b.sent) == 1                                   # retried later in the window and bought
+
+
+def test_dry_run_simulates_only(tmp_path):
+    bb, b, clock, _ = make(tmp_path, 3 * WEI, dry_run=True)
+    tick_through(bb, clock, 24 * H)
+    assert b.sent == []
+
+
+def test_off_without_buyer(tmp_path):
+    bb = Buybacks(DB(str(tmp_path / "o.db")), NS(broadcast=lambda e: None), None)
+    assert not bb.enabled and bb.maybe_run() is None
+    assert bb.public() == {"enabled": False, "wallet": None, "contract": None, "totalHype": 0, "totalEchoBurned": 0, "buys": []}
+
+
+def test_send_that_errors_after_broadcast_is_never_retried(tmp_path):
+    bb, b, clock, _ = make(tmp_path, 8 * WEI, buys_per_day=1)
+    calls = []
+
+    def flaky_send(v):
+        calls.append(v)
+        raise TimeoutError("receipt not found in 120s")   # it may still have gone through
+    b.send = flaky_send
+    tick_through(bb, clock, 24 * H - 1, step=300)
+    assert len(calls) == 1

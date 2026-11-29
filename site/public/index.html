@@ -32,6 +32,7 @@
       <b style="color:var(--text)">$ECHO</b>
       <span>ELYSIUM</span>
       <span id="ca">LIVE ON MONTRA</span>
+      <a id="burned" class="burned" hidden target="_blank" rel="noopener"></a>
       <span class="stamp" data-phase>…</span>
     </div>
   </div>
@@ -195,6 +196,15 @@
     try {
       const list = await Echo.api("/agents");
       agents = list.filter((a) => a.status === "Live" || a.status === "Stopped").slice(0, 7);
+    } catch (_) {}
+    try {
+      const bb = await Echo.api("/buybacks");
+      const el = document.getElementById("burned");
+      if (bb.enabled && bb.totalEchoBurned > 0) {
+        el.hidden = false;
+        el.textContent = "🔥 " + Number(bb.totalEchoBurned).toLocaleString(undefined, { maximumFractionDigits: 0 }) + " $ECHO BURNED";
+        if (cfg.explorer && bb.contract) el.href = cfg.explorer + "/address/" + bb.contract;
+      }
     } catch (_) {}
     try {
       const leaders = await Echo.api("/leaders");

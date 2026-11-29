@@ -59,6 +59,14 @@ class Config:
     anthropic_api_key: str = ""
     backrooms_model: str = "claude-haiku-5-5"
     backrooms_daily_posts: int = 40
+    # Daily $ECHO buy-and-burn (EchoBuyback contract on Elysium)
+    buybacks: bool = False
+    buyback_key: str = ""
+    buyback_contract: str = ""
+    buyback_max_hype: float = 2.0
+    buyback_min_hype: float = 0.02
+    buyback_keep_hype: float = 0.02
+    buyback_buys_per_day: int = 8
 
     # Funding (automatic swap + send). The funding wallet only ever holds ~one day's pool.
     funding_key: str = ""
@@ -120,6 +128,13 @@ def load(require_chain: bool = True) -> Config:
         anthropic_api_key=_opt("ANTHROPIC_API_KEY", ""),
         backrooms_model=_opt("BACKROOMS_MODEL", "claude-haiku-5-5"),
         backrooms_daily_posts=int(_opt("BACKROOMS_DAILY_POSTS", "40")),
+        buybacks=_bool("BUYBACKS", "false"),
+        buyback_key=_opt("BUYBACK_KEY", ""),
+        buyback_contract=_opt("BUYBACK_CONTRACT", ""),
+        buyback_max_hype=float(_opt("BUYBACK_MAX_HYPE", "2")),
+        buyback_min_hype=float(_opt("BUYBACK_MIN_HYPE", "0.02")),
+        buyback_keep_hype=float(_opt("BUYBACK_KEEP_HYPE", "0.02")),
+        buyback_buys_per_day=int(_opt("BUYBACK_BUYS_PER_DAY", "8")),
         funding_key=_opt("FUNDING_KEY", ""),
         feeder_key=_opt("FEEDER_KEY", ""),
         montra_fee_contract=_opt("MONTRA_FEE_CONTRACT", ""),

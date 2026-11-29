@@ -13,6 +13,8 @@
     settle-finalize <hype_wei> [--execute]
                                     split HYPE that arrived on Elysium across pending
                                     settlements and call ProfitSplitter.settle
+    settle-auto [--execute]         the whole settlement, automatically and resumably (see
+                                    settle_pipeline.py); run hourly by launchd on this Mac
 
 Agent account keys (which can withdraw) live only in the local keystore file
 (AGENT_KEYSTORE, chmod 600). Railway only ever gets the API wallet keys.
@@ -284,6 +286,108 @@ def _settle_own(cfg, hl, agent_id: int, entry: dict, equity: float, hwm: float, 
     _service("/admin/settled", {"agent_id": agent_id, "hwm_usd": equity - fee, "withdrawn_usd": fee})
 
 
+def _withdraw_profits(cfg, db, dest: str, execute: bool) -> tuple[list[int], float]:
+    """settle-auto's withdrawal step: pool agents send 60% of new profit to `dest` (the operator wallet);
+    own-funds agents pay their fee to the buyback and dev wallets. Returns (settlement row ids, USDC total)."""
+    hl = HL(cfg.hl_testnet, with_ws=False)
+    ks = load_keystore()
+    svc = {a["id"]: a for a in (_service("/agents") or [])}
+    if not svc:
+        raise RuntimeError("KEEPER_URL not reachable: the service holds the high-water marks")
+    ids, total = [], 0.0
+    for agent_id, entry in ks.items():
+        s = svc.get(int(agent_id))
+        if not s or s.get("hwm_usd") is None or not entry.get("account_key"):
+            continue
+        account = entry["account"]
+        equity = hl.book(account).account_value
+        if s.get("mode") == "own":
+            _settle_own(cfg, hl, int(agent_id), entry, equity, s["hwm_usd"], execute)
+            continue
+        profit = settleable_profit(equity, s["hwm_usd"], cfg.min_profit_usd)
+        if not profit:
+            continue
+        out = round(withdraw_for_profit(profit), 2)
+        free = hl.withdrawable(account)
+        print(f"agent {agent_id}: profit ${profit:,.2f} -> withdraw ${out:,.2f} to {dest} (free ${free:,.2f})")
+        if out > free or not execute:
+            if out > free:
+                print("  not enough free margin right now; tomorrow's run tries again")
+            continue
+        resp = Exchange(Account.from_key(entry["account_key"]), hl.url).usd_transfer(out, dest)
+        if not action_ok(resp):
+            print(f"  withdrawal refused: {json.dumps(resp)}")
+            continue
+        _service("/admin/settled", {"agent_id": int(agent_id), "hwm_usd": equity - out, "withdrawn_usd": out})
+        db.x("INSERT INTO settlements(agent_id, profit_usd, withdrawn_usd, created) VALUES (?,?,?,?)",
+             (int(agent_id), profit, out, int(time.time())))
+        ids.append(db.q("SELECT MAX(id) i FROM settlements")[0]["i"])
+        total += out
+    return ids, round(total, 2)
+
+
+def cmd_settle_auto(cfg, db, args):
+    """Run the whole settlement pipeline once (hourly from launchd). Dry run unless --execute."""
+    from .settle_pipeline import MIN_BUYBACK_USD, Pipeline, RealOps, split_arrived
+    hl = HL(cfg.hl_testnet, with_ws=False)
+    op_key = os.environ.get("OPERATOR_KEY", "").strip()
+    bb_key = os.environ.get("BUYBACK_KEY", "").strip()
+    enso = os.environ.get("ENSO_API_KEY", "").strip()
+    if not (op_key and enso):
+        sys.exit("OPERATOR_KEY and ENSO_API_KEY must be set")
+    mk = lambda key: RealOps(key, hl, cfg.hyperevm_rpc, cfg.elysium_rpc, cfg.chain_id, enso, cfg.bridge_max_fee_bps)
+    ops = {"settle": mk(op_key)}
+    if bb_key:
+        ops["buyback"] = mk(bb_key)
+    chain = _chain(cfg, not args.execute)
+
+    def finalize(b):
+        rows = [dict(r) for r in db.q("SELECT * FROM settlements WHERE batch_id=? AND status='withdrawn'", (b["id"],))]
+        for sid, aid, share in split_arrived(rows, int(b["arrived"])):
+            profit_wei, value_wei = settle_args_from_hype(share)
+            tx = chain.settle(aid, profit_wei, value_wei)
+            db.x("UPDATE settlements SET status='settled', tx=? WHERE id=?", (tx, sid))
+            print(f"agent {aid}: settled {value_wei / 1e18:.4f} HYPE on the ProfitSplitter ({tx})")
+
+    p = Pipeline(db, ops, finalize, args.execute)
+    if not args.execute:
+        for lane in ops:
+            b = p.active(lane)
+            print(f"{lane}: " + (f"batch {b['id']} at '{b['status']}' (${b['usdc']:.2f})" if b else "no batch in progress"))
+        print(f"operator wallet {ops['settle'].address} (settlements)")
+        _withdraw_profits(cfg, db, ops["settle"].address, False)
+        if "buyback" in ops:
+            print(f"buyback wallet {ops['buyback'].address}: ${ops['buyback'].perp_usdc():.2f} USDC on Hyperliquid"
+                  f" (moved to Elysium when it's at least ${MIN_BUYBACK_USD:.0f})")
+        print("dry run: add --execute to run it")
+        return
+
+    if os.environ.get("SEAL_PRIVATE_KEY_FILE"):
+        cmd_sync_keys(cfg, db, args)
+    for lane in ops:                       # finish what's in flight first
+        b = p.active(lane)
+        if b:
+            p.advance(b, wait_s=1200)
+    if not p.active("settle") and not p.started_today("settle"):
+        p.mark_started("settle")
+        ids, total = _withdraw_profits(cfg, db, ops["settle"].address, True)
+        if total > 0:
+            b = p.start("settle", total)
+            for i in ids:
+                db.x("UPDATE settlements SET batch_id=? WHERE id=?", (b["id"], i))
+            p.advance(b, wait_s=1200)
+        else:
+            print("no pool agent has enough new profit to settle today")
+    if "buyback" in ops and not p.active("buyback") and not p.started_today("buyback"):
+        p.mark_started("buyback")
+        usdc = int((ops["buyback"].perp_usdc() - 0.5) * 100) / 100   # leave a little behind
+        if usdc >= MIN_BUYBACK_USD:
+            p.advance(p.start("buyback", usdc), wait_s=1200)
+    for lane in ops:
+        b = p.active(lane)
+        print(f"{lane}: " + (f"batch {b['id']} waiting at '{b['status']}', next run continues it" if b else "nothing in flight"))
+
+
 def cmd_sync_keys(cfg, db, args):
     """Pull the account keys the keeper created (sealed to your seal.pem) into the local keystore,
     so settlement can use them. Only this Mac's seal.pem can open them."""
@@ -366,6 +470,8 @@ def main() -> None:
     s = sub.add_parser("settle-finalize")
     s.add_argument("hype_wei", type=int)
     s.add_argument("--execute", action="store_true")
+    s = sub.add_parser("settle-auto")
+    s.add_argument("--execute", action="store_true")
     args = p.parse_args()
 
     cfg = config.load(require_chain=args.cmd not in ("keys-json", "account-keys-json", "pool-keys-json", "sync-keys"))
@@ -381,6 +487,7 @@ def main() -> None:
         "sync-keys": cmd_sync_keys,
         "settle-withdraw": cmd_settle_withdraw,
         "settle-finalize": cmd_settle_finalize,
+        "settle-auto": cmd_settle_auto,
     }[args.cmd](cfg, db, args)
 
 

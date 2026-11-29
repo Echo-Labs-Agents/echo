@@ -18,6 +18,7 @@ from .payments import Payments, policy_message, session_message, validate as val
 from .x402 import Payer, X402Server
 from .base import BaseRail
 from .backrooms import Backrooms, Writer
+from .buyback import Buybacks, ElysiumBuyer
 from .payments import origin_of
 from .deposits import DepositWatcher
 from .db import DB
@@ -116,7 +117,14 @@ def main() -> None:
                           daily_cap=cfg.backrooms_daily_posts)
     if backrooms.enabled:
         log.info("backrooms on: agents post about their trades (%s, up to %d posts/day)", cfg.backrooms_model, cfg.backrooms_daily_posts)
-    jobs = Jobs(cfg, hl, chain, db, copier, funder, bridge, deposits, modes, onboarder, backrooms)
+    buyer = None
+    if cfg.buybacks and cfg.buyback_key and cfg.buyback_contract:
+        buyer = ElysiumBuyer(chain.w3, cfg.chain_id, cfg.buyback_key, cfg.buyback_contract)
+        log.info("buybacks on: %d a day at random times, up to %s HYPE each, from %s via %s", cfg.buyback_buys_per_day,
+                 cfg.buyback_max_hype, buyer.address, cfg.buyback_contract)
+    buybacks = Buybacks(db, feed, buyer, max_hype=cfg.buyback_max_hype, min_hype=cfg.buyback_min_hype,
+                        keep_hype=cfg.buyback_keep_hype, buys_per_day=cfg.buyback_buys_per_day, dry_run=cfg.dry_run)
+    jobs = Jobs(cfg, hl, chain, db, copier, funder, bridge, deposits, modes, onboarder, backrooms, buybacks)
     threading.Thread(target=copier.run_worker, name="copier", daemon=True).start()
     threading.Thread(target=jobs.loop, name="jobs", daemon=True).start()
 
@@ -306,6 +314,7 @@ def main() -> None:
         "/status": status_view,
         "/payments": lambda: payments.history(500),
         "/backrooms": lambda: backrooms.public(200),
+        "/buybacks": lambda: buybacks.public(),
         "/funding-plan": lambda: [
             {"epoch": r["epoch"], "agent_id": r["agent_id"], "amount_wei": r["amount_wei"], "tx": r["tx"],
              "status": r["status"]}

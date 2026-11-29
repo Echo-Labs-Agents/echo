@@ -21,6 +21,7 @@ contracts/cache/
 contracts/broadcast/
 
 # --- scratch
+logs/
 echo-keeper.zip
 *.zip
 _sync/
