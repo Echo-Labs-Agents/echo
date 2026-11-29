@@ -542,6 +542,11 @@ class X402Server:
         resp = b64({"success": True, "transaction": "", "network": req["network"], "payer": payer})
         return 200, {HEADER_RESPONSE: resp}, data
 
+    def public(self) -> dict:
+        """Echo's own x402 sales so far: count, USDC earned (all of it goes to the buyback wallet)."""
+        r = self.db.q("SELECT COUNT(*) n, COALESCE(SUM(amount_usd), 0) usd FROM x402_sales")[0]
+        return {"count": int(r["n"]), "usd": round(float(r["usd"]), 4)}
+
     def _ask(self, req: dict, kind: str, url: str, error: str) -> tuple[int, dict, bytes]:
         body = {"x402Version": VERSION, "error": error,
                 "resource": {"url": url, "description": DESCRIPTIONS[kind], "mimeType": "application/json"},

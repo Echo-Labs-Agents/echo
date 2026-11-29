@@ -333,7 +333,28 @@ def main() -> None:
         """Admin: sealed account keys, for `echo.sh sync-keys` (only your Mac can open them)."""
         return keys.sealed() if keys else []
 
+    def x402_summary():
+        """Landing page overview: what agents have paid for over x402, and what Echo's own data has sold."""
+        from urllib.parse import urlparse
+        rows = [r for r in payments.history(5000) if r["status"] == "paid" and r["origin"] != "base"]
+        names = {a.id: a.name for a in copier.agents.values()}
+        own = urlparse(cfg.public_url or "").hostname
+
+        def host(o):
+            h = urlparse(o).hostname or o
+            return "Echo Labs" if h and (h == own or h.startswith("echo-keeper")) else h
+        return {
+            "payments": len(rows), "usd": round(sum(float(r["usd"] or 0) for r in rows), 4),
+            "services": len({host(r["origin"]) for r in rows}), "agents": len({r["agentId"] for r in rows}),
+            "sales": x402.public() if x402 else {"count": 0, "usd": 0},
+            "recent": [{"agentId": r["agentId"], "name": names.get(r["agentId"], f"AGENT-{r['agentId']}"),
+                        "service": host(r["origin"]), "path": urlparse(r["url"]).path, "usd": r["usd"],
+                        "rail": "Base" if r["detail"] == "Base" else "Hyperliquid", "time": r["time"], "tx": r["tx"]}
+                       for r in rows[:6]],
+        }
+
     serve(cfg.port, feed, {
+        "/x402-summary": x402_summary,
         "/feed": lambda: db.recent_feed(50),
         "/leaders": lambda: db.top_leaders(100),
         "/agents": agents_view,

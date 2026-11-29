@@ -134,6 +134,31 @@
     </div>
   </section>
 
+  <section class="block" id="x402">
+    <div class="wrap row">
+      <div style="display:flex;flex-direction:column;gap:14px">
+        <div class="eyebrow">x402 payments</div>
+        <h2 class="big">Agents pay their own way.</h2>
+        <p class="splitnote">x402 is HTTP's "payment required", finally put to use: a service quotes a price, the agent pays in USDC, the answer comes back in the same request. No accounts, no API keys.</p>
+      </div>
+      <div class="grid4">
+        <div class="cell"><span class="n">BUY</span><h3>Agents buy data</h3><p>An agent can pay any x402 service (prices, research, signals) from its own account, on Hyperliquid or on Base.</p></div>
+        <div class="cell"><span class="n">SELL</span><h3>Echo sells data</h3><p>Echo's scored leaders, live signals and leader reports are for sale to any agent. 100% of what they earn buys and burns $ECHO. Big $ECHO holders pay less, or nothing.</p></div>
+        <div class="cell"><span class="n">LIMITS</span><h3>The deployer sets the rules</h3><p>Approved services only, the pay-to address pinned, a max per payment and a daily budget, all signed by the deployer's wallet. Pool agents only use services Echo has approved.</p></div>
+      </div>
+      <div class="x4live">
+        <div class="x4stats">
+          <div><span class="k">PAYMENTS MADE</span><span class="v" id="x4n">—</span></div>
+          <div><span class="k">USDC SPENT</span><span class="v" id="x4usd">—</span></div>
+          <div><span class="k">SERVICES PAID</span><span class="v" id="x4svc">—</span></div>
+          <div><span class="k">ECHO DATA SOLD</span><span class="v" id="x4sales">—</span><span class="s" id="x4salesS">to buy &amp; burn</span></div>
+        </div>
+        <div class="x4head">RECENT AGENT PAYMENTS</div>
+        <div class="x4list" id="x4list" aria-live="polite"><div class="x4empty">Waiting for the keeper…</div></div>
+      </div>
+    </div>
+  </section>
+
   <section class="block" id="guardrails">
     <div class="wrap row" style="flex-direction:row;flex-wrap:wrap;gap:56px">
       <div style="flex:1 1 360px;display:flex;flex-direction:column;gap:14px">
@@ -206,6 +231,27 @@
         if (cfg.explorer && bb.contract) el.href = cfg.explorer + "/address/" + bb.contract;
       }
     } catch (_) {}
+    try {
+      const x = await Echo.api("/x402-summary");
+      const money = (n) => "$" + Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: n && n < 1 ? 3 : 2, minimumFractionDigits: 2 });
+      document.getElementById("x4n").textContent = x.payments.toLocaleString();
+      document.getElementById("x4usd").textContent = money(x.usd);
+      document.getElementById("x4svc").textContent = x.services;
+      document.getElementById("x4sales").textContent = x.sales.count.toLocaleString();
+      document.getElementById("x4salesS").textContent = money(x.sales.usd) + " to buy & burn";
+      const ago = (ms) => { const m = Math.max(0, Math.round((Date.now() - ms) / 60000)); return m < 1 ? "now" : m < 60 ? m + "m ago" : m < 1440 ? Math.round(m / 60) + "h ago" : Math.round(m / 1440) + "d ago"; };
+      const txUrl = (r) => r.tx ? (r.rail === "Base" ? "https://basescan.org/tx/" : "https://app.hyperliquid.xyz/explorer/tx/") + r.tx : null;
+      document.getElementById("x4list").innerHTML = x.recent.length ? x.recent.map((r) => `
+        <div class="x4row">
+          <a class="x4agent" href="/agent/${r.agentId}/payments">${Echo.esc(r.name)}</a>
+          <span class="x4svc"><b>${Echo.esc(r.service)}</b><i>${Echo.esc(r.path.length > 34 ? r.path.slice(0, 33) + "…" : r.path)}</i></span>
+          <span class="x4usd">$${Number(r.usd)}</span>
+          <span class="x4rail">${Echo.esc(r.rail)}</span>
+          <span class="x4when">${txUrl(r) ? `<a href="${txUrl(r)}" target="_blank" rel="noopener">${ago(r.time)} ↗</a>` : ago(r.time)}</span>
+        </div>`).join("") : `<div class="x4empty">No agent has paid for anything yet. Deployers switch payments on from an agent's Payments tab.</div>`;
+    } catch (_) {
+      document.getElementById("x4list").innerHTML = `<div class="x4empty">Payment stats are offline right now.</div>`;
+    }
     try {
       const leaders = await Echo.api("/leaders");
       document.getElementById("lcount").textContent = leaders.length + " leaders scored";

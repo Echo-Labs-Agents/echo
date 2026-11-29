@@ -247,3 +247,10 @@ def test_seller_takes_no_money_when_it_cannot_build_the_answer(tmp_path):
     with pytest.raises(ValueError):
         t.payer.pay(t.agent, "https://keeper.test/x402/ping")
     assert t.settled == []  # the transfer was never submitted
+
+
+def test_sales_summary_counts_what_echo_sold(tmp_path):
+    t = setup(tmp_path)
+    assert t.server.public() == {"count": 0, "usd": 0.0}
+    t.payer.pay(t.agent, "https://keeper.test/x402/ping")
+    assert t.server.public() == {"count": 1, "usd": 0.01}

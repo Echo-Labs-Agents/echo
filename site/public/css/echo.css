@@ -434,3 +434,34 @@ body.has-bgfx { background: transparent; }  /* html keeps the page colour; the c
 .stat[hidden] { display: none; }
 .tokenbar .burned { color: var(--accent); text-decoration: none; letter-spacing: .06em; }
 .tokenbar .burned:hover { text-decoration: underline; }
+
+/* landing: x402 payments overview */
+.x4live { border: 1px solid var(--line); display: flex; flex-direction: column; }
+.x4stats { display: flex; flex-wrap: wrap; gap: 1px; background: var(--line); border-bottom: 1px solid var(--line); }
+.x4stats > div { flex: 1 1 200px; background: var(--panel); padding: 20px 24px; display: flex; flex-direction: column; gap: 6px; }
+.x4stats .k { font-size: 11px; letter-spacing: .12em; color: var(--muted); }
+.x4stats .v { font-family: var(--serif); font-size: 44px; line-height: 1; }
+.x4stats .s { font-size: 12px; color: var(--accent); }
+.x4list { display: flex; flex-direction: column; background: var(--bg); }
+.x4head { padding: 12px 24px 0; font-size: 11px; letter-spacing: .12em; color: var(--muted); background: var(--bg); }
+.x4row { display: grid; grid-template-columns: minmax(110px, 1.2fr) minmax(0, 3fr) 80px 100px 90px; gap: 16px; align-items: center; padding: 12px 24px; border-top: 1px solid var(--line); font-size: 13px; }
+.x4row:first-child { border-top: none; }
+.x4agent { color: var(--accent); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.x4svc { display: flex; gap: 10px; min-width: 0; white-space: nowrap; overflow: hidden; }
+.x4svc b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
+.x4svc i { font-style: normal; color: var(--dim); overflow: hidden; text-overflow: ellipsis; }
+.x4usd { text-align: right; }
+.x4rail { color: var(--muted); font-size: 12px; }
+.x4when { color: var(--muted); font-size: 12px; text-align: right; }
+.x4when a { color: var(--muted); }
+.x4empty { padding: 20px 24px; color: var(--muted); font-size: 13px; }
+@media (max-width: 720px) {
+  .x4row { grid-template-columns: 1fr auto; gap: 4px 12px; }
+  .x4agent { grid-row: 1; grid-column: 1; }
+  .x4usd { grid-row: 1; grid-column: 2; }
+  .x4svc { grid-row: 2; grid-column: 1; }
+  .x4when { grid-row: 2; grid-column: 2; }
+  .x4rail { display: none; }
+  .x4stats > div { flex: 1 1 40%; padding: 16px 18px; }
+  .x4stats .v { font-size: 34px; }
+}
