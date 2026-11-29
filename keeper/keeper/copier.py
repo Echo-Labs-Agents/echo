@@ -53,6 +53,8 @@ class Copier:
         self._q: queue.Queue = queue.Queue()
         self._pending: set[tuple] = set()
         self._pending_lock = threading.Lock()
+        self._retired_flat: set[int] = set()  # retired agents confirmed to hold no positions
+        self._stop_pending: set[int] = set()  # daily stop hit but a close failed; retrying
 
     # ------------------------------------------------------------ agents + subscriptions
 
@@ -84,6 +86,10 @@ class Copier:
             cb = self._on_leader_fills if kind == "leader" else self._on_vault_fills
             self.subs[addr] = self.hl.on_fills(addr, cb)
             log.info("subscribed %s %s", kind, addr)
+        # retired agents: close whatever they still hold (once confirmed flat, stop checking)
+        for a in agents.values():
+            if a.status == "Retired" and a.id not in self._retired_flat and int(a.vault, 16):
+                self._enqueue(("retire", a.id))
         for a in swapped:
             log.info("agent %s: leaders changed to %s", a.id, ", ".join(a.leaders))
             self._event(a, "leaders", leaders=a.leaders)
@@ -161,6 +167,8 @@ class Copier:
             try:
                 if item[0] == "coin":
                     self.rebalance(item[1], only=item[2])
+                elif item[0] == "retire":
+                    self.wind_down(item[1])
                 else:
                     self.rebalance(item[1])
             except Exception:  # noqa: BLE001
@@ -300,19 +308,61 @@ class Copier:
             return False
         return daily_stop_hit(st["day_start_equity"] or equity, equity, a.caps)
 
-    def stop(self, a: Agent, vault_book: Book, reason: str) -> None:
+    def _close_all(self, a: Agent, book: Book) -> bool:
+        """Close every position, then re-read the account. True only when it's actually flat."""
+        if not book.positions:
+            return True
+        for coin in book.positions:
+            resp = self.hl.close(a.vault, coin, self.slippage)
+            if not order_ok(resp):
+                log.warning("close %s %s failed: %s", a.id, coin, resp)
+        left = self.hl.book(a.vault).positions
+        if left:
+            log.warning("agent %s: still holding %s after closing", a.id, ", ".join(left))
+        return not left
+
+    def stop(self, a: Agent, vault_book: Book, reason: str) -> bool:
+        """Close everything, then mark the agent Stopped. If anything is still open it stays Live (and
+        copies nothing new, since the stop check keeps firing), so the next pass tries the close again."""
         log.warning("stopping agent %s (%s)", a.id, reason)
-        if not self.dry_run and self.hl.has_key(a.vault):
-            for coin in vault_book.positions:
-                resp = self.hl.close(a.vault, coin, self.slippage)
-                if not order_ok(resp):
-                    log.warning("close %s %s failed: %s", a.id, coin, resp)
+        if not self.dry_run:
+            if not self.hl.has_key(a.vault):
+                log.warning("agent %s: can't close positions without its API key; not marking it stopped", a.id)
+                return False
+            if not self._close_all(a, vault_book):
+                if a.id not in self._stop_pending:
+                    self._stop_pending.add(a.id)
+                    self._event(a, "stop_pending", reason=reason)
+                return False
+        self._stop_pending.discard(a.id)
         self.chain.set_status(a.id, "Stopped")
         self.db.set_agent(a.id, stopped_day=utc_day())
         a.status = "Stopped"
         event = {"type": "stop", "agentId": a.id, "name": a.name, "reason": reason, "time": int(time.time() * 1000)}
         self.db.push_feed(event)
         self.feed.broadcast(event)
+        return True
+
+    def wind_down(self, agent_id: int) -> None:
+        """A deployer retired this agent: close all its positions (retries each agent sync until flat)."""
+        a = self.agents.get(agent_id)
+        if not a or a.status != "Retired" or agent_id in self._retired_flat:
+            return
+        if not self.hl.has_key(a.vault):
+            if agent_id not in self._no_key_warned:
+                log.warning("agent %s retired but no API wallet key for %s: can't close its positions", agent_id, a.vault)
+                self._no_key_warned.add(agent_id)
+            return
+        book = self.hl.book(a.vault)
+        if not book.positions:
+            self._retired_flat.add(agent_id)
+            return
+        log.info("agent %s retired: closing %s", agent_id, ", ".join(book.positions))
+        if self.dry_run:
+            return
+        if self._close_all(a, book):
+            self._retired_flat.add(agent_id)
+            self._event(a, "retired")
 
     def daily_reset(self) -> None:
         """New UTC day: resume agents the daily stop paused yesterday (or earlier)."""

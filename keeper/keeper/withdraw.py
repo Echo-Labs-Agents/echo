@@ -69,14 +69,12 @@ class Withdrawer:
                 if usd >= 0.01:
                     r = ex.usd_transfer(usd, to)
                     if not action_ok(r):
+                        self._fee_only(agent, book.account_value, paid_fee, signed_ms, r)
                         raise RuntimeError(f"fee transfer failed: {r}")
                     paid_fee += usd
             r = ex.usd_transfer(plan["amount"], agent.deployer)
             if not action_ok(r):
-                # fee went out (profit settled) but the payout didn't: record the fee only
-                self.db.set_agent(agent.id, hwm_usd=book.account_value - paid_fee)
-                self.controls.flow(agent.id, -paid_fee)
-                self._record(agent, 0, paid_fee, signed_ms, "failed", str(r))
+                self._fee_only(agent, book.account_value, paid_fee, signed_ms, r)
                 raise RuntimeError(f"withdrawal failed: {r}")
             self.db.set_agent(agent.id, hwm_usd=plan["new_hwm"])
             self.controls.flow(agent.id, -(paid_fee + plan["amount"]))
@@ -86,6 +84,15 @@ class Withdrawer:
             self.db.push_feed(event)
             self.feed.broadcast(event)
             return plan
+
+    def _fee_only(self, agent, equity: float, paid_fee: float, signed_ms: int, resp) -> None:
+        """The payout didn't go out. If some fee did, that profit is settled: move the mark up to match.
+        If none did, leave the mark alone (a loss must not be written off by a failed attempt)."""
+        if paid_fee <= 0:
+            return
+        self.db.set_agent(agent.id, hwm_usd=equity - paid_fee)
+        self.controls.flow(agent.id, -paid_fee)
+        self._record(agent, 0, paid_fee, signed_ms, "failed", str(resp))
 
     def _record(self, agent, amount: float, fee: float, signed_ms: int, status: str, detail: str) -> None:
         self.db.x("INSERT INTO withdrawals(agent_id, amount_usd, fee_usd, to_address, signed_ms, created, status, detail) "

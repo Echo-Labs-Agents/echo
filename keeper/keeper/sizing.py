@@ -199,5 +199,7 @@ def withdraw_plan(equity: float, hwm: float | None, free: float, requested: floa
     fee, buyback, dev = own_fee(profit) if profit >= 5 else (0.0, 0.0, 0.0)  # ignore dust
     room = int(max(free - fee, 0.0) * 100) / 100
     amount = room if requested is None else min(int(requested * 100) / 100, room)
-    new_hwm = max(equity - fee - amount, 0.0)
+    # In profit the fee settles it, so the mark resets to what's left. At a loss the mark only drops by
+    # what's paid out, so the loss still has to be won back before any fee is due again.
+    new_hwm = max(max(equity, basis) - fee - amount, 0.0)
     return {"fee": fee, "buyback": buyback, "dev": dev, "amount": max(amount, 0.0), "new_hwm": new_hwm}
