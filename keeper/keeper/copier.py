@@ -22,11 +22,12 @@ from .controls import Controls, adjust_targets, agent_exit, effective_caps, exit
 from .db import DB
 from .feed import Feed
 from .hl import HL, direction, order_ok
-from .sizing import MIN_ORDER_USD, Book, daily_stop_hit, plan_orders, round_size, target_positions
+from .sizing import MIN_ORDER_USD, Book, daily_stop_hit, gate_targets, plan_orders, round_size, target_positions
 
 log = logging.getLogger("copier")
 
 LEADER_CACHE_SECS = 3.0
+FRESH_SECS = 60.0  # a leader trade older than this no longer counts as a fresh entry signal
 PNL_CACHE_SECS = 30.0
 
 
@@ -55,6 +56,9 @@ class Copier:
         self._pending_lock = threading.Lock()
         self._retired_flat: set[int] = set()  # retired agents confirmed to hold no positions
         self._stop_pending: set[int] = set()  # daily stop hit but a close failed; retrying
+        # only enter on fresh leader trades: (agent, coin) -> sides ("B"/"A") leaders just traded
+        self.fresh_only = True
+        self._fresh: dict[tuple[int, str], tuple[set[str], float]] = {}
 
     # ------------------------------------------------------------ agents + subscriptions
 
@@ -109,8 +113,12 @@ class Copier:
         self._leader_cache.pop(user, None)
         t = max(int(f["time"]) for f in fills)
         for coin in {f["coin"] for f in fills}:
+            sides = {f["side"] for f in fills if f["coin"] == coin}
             for agent_id in self.by_leader.get(user, ()):
                 self.trigger[(agent_id, coin)] = (user, t)
+                prev = self._fresh.get((agent_id, coin))
+                keep = prev[0] if prev and time.time() - prev[1] < FRESH_SECS else set()
+                self._fresh[(agent_id, coin)] = (keep | sides, time.time())
                 self._enqueue(("coin", agent_id, coin))
 
     def _on_vault_fills(self, msg: dict) -> None:
@@ -229,6 +237,11 @@ class Copier:
         if only:
             target = {only: target[only]} if only in target else {}
             current = {only: current[only]} if only in current else {}
+        if self.fresh_only:
+            # never buy into positions leaders already held: enter only with a leader's own trade
+            hit = self._fresh.pop((agent_id, only), None) if only else None
+            sides = hit[0] if hit and time.time() - hit[1] < FRESH_SECS else set()
+            target = gate_targets(current, target, {only} if "B" in sides else set(), {only} if "A" in sides else set())
 
         meta = self.hl.meta()
         max_lev = self.hl.coin_max_leverage()

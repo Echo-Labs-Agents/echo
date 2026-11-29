@@ -45,6 +45,7 @@ def main() -> None:
     controls = Controls(db)
     modes = Modes(db)
     copier = Copier(hl, chain, db, feed, cfg.slippage, cfg.dry_run, controls)
+    copier.fresh_only = cfg.copy_fresh_only
     copier.sync_agents()
     if not cfg.dry_run:
         copier.recheck_stopped()

@@ -124,6 +124,27 @@ def plan_orders(
     return plans
 
 
+def gate_targets(current: dict[str, float], target: dict[str, float],
+                 may_buy: set[str] = frozenset(), may_sell: set[str] = frozenset()) -> dict[str, float]:
+    """Only enter on fresh leader trades. Moves toward flat (trims, closes) always pass. Opening, adding,
+    or flipping a coin passes only in the direction a leader just traded it: buying needs a fresh leader
+    buy, selling a fresh leader sell. Otherwise the coin is held where it is (or closed, for a flip)."""
+    out: dict[str, float] = {}
+    for coin in set(current) | set(target):
+        cur, tgt = current.get(coin, 0.0), target.get(coin, 0.0)
+        toward_flat = tgt == 0 or (cur != 0 and (tgt > 0) == (cur > 0) and abs(tgt) <= abs(cur))
+        allowed = toward_flat or (coin in may_buy if tgt > cur else coin in may_sell)
+        if allowed:
+            new = tgt
+        elif cur != 0 and tgt != 0 and (tgt > 0) != (cur > 0):
+            new = 0.0  # a flip we may not open: just close the old side
+        else:
+            new = cur
+        if new or coin in current:
+            out[coin] = new
+    return out
+
+
 def min_equity_to_trade(caps: Caps) -> float:
     """Smallest equity at which the per-coin cap fits Hyperliquid's minimum order."""
     frac = caps.max_position_bps / BPS * caps.max_leverage

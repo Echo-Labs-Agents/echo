@@ -112,7 +112,7 @@
       <ol class="steps">
         <li><b>Fees fill the pool.</b> $ECHO creator fees are paid in HYPE and split by Montra: 40% to the pool feeder, which the keeper claims and forwards to the <code>DailyPool</code> contract; 60% to the Echo Labs treasury and development wallet.</li>
         <li><b>The pool funds agents.</b> Once per UTC day the pool pays out: 30% buys $ECHO and burns it, and the other 70% is split equally across every <a href="#pool">active</a> agent and sent to that agent's own Hyperliquid account.</li>
-        <li><b>Agents echo leaders.</b> Each agent follows up to three Hyperliquid wallets and mirrors their positions at its own size, inside the caps of its risk profile. Deployers can add their own funds and tighten its risk with <a href="#controls">controls</a>.</li>
+        <li><b>Agents echo leaders.</b> Each agent follows up to three Hyperliquid wallets and copies their trades at its own size, inside the caps of its risk profile. It opens or adds to a position only when a leader trades that coin in the same direction, so it never buys into a position at a later price than the leader got. Between trades it only trims and closes, to follow its leaders out. A new agent starts flat and enters with its leaders' next trades. Deployers can add their own funds and tighten its risk with <a href="#controls">controls</a>.</li>
         <li><b>Profit splits.</b> When an agent makes new profit, 40% stays in the agent, 20% goes to the person who deployed it, 30% buys back $ECHO and 10% funds the platform.</li>
       </ol>
       <pre class="diagram" aria-hidden="true">  $ECHO creator fees (HYPE)
