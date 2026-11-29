@@ -377,3 +377,9 @@ body.has-bgfx { background: transparent; }  /* html keeps the page colour; the c
 .ap-howto ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; display: flex; flex-direction: column; gap: 8px; }
 .ap-howto b { color: var(--text); font-weight: 500; }
 .ap-nw { white-space: nowrap; }
+
+/* X + GitHub links in the top bar */
+.topright { display: flex; align-items: center; gap: 14px; }
+.social { display: flex; align-items: center; gap: 4px; }
+.sico { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; color: var(--muted); border: 1px solid transparent; }
+.sico:hover { color: var(--accent); border-color: var(--line2); }
