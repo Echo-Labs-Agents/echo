@@ -157,6 +157,15 @@ class Jobs:
         if self._reset_day != today:
             self.copier.daily_reset()
             self._reset_day = today
+        pending = getattr(self, "_pending_payout_tx", None)
+        if pending:
+            # the payout went out but its receipt wasn't read: record it now (agents' 70% and the 30% burn),
+            # before the bridge moves the HYPE on
+            try:
+                self._record_payout(pending, self.chain.funded_from_tx(pending))
+                self._pending_payout_tx = None
+            except Exception as e:  # noqa: BLE001
+                log.warning("payout %s not readable yet: %s", pending, e)
         if self._distributed_day == today or time.time() < self._daily_retry_at:
             return
         self.flush_activity()
@@ -175,8 +184,24 @@ class Jobs:
             log.info("daily pool holding %.4f HYPE: %d active agents; retrying in 30 min", bal / 1e18, active)
             self._daily_retry_at = time.time() + 1800
             return
-        tx, funded = self.chain.distribute()
+        if hasattr(self.chain, "last_tx"):
+            self.chain.last_tx = None
+        try:
+            tx, funded = self.chain.distribute()
+        except Exception:
+            last = getattr(self.chain, "last_tx", None)
+            sent = last[1] if last and last[0] == "distribute" else None
+            if not sent:
+                raise
+            log.exception("payout %s sent but its receipt wasn't read; recording it on the next check", sent)
+            self._pending_payout_tx = sent
+            self._distributed_day = today
+            return
         self._distributed_day = today
+        self._record_payout(tx, funded)
+
+    def _record_payout(self, tx, funded) -> None:
+        """Agents' funding rows (70% of each share) and the 30% owed to the buy-and-burn."""
         bps = self.pool_burn.bps if self.pool_burn and self.pool_burn.enabled else 0
         burn_by_epoch: dict[int, int] = {}
         for epoch, agent_id, amount in funded:

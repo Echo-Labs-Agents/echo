@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 log = logging.getLogger("buyback")
 
 WEI = 10**18
+MIN_OUT_BUFFER_BPS = 200  # a buy must get at least 98% of the $ECHO it was quoted a moment before
 SCHEMA = [
     """CREATE TABLE IF NOT EXISTS buybacks (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -30,6 +31,9 @@ SCHEMA = [
 BUYBACK_ABI = [
     {"type": "function", "name": "buyAndBurn", "stateMutability": "payable",
      "inputs": [{"name": "minOut", "type": "uint256"}], "outputs": [{"name": "burned", "type": "uint256"}]},
+    {"type": "function", "name": "maxPerBuy", "stateMutability": "view", "inputs": [], "outputs": [{"name": "", "type": "uint256"}]},
+    {"type": "function", "name": "totalSpent", "stateMutability": "view", "inputs": [], "outputs": [{"name": "", "type": "uint256"}]},
+    {"type": "function", "name": "totalBurned", "stateMutability": "view", "inputs": [], "outputs": [{"name": "", "type": "uint256"}]},
     {"type": "event", "name": "BuybackBurned", "anonymous": False, "inputs": [
         {"name": "hypeIn", "type": "uint256", "indexed": False}, {"name": "echoBurned", "type": "uint256", "indexed": False},
         {"name": "refund", "type": "uint256", "indexed": False}, {"name": "priceLimit", "type": "uint160", "indexed": False}]},
@@ -56,8 +60,18 @@ class ElysiumBuyer:
     def simulate(self, value: int) -> int:
         return self.c.functions.buyAndBurn(0).call({"from": self.address, "value": value})
 
-    def send(self, value: int) -> tuple[str, int, int]:
-        fn = self.c.functions.buyAndBurn(0)
+    def max_per_buy(self) -> int:
+        """The contract's own cap (immutable). Buys above it would always revert."""
+        if not hasattr(self, "_max"):
+            self._max = int(self.c.functions.maxPerBuy().call())
+        return self._max
+
+    def totals(self) -> tuple[int, int]:
+        """(HYPE spent, $ECHO burned) as the contract counts them: every buy, including any the keeper missed."""
+        return int(self.c.functions.totalSpent().call()), int(self.c.functions.totalBurned().call())
+
+    def send(self, value: int, min_out: int = 0) -> tuple[str, int, int]:
+        fn = self.c.functions.buyAndBurn(min_out)
         tx = fn.build_transaction({"from": self.address, "value": value, "chainId": self.chain_id,
                                    "nonce": self.w3.eth.get_transaction_count(self.address, "pending")})
         tx["gas"] = int(self.w3.eth.estimate_gas(tx) * 1.25)
@@ -137,7 +151,12 @@ class Buybacks:
     def run(self, windows_left: int = 1) -> dict | None:
         bal = self.buyer.balance()
         keep = self.keep_wei + self.buyer.gas_cost()
-        amount = min(self.max_wei, max(0, bal - keep) // max(1, windows_left))
+        cap = self.max_wei
+        try:
+            cap = min(cap, self.buyer.max_per_buy())
+        except Exception as e:  # noqa: BLE001 - older buyer without the read: the keeper cap still applies
+            log.debug("maxPerBuy: %s", e)
+        amount = min(cap, max(0, bal - keep) // max(1, windows_left))
         if amount < self.min_wei:
             log.info("buyback skipped this window: %.4f HYPE in the wallet, %d window(s) left today",
                      bal / WEI, windows_left)
@@ -146,8 +165,11 @@ class Buybacks:
         if self.dry_run:
             log.info("DRY_RUN buyback: would spend %.4f HYPE to burn ~%.2f $ECHO", amount / WEI, expect / WEI)
             return None
+        # the contract's 1% limit is measured from the price when the buy lands; this floor ties it to the
+        # price we just quoted, so a price pushed up in between (front-running) makes the buy revert instead
+        min_out = expect * (10_000 - MIN_OUT_BUFFER_BPS) // 10_000
         self._sent = True    # set before sending: if send raises after broadcasting, don't buy twice
-        tx, hype_in, burned = self.buyer.send(amount)
+        tx, hype_in, burned = self.buyer.send(amount, min_out)
         # the buy is done: from here on, nothing may raise (a retry would buy again)
         t = int(self.now())
         event = {"type": "buyback", "hype": round(hype_in / WEI, 4), "echo": round(burned / WEI, 2), "tx": tx,
@@ -167,6 +189,17 @@ class Buybacks:
         rows = self.db.q("SELECT * FROM buybacks ORDER BY id DESC LIMIT 60")
         total_h = sum(int(r["hype_in"]) for r in self.db.q("SELECT hype_in FROM buybacks"))
         total_e = sum(int(r["echo_burned"]) for r in self.db.q("SELECT echo_burned FROM buybacks"))
+        if self.buyer:  # the contract's own counters are the source of truth (cached a minute)
+            hit = getattr(self, "_totals", None)
+            if not hit or self.now() - hit[0] > 60:
+                try:
+                    hit = (self.now(), self.buyer.totals())
+                    self._totals = hit
+                except Exception as e:  # noqa: BLE001
+                    log.debug("buyback totals: %s", e)
+                    hit = None
+            if hit:
+                total_h, total_e = max(total_h, hit[1][0]), max(total_e, hit[1][1])
         return {"enabled": self.enabled, "wallet": self.buyer.address if self.buyer else None,
                 "contract": self.buyer.c.address if self.buyer else None,
                 "totalHype": round(total_h / WEI, 4), "totalEchoBurned": round(total_e / WEI, 2),

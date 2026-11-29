@@ -142,3 +142,45 @@ def test_pool_burn_waits_for_funds_then_sends_everything_owed_once(tmp_path, mon
     assert pb.pay() == "0xbeef" and sent[0]["value"] == 3 * 10**18
     assert pb.owed() == 0 and pb.pay() is None and len(sent) == 1
     assert feed.events[-1]["type"] == "poolburn" and pb.public()["totalHype"] == 3.0
+
+
+def test_payout_whose_receipt_times_out_is_still_split_and_burned(tmp_path):
+    from keeper.db import DB
+    from keeper.pool_burn import PoolBurn
+    db = DB(str(tmp_path / "r.db"))
+    pb = PoolBurn(db, SimpleNamespace(broadcast=lambda e: None), 3000, "0xbuyback")
+    pb.pay = lambda: None
+    cfg = SimpleNamespace(distribute_hour_utc=0, feeder_key="", montra_fee_contract="")
+    chain = FakeChain(1, 10 * 10**18)
+    chain.last_tx = None
+    def distribute():
+        chain.calls += 1
+        chain.done = True
+        chain.last_tx = ("distribute", "0xfeed")
+        raise TimeoutError("receipt not ready after 120s")
+    chain.distribute = distribute
+    chain.funded_from_tx = lambda h: [(9, 1, 10 * 10**18)] if h == "0xfeed" else []
+    j = Jobs(cfg, None, chain, db, FakeCopier(), None, pool_burn=pb)
+    j.maybe_daily()
+    assert j._pending_payout_tx == "0xfeed" and pb.owed() == 0   # bridge holds off meanwhile (main.py)
+    j.maybe_daily()
+    assert j._pending_payout_tx is None and pb.owed() == 3 * 10**18
+    assert int(db.q("SELECT amount_wei FROM funding_plan")[0]["amount_wei"]) == 7 * 10**18
+    assert chain.calls == 1
+
+
+def test_another_tx_timing_out_is_not_mistaken_for_the_payout(tmp_path):
+    from keeper.db import DB
+    db = DB(str(tmp_path / "o.db"))
+    cfg = SimpleNamespace(distribute_hour_utc=0, feeder_key="", montra_fee_contract="")
+    chain = FakeChain(1, 10**18)
+    chain.last_tx = None
+    def distribute():
+        chain.last_tx = ("setStatus", "0xother")   # another thread's tx; distribute failed before sending
+        raise RuntimeError("estimate gas failed")
+    chain.distribute = distribute
+    j = Jobs(cfg, None, chain, db, FakeCopier(), None)
+    import pytest
+    with pytest.raises(RuntimeError):
+        j.maybe_daily()
+    assert j._distributed_day is None   # will try again

@@ -27,8 +27,9 @@ class FakeBuyer:
             raise RuntimeError("execution reverted: hook says no")
         return v * 5000
 
-    def send(self, v):
+    def send(self, v, min_out=0):
         self.sent.append(v)
+        self.min_outs = getattr(self, "min_outs", []) + [min_out]
         self.bal -= v
         return "0x" + "ab" * 32, v, v * 5000
 
@@ -113,9 +114,36 @@ def test_send_that_errors_after_broadcast_is_never_retried(tmp_path):
     bb, b, clock, _ = make(tmp_path, 8 * WEI, buys_per_day=1)
     calls = []
 
-    def flaky_send(v):
+    def flaky_send(v, min_out=0):
         calls.append(v)
         raise TimeoutError("receipt not found in 120s")   # it may still have gone through
     b.send = flaky_send
     tick_through(bb, clock, 24 * H - 1, step=300)
     assert len(calls) == 1
+
+
+def test_each_buy_is_floored_at_98_percent_of_its_quote(tmp_path):
+    import keeper.buyback as B
+    buyer = FakeBuyer(10 * B.WEI)
+    bb = B.Buybacks(DB(str(tmp_path / "m.db")), NS(broadcast=lambda e: None), buyer, max_hype=2)
+    bb.run(windows_left=8)
+    v = buyer.sent[0]
+    assert buyer.min_outs[0] == v * 5000 * 9800 // 10000
+
+
+def test_never_asks_for_more_than_the_contract_allows(tmp_path):
+    import keeper.buyback as B
+    buyer = FakeBuyer(100 * B.WEI)
+    buyer.max_per_buy = lambda: B.WEI // 2      # deployed with a 0.5 HYPE cap, keeper set to 2
+    bb = B.Buybacks(DB(str(tmp_path / "c.db")), NS(broadcast=lambda e: None), buyer, max_hype=2)
+    bb.run(windows_left=1)
+    assert buyer.sent == [B.WEI // 2]
+
+
+def test_totals_come_from_the_contract_when_it_counts_more(tmp_path):
+    import keeper.buyback as B
+    buyer = FakeBuyer(0)
+    buyer.totals = lambda: (int(1.5 * B.WEI), 3_000_000 * B.WEI)
+    bb = B.Buybacks(DB(str(tmp_path / "t.db")), NS(broadcast=lambda e: None), buyer)
+    pub = bb.public()
+    assert pub["totalHype"] == 1.5 and pub["totalEchoBurned"] == 3_000_000

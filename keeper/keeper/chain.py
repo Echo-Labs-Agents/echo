@@ -160,6 +160,7 @@ class Chain:
         signed = self.acct.sign_transaction(tx)
         raw = getattr(signed, "raw_transaction", None) or getattr(signed, "rawTransaction")
         h = self.w3.eth.send_raw_transaction(raw)
+        self.last_tx = (fn.fn_name, h.hex())  # known even if waiting for the receipt fails
         rcpt = self.w3.eth.wait_for_transaction_receipt(h, timeout=120)
         if rcpt.status != 1:
             raise RuntimeError(f"tx reverted: {h.hex()}")
@@ -267,9 +268,15 @@ class Chain:
         h = self._send(self.pool.functions.distribute())
         if not h:
             return None, []
+        return h, self.funded_from_tx(h)
+
+    def funded_from_tx(self, h: str) -> list[tuple[int, int, int]]:
+        """[(epoch, agent_id, amount_wei)] from a distribute() transaction's AgentFunded events."""
         rcpt = self.w3.eth.get_transaction_receipt(h)
+        if rcpt.status != 1:
+            return []
         events = self.pool.events.AgentFunded().process_receipt(rcpt)
-        return h, [(e["args"]["epoch"], e["args"]["agentId"], e["args"]["amount"]) for e in events]
+        return [(e["args"]["epoch"], e["args"]["agentId"], e["args"]["amount"]) for e in events]
 
     def settle(self, agent_id: int, profit_wei: int, value_wei: int) -> str | None:
         expected = self.splitter.functions.outAmount(profit_wei).call()

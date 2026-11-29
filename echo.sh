@@ -559,7 +559,9 @@ cmd_buyback_test() {
 $out"
   echo "  Simulated: $amt HYPE would burn $(cast from-wei "${out%% *}") \$ECHO"
   if [ "${2:-}" != "--execute" ]; then echo "Dry run. To really buy and burn $amt HYPE: ./echo.sh buyback-test $amt --execute"; return; fi
-  cast send "$BUYBACK_CONTRACT" "buyAndBurn(uint256)" 0 --value "$wei" --private-key "$BUYBACK_KEY" \
+  local min_out
+  min_out=$(python3 -c "print(int('${out%% *}') * 98 // 100)")   # same 98%-of-quote floor the keeper uses
+  cast send "$BUYBACK_CONTRACT" "buyAndBurn(uint256)" "$min_out" --value "$wei" --private-key "$BUYBACK_KEY" \
     --rpc-url "$ELYSIUM_RPC_URL" | grep -E "^(status|transactionHash)"
   echo "  Burned so far: $(cast from-wei "$(cast call "$BUYBACK_CONTRACT" "totalBurned()(uint256)" --rpc-url "$ELYSIUM_RPC_URL" | cut -d' ' -f1)") \$ECHO"
 }
