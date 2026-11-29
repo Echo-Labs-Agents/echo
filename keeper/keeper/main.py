@@ -18,6 +18,7 @@ from .payments import Payments, policy_message, session_message, validate as val
 from .x402 import Payer, X402Server
 from .base import BaseRail
 from .backrooms import Backrooms, Writer
+from .breakdown import Breakdowns
 from .buyback import Buybacks, ElysiumBuyer
 from .pool_burn import PoolBurn
 from .payments import origin_of
@@ -355,8 +356,10 @@ def main() -> None:
                        for r in rows[:6]],
         }
 
+    breakdowns = Breakdowns(hl, copier)
     serve(cfg.port, feed, {
         "/x402-summary": x402_summary,
+        "/breakdown": breakdowns.all,
         "/feed": lambda: db.recent_feed(50),
         "/leaders": lambda: db.top_leaders(100),
         "/agents": agents_view,

@@ -465,3 +465,15 @@ body.has-bgfx { background: transparent; }  /* html keeps the page colour; the c
   .x4stats > div { flex: 1 1 40%; padding: 16px 18px; }
   .x4stats .v { font-size: 34px; }
 }
+
+/* agent page: where the PnL came from */
+.ap-why { border: 1px solid var(--line); margin-top: 16px; }
+.ap-why[hidden] { display: none; }
+.ap-why-h { display: flex; justify-content: space-between; gap: 12px; padding: 14px 20px 0; font-size: 12px; }
+.ap-why-row { display: flex; flex-wrap: wrap; }
+.ap-why-row > div { flex: 1 1 180px; padding: 14px 20px 18px; display: flex; flex-direction: column; gap: 6px; }
+.ap-why-row .k { font-size: 11px; letter-spacing: .12em; color: var(--muted); }
+.ap-why-row .v { font-family: var(--serif); font-size: 30px; line-height: 1.05; }
+.ap-why-row .s { font-size: 12px; color: var(--muted); }
+.ap-why-row .eq { border-left: 1px solid var(--line); }
+.ap-why-foot { padding: 12px 20px 16px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); line-height: 1.6; }

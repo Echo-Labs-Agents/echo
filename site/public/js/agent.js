@@ -287,8 +287,19 @@
     if (!a) return;
     const eq = S.book ? S.book.av : a.equity;
     $("stEq").textContent = eq != null ? money(eq) : "—";
-    $("stEqS").textContent = S.book ? `${money(S.book.free)} free · ${a.hwm_usd != null ? "peak " + money(a.hwm_usd) : a.mode === "own" ? "" : "funded by the daily pool"}` : " ";
     const pf = a.poolFunding;
+    {
+      // what the equity is made of: pool payouts + the deployer's own money (net of withdrawals and payments) + trading
+      const pool = pf && pf.usd > 0 ? pf.usd : 0, trade = pnlOf("allTime");
+      const parts = [];
+      if (eq != null && trade != null) {
+        const own = eq - pool - trade;
+        if (pool) parts.push(`${money(pool)} pool`);
+        if (Math.abs(own) >= 0.01) parts.push(own > 0 ? `${money(own)} deposits` : `${money(-own)} taken out`);
+        parts.push(`<span class="${cls(trade)}">${signed(trade)}</span> trading`);
+      }
+      $("stEqS").innerHTML = (parts.length ? parts.join(" · ") + "<br>" : "") + (S.book ? `${money(S.book.free)} free` : "");
+    }
     $("stPoolBox").hidden = !(pf && pf.usd > 0);
     if (pf && pf.usd > 0) {
       $("stPool").innerHTML = `<span class="accent">+${money(pf.usd)}</span>`;
@@ -305,6 +316,25 @@
     const m30 = S.trades.filter((t) => Date.now() - t.t < 30 * 86400e3);
     $("stTr").textContent = S.book ? m30.length : "—";
     $("stTrS").textContent = m30.length ? `${money(m30.reduce((s, t) => s + t.usd, 0), 0)} volume · ${money(m30.reduce((s, t) => s + t.fee, 0))} fees` : "no trades in 30 days";
+  }
+
+  async function loadBreakdown() {
+    try {
+      const all = await Echo.api("/breakdown");
+      const b = all && all.agents && all.agents[String(id)];
+      if (!b || !b.fills || b.leaderMoves == null) { $("apWhy").hidden = true; return; }
+      $("apWhy").hidden = false;
+      const val = (el, x) => { $(el).innerHTML = `<span class="${cls(x)}">${signed(x)}</span>`; };
+      val("whyLead", b.leaderMoves);
+      val("whyGap", -b.copyGap);
+      val("whyFee", -b.fees);
+      val("whyPnl", b.tradingPnl);
+      $("whyGapS").textContent = b.matched.count ? `on ${b.matched.count} copied fill${b.matched.count === 1 ? "" : "s"}` + (b.lagMedianSec != null ? ` · median ${b.lagMedianSec}s behind` : "") : "no fill matched a leader fill yet";
+      const joined = Math.round(b.joinedShare * 100);
+      $("whyFoot").textContent = `${b.fills} fills, ${money(b.volume, 0)} volume, last 30 days · ` +
+        (joined ? `${joined}% of volume opened positions its leaders already held (no leader trade in the 2 min before), so those entries came at a later price than the leader's` : "every entry followed a fresh leader trade");
+      $("whyNote").textContent = all.updated ? "updated " + ago(all.updated) : "";
+    } catch (_) { $("apWhy").hidden = true; }
   }
 
   // Hyperliquid sends returnOnEquity; if it's missing, work it out from the margin the position uses
@@ -558,6 +588,8 @@
   Echo.api("/leaders").then((l) => { S.scored = l || []; if (S.agent) renderHero(); }).catch(() => {});
   loadAgent().then(() => { setView(S.view, false); loadPayments(); });
   loadFunding();
+  loadBreakdown();
+  setInterval(loadBreakdown, 300000);
   setInterval(loadPayments, 30000);
   setInterval(loadAgent, 30000);
   setInterval(loadBook, 5000);
