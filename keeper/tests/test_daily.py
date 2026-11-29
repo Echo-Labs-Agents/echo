@@ -80,3 +80,65 @@ def test_keepalive_only_for_pool_agents_too_small_to_trade():
     j = Jobs(SimpleNamespace(), None, chain, FakeDB(), copier, None, modes=modes)
     j.keepalive_starved()
     assert rec == [[1, 2]]   # 3 is big enough (must trade), 4 is own-funds
+
+
+def test_thirty_percent_of_each_payout_is_set_aside_to_burn(tmp_path):
+    from keeper.db import DB
+    from keeper.pool_burn import PoolBurn
+    db = DB(str(tmp_path / "d.db"))
+    pb = PoolBurn(db, SimpleNamespace(broadcast=lambda e: None), 3000, "0xbuyback")
+    cfg = SimpleNamespace(distribute_hour_utc=0, feeder_key="", montra_fee_contract="")
+    chain = FakeChain(2, 10 * 10**18)
+    chain.distribute = lambda: (setattr(chain, "calls", chain.calls + 1) or "0xabc",
+                                [(5, 1, 5 * 10**18), (5, 2, 5 * 10**18)])
+    j = Jobs(cfg, None, chain, db, FakeCopier(), None, pool_burn=pb)
+    j.maybe_daily()
+    plan = {r["agent_id"]: int(r["amount_wei"]) for r in db.q("SELECT * FROM funding_plan")}
+    assert plan == {1: int(3.5 * 10**18), 2: int(3.5 * 10**18)}   # agents are funded from 70%
+    assert pb.owed() == 3 * 10**18                                # 30% owed to the buy-and-burn
+    pb.record(5, 3 * 10**18)                                      # recorded once per payout
+    assert pb.owed() == 3 * 10**18
+
+
+def test_bridge_never_touches_what_the_burn_is_owed():
+    from keeper.bridge import EnsoBridge, ELYSIUM_GAS_RESERVE_WEI
+    b = EnsoBridge.__new__(EnsoBridge)
+    b.db = SimpleNamespace(q=lambda *a: [])
+    b.w3 = SimpleNamespace(eth=SimpleNamespace(get_balance=lambda a: 10 * 10**18, gas_price=1))
+    b.address, b.min_wei, b.max_fee_bps, b.reserve = "0xf", 10**17, 100, (lambda: 3 * 10**18)
+    seen = {}
+    def quote(amount):
+        seen["amount"] = amount
+        raise StopIteration
+    b.quote = quote
+    try:
+        b.run()
+    except StopIteration:
+        pass
+    assert seen["amount"] <= 7 * 10**18 - ELYSIUM_GAS_RESERVE_WEI
+
+
+def test_pool_burn_waits_for_funds_then_sends_everything_owed_once(tmp_path, monkeypatch):
+    import web3
+    if not hasattr(web3.Web3, "to_checksum_address"):  # test stub
+        monkeypatch.setattr(web3.Web3, "to_checksum_address", staticmethod(lambda a: a), raising=False)
+    from keeper.db import DB
+    from keeper.pool_burn import PoolBurn
+    db = DB(str(tmp_path / "p.db"))
+    sent = []
+    eth = SimpleNamespace(balance=10**18, gas_price=1)
+    eth.get_balance = lambda a: eth.balance
+    eth.get_transaction_count = lambda a, b: 0
+    eth.estimate_gas = lambda tx: 21000
+    eth.send_raw_transaction = lambda raw: (sent.append(raw) or SimpleNamespace(hex=lambda: "0xbeef"))
+    eth.wait_for_transaction_receipt = lambda h, timeout: SimpleNamespace(status=1)
+    feed = SimpleNamespace(events=[], broadcast=lambda e: feed.events.append(e))
+    pb = PoolBurn(db, feed, 3000, "0x" + "b" * 40, SimpleNamespace(eth=eth), 99901)
+    pb.acct = SimpleNamespace(address="0xf", sign_transaction=lambda tx: SimpleNamespace(raw_transaction=tx))
+    pb.record(1, 2 * 10**18)
+    pb.record(2, 10**18)
+    assert pb.pay() is None and not sent            # wallet holds 1 HYPE, owes 3: waits
+    eth.balance = 5 * 10**18
+    assert pb.pay() == "0xbeef" and sent[0]["value"] == 3 * 10**18
+    assert pb.owed() == 0 and pb.pay() is None and len(sent) == 1
+    assert feed.events[-1]["type"] == "poolburn" and pb.public()["totalHype"] == 3.0

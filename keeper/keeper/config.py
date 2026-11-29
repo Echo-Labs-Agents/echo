@@ -67,6 +67,7 @@ class Config:
     buyback_min_hype: float = 0.02
     buyback_keep_hype: float = 0.02
     buyback_buys_per_day: int = 8
+    pool_burn_bps: int = 3000  # share of each daily pool payout bought and burned (0 = off)
 
     # Funding (automatic swap + send). The funding wallet only ever holds ~one day's pool.
     funding_key: str = ""
@@ -135,6 +136,7 @@ def load(require_chain: bool = True) -> Config:
         buyback_min_hype=float(_opt("BUYBACK_MIN_HYPE", "0.02")),
         buyback_keep_hype=float(_opt("BUYBACK_KEEP_HYPE", "0.02")),
         buyback_buys_per_day=int(_opt("BUYBACK_BUYS_PER_DAY", "8")),
+        pool_burn_bps=int(_opt("POOL_BURN_BPS", "3000")),
         funding_key=_opt("FUNDING_KEY", ""),
         feeder_key=_opt("FEEDER_KEY", ""),
         montra_fee_contract=_opt("MONTRA_FEE_CONTRACT", ""),

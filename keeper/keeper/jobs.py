@@ -13,6 +13,7 @@ from .config import Config
 from .copier import Copier, utc_day
 from .db import DB
 from .funding import Funder
+from .pool_burn import split as split_payout
 from .hl import HL
 from .sizing import min_equity_to_trade
 
@@ -21,7 +22,8 @@ log = logging.getLogger("jobs")
 
 class Jobs:
     def __init__(self, cfg: Config, hl: HL, chain: Chain, db: DB, copier: Copier, funder: Funder | None,
-                 bridge=None, deposits=None, modes=None, onboarder=None, backrooms=None, buybacks=None):
+                 bridge=None, deposits=None, modes=None, onboarder=None, backrooms=None, buybacks=None,
+                 pool_burn=None):
         self.cfg, self.hl, self.chain, self.db, self.copier = cfg, hl, chain, db, copier
         self.funder = funder
         self.bridge = bridge
@@ -30,6 +32,7 @@ class Jobs:
         self.onboarder = onboarder
         self.backrooms = backrooms
         self.buybacks = buybacks
+        self.pool_burn = pool_burn
         self._last: dict[str, float] = {}
         self._distributed_day: str | None = None
         self._reset_day: str | None = None
@@ -67,6 +70,8 @@ class Jobs:
                 self.start_scout()
             if self.deposits and self._due("deposits", 120):
                 self._run("deposits", lambda: self.deposits.check(self._accounts()))
+            if self.pool_burn and self.pool_burn.enabled and self._due("poolburn", 120):
+                self._run("poolburn", self.pool_burn.pay)   # before the bridge, which leaves what's owed alone
             if self.bridge and self._due("bridge", 60):
                 self._run("bridge", self.bridge.run)
             if self.funder and self.cfg.auto_fund and self._due("fund", self.cfg.fund_check_secs):
@@ -172,9 +177,18 @@ class Jobs:
             return
         tx, funded = self.chain.distribute()
         self._distributed_day = today
+        bps = self.pool_burn.bps if self.pool_burn and self.pool_burn.enabled else 0
+        burn_by_epoch: dict[int, int] = {}
         for epoch, agent_id, amount in funded:
+            to_agent, burn = split_payout(int(amount), bps)
+            if burn:
+                burn_by_epoch[epoch] = burn_by_epoch.get(epoch, 0) + burn
             self.db.x(
                 "INSERT OR IGNORE INTO funding_plan(epoch, agent_id, amount_wei, tx) VALUES (?,?,?,?)",
-                (epoch, agent_id, str(amount), tx),
+                (epoch, agent_id, str(to_agent), tx),
             )
+        for epoch, burn in burn_by_epoch.items():
+            self.pool_burn.record(epoch, burn)
+        if burn_by_epoch:
+            self._run("poolburn", self.pool_burn.pay)
         log.info("daily pool: tx=%s, %d agents funded", tx, len(funded))

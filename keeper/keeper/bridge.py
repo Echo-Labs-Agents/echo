@@ -126,6 +126,7 @@ class EnsoBridge:
         self.http = requests.Session()
         self.http.headers.update({"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"})
         self._last_poll = 0.0
+        self.reserve = None  # callable -> wei that must stay on Elysium
         for stmt in SCHEMA.strip().split(";"):
             if stmt.strip():
                 self.db.x(stmt)
@@ -196,7 +197,8 @@ class EnsoBridge:
 
         bal = self.w3.eth.get_balance(self.address)
         gas_price = self.w3.eth.gas_price
-        spendable = bal - ELYSIUM_GAS_RESERVE_WEI
+        # HYPE owed to the pool buy-and-burn stays here until it's sent (pool_burn.py)
+        spendable = bal - ELYSIUM_GAS_RESERVE_WEI - (self.reserve() if self.reserve else 0)
         if spendable < self.min_wei:
             return
         # amountIn leaves room for gas and any bridge fee Enso adds on top of tx.value

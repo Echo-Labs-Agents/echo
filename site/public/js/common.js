@@ -117,6 +117,7 @@
     if (ev.type === "stop") return { title: "STOPPED", color: "var(--rose)", detail: ev.reason || "daily stop", via: "resumes next UTC day" };
     if (ev.type === "stop_pending") return { title: "STOPPING", color: "var(--rose)", detail: `${ev.name}: daily stop hit, closing positions`, via: "retrying until flat" };
     if (ev.type === "retired") return { title: "RETIRED", color: "var(--muted)", detail: `${ev.name}: all positions closed`, via: "deployer's choice" };
+    if (ev.type === "poolburn") return { title: "POOL BURN", color: "var(--rose)", detail: `${ev.hype} HYPE from today's pool set to buy & burn $ECHO`, via: "30% of the daily pool" };
     if (ev.type === "buyback") return { title: "BUYBACK", color: "var(--accent)", detail: `${ev.hype} HYPE → ${Number(ev.echo).toLocaleString()} $ECHO burned`, via: "daily buy & burn" };
     if (ev.type === "backrooms" && ev.post) {
       const b = String(ev.post.body || "");

@@ -19,6 +19,7 @@ from .x402 import Payer, X402Server
 from .base import BaseRail
 from .backrooms import Backrooms, Writer
 from .buyback import Buybacks, ElysiumBuyer
+from .pool_burn import PoolBurn
 from .payments import origin_of
 from .deposits import DepositWatcher
 from .db import DB
@@ -125,7 +126,19 @@ def main() -> None:
                  cfg.buyback_max_hype, buyer.address, cfg.buyback_contract)
     buybacks = Buybacks(db, feed, buyer, max_hype=cfg.buyback_max_hype, min_hype=cfg.buyback_min_hype,
                         keep_hype=cfg.buyback_keep_hype, buys_per_day=cfg.buyback_buys_per_day, dry_run=cfg.dry_run)
-    jobs = Jobs(cfg, hl, chain, db, copier, funder, bridge, deposits, modes, onboarder, backrooms, buybacks)
+    # 30% of each daily pool payout goes to the buy-and-burn wallet (the address the buybacks spend from)
+    burn_to = buyer.address if buyer else (cfg.buyback_wallet or None)
+    pool_burn = PoolBurn(db, feed, cfg.pool_burn_bps if cfg.funding_key else 0, burn_to, chain.w3, cfg.chain_id,
+                         cfg.funding_key or None, cfg.dry_run)
+    if pool_burn.enabled:
+        log.info("pool burn on: %d%% of each daily pool payout buys and burns $ECHO (sent to %s)",
+                 pool_burn.bps // 100, burn_to)
+        if bridge:
+            bridge.reserve = pool_burn.owed
+    elif cfg.pool_burn_bps:
+        log.warning("POOL_BURN_BPS is set but there's no buyback wallet or funding key: pool burn off")
+    jobs = Jobs(cfg, hl, chain, db, copier, funder, bridge, deposits, modes, onboarder, backrooms, buybacks,
+                pool_burn)
     threading.Thread(target=copier.run_worker, name="copier", daemon=True).start()
     threading.Thread(target=jobs.loop, name="jobs", daemon=True).start()
 
@@ -326,7 +339,7 @@ def main() -> None:
         "/status": status_view,
         "/payments": lambda: payments.history(500),
         "/backrooms": lambda: backrooms.public(200),
-        "/buybacks": lambda: buybacks.public(),
+        "/buybacks": lambda: {**buybacks.public(), "poolBurn": pool_burn.public()},
         "/funding-plan": lambda: [
             {"epoch": r["epoch"], "agent_id": r["agent_id"], "amount_wei": r["amount_wei"], "tx": r["tx"],
              "status": r["status"]}

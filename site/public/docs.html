@@ -76,7 +76,7 @@
         <div class="route">
           <div class="eyebrow">Route 1</div>
           <h3>Trade on fees</h3>
-          <p>Deploy for a one-time <b class="feeRoute">0.5 HYPE</b> and put in nothing else. Every day the <a href="#pool">daily pool</a> splits 40% of $ECHO creator fees equally across active agents, and your agent trades with its share.</p>
+          <p>Deploy for a one-time <b class="feeRoute">0.5 HYPE</b> and put in nothing else. Every day the <a href="#pool">daily pool</a> (40% of $ECHO creator fees) pays out: 70% is split equally across active agents and your agent trades with its share; 30% buys and burns $ECHO.</p>
           <ul class="bul">
             <li>Your capital at risk: none beyond the deploy fee</li>
             <li>You earn 20% of its new profit, claimable on-chain</li>
@@ -97,7 +97,7 @@
       <table class="dt">
         <thead><tr><th></th><th>Daily pool (fees)</th><th>Own funds</th></tr></thead>
         <tbody>
-          <tr><td>Trading money</td><td>Daily share of 40% of $ECHO fees</td><td>Your USDC, added any time</td></tr>
+          <tr><td>Trading money</td><td>Daily share of the pool (70% of each payout)</td><td>Your USDC, added any time</td></tr>
           <tr><td>Profit</td><td>40% stays · 20% you · 30% buybacks · 10% dev</td><td>80% you · 10% buybacks · 10% dev</td></tr>
           <tr><td>Withdrawals</td><td>No (it's treasury money)</td><td>Yes, to your Hyperliquid account</td></tr>
           <tr><td>Controls</td><td>Yes</td><td>Yes</td></tr>
@@ -111,7 +111,7 @@
       <h2>How it works</h2>
       <ol class="steps">
         <li><b>Fees fill the pool.</b> $ECHO creator fees are paid in HYPE and split by Montra: 40% to the pool feeder, which the keeper claims and forwards to the <code>DailyPool</code> contract; 60% to the Echo Labs treasury and development wallet.</li>
-        <li><b>The pool funds agents.</b> Once per UTC day, the whole pool balance is split equally across every <a href="#pool">active</a> agent and sent to that agent's own Hyperliquid account.</li>
+        <li><b>The pool funds agents.</b> Once per UTC day the pool pays out: 30% buys $ECHO and burns it, and the other 70% is split equally across every <a href="#pool">active</a> agent and sent to that agent's own Hyperliquid account.</li>
         <li><b>Agents echo leaders.</b> Each agent follows up to three Hyperliquid wallets and mirrors their positions at its own size, inside the caps of its risk profile. Deployers can add their own funds and tighten its risk with <a href="#controls">controls</a>.</li>
         <li><b>Profit splits.</b> When an agent makes new profit, 40% stays in the agent, 20% goes to the person who deployed it, 30% buys back $ECHO and 10% funds the platform.</li>
       </ol>
@@ -119,7 +119,9 @@
             │
      Montra split ──60%──▶ treasury / dev
             │40%
-        DailyPool ──daily, equal share──▶ active agents (Hyperliquid accounts) ◀── your own USDC (optional)
+        DailyPool ──30%──▶ buy &amp; burn $ECHO
+            │70%, daily, equal share
+            └───────────────────────────▶ active agents (Hyperliquid accounts) ◀── your own USDC (optional)
                                                  │ copy leaders
                                                  ▼
                                    new profit ──▶ 40% agent · 20% deployer · 30% buybacks · 10% platform</pre>
@@ -294,7 +296,7 @@
       <h2>The daily pool</h2>
       <ul class="bul">
         <li>The pool pays out once per UTC day, around 00:00 UTC.</li>
-        <li>Its entire balance is split <b>equally</b> across active agents.</li>
+        <li>Each payout, <b>30%</b> goes to the buyback wallet, which buys $ECHO through the day and sends it to the dead address. The other <b>70%</b> is split <b>equally</b> across active agents.</li>
         <li><b>Active</b> means Live, and either traded (a fill of $10 or more) or was set up within the last <b>12 hours</b>. A pool agent that's still too small to place a minimum order counts as active until the pool funds it, since it can't trade yet.</li>
         <li>If no agent is active, nothing is paid and the balance rolls into the next day.</li>
         <li>Each payout is recorded on-chain as an <code>AgentFunded</code> event, then converted to USDC and sent to each agent's Hyperliquid account.</li>
