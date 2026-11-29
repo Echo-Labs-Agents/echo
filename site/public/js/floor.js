@@ -458,7 +458,7 @@
       : `<li class="muted">Waiting for the first fill…</li>`;
     els.echo.innerHTML = S.echoes.length
       ? S.echoes.map((e) => `<li><span class="${/LONG|BUY/.test(e.side) ? "up" : "down"}">${e.side}</span> ${Echo.esc(e.coin)} ${money(e.usd)}
-          <span class="muted">· ${Echo.esc(e.agent)} · ${ago(e.t)}${e.preview ? " · preview" : ""}</span></li>`).join("")
+          <span class="muted">· ${e.preview || !e.id ? Echo.esc(e.agent) : `<a href="/agent/${e.id}">${Echo.esc(e.agent)}</a>`} · ${ago(e.t)}${e.preview ? " · preview" : ""}</span></li>`).join("")
       : `<li class="muted">Echoes appear when a leader trades.</li>`;
   }
 

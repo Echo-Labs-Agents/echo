@@ -227,3 +227,13 @@ def test_refuses_new_hyperliquid_accounts_to_avoid_the_1_dollar_fee(tmp_path):
         t.payer.pay(t.agent, "https://keeper.test/x402/ping")
     assert t.settled == [] and t.payments.log(4)[0]["status"] == "refused"
     assert t.payer.probe("https://keeper.test/x402/ping")["payToExists"] is False
+
+
+def test_settlement_tx_from_payment_response():
+    from keeper.x402 import b64, settlement_tx
+    tx = "0x" + "ab" * 32
+    assert settlement_tx({"payment-response": b64({"success": True, "transaction": tx, "network": "eip155:8453"})}) == tx
+    assert settlement_tx({"X-PAYMENT-RESPONSE": b64({"transaction": tx})}) == tx
+    assert settlement_tx({"PAYMENT-RESPONSE": b64({"transaction": "not-a-hash"})}) == ""
+    assert settlement_tx({"PAYMENT-RESPONSE": "%%%junk"}) == ""
+    assert settlement_tx({}) == ""

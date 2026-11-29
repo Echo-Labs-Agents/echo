@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import re
 import threading
 import time
 import urllib.error
@@ -49,6 +50,19 @@ def network(testnet: bool) -> str:
 
 def sig_chain_id(testnet: bool) -> str:
     return "0x3e6" if testnet else "0x3e7"   # HyperEVM 998 / 999, as the scheme specifies
+
+
+def settlement_tx(headers: dict) -> str:
+    """The transaction hash a service reports in PAYMENT-RESPONSE (v2) / X-PAYMENT-RESPONSE (v1), if any."""
+    h = {str(k).upper(): v for k, v in (headers or {}).items()}
+    raw = h.get(HEADER_RESPONSE) or h.get("X-" + HEADER_RESPONSE)
+    if not raw:
+        return ""
+    try:
+        tx = str((unb64(raw) or {}).get("transaction") or "")
+    except Exception:  # noqa: BLE001 - not our problem if a service sends junk
+        return ""
+    return tx if re.fullmatch(r"0x[0-9a-fA-F]{64}", tx) else ""
 
 
 def b64(obj) -> str:
@@ -275,7 +289,7 @@ class Payer:
                 self.payments.update(pid, "failed", f"HTTP {code2}: {preview(body2, 300)}")
                 self.payments.failed(agent.id, origin)
                 raise ValueError(f"the service answered {code2} after payment")
-            self.payments.update(pid, "paid", "Base" if rail == "base" else "")
+            self.payments.update(pid, "paid", "Base" if rail == "base" else "", settlement_tx(hdrs2))
             self.payments.succeeded(agent.id, origin)
             if rail == "hl":
                 self._outflow(agent, usd, is_pool)

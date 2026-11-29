@@ -1,0 +1,425 @@
+// One agent's own page: /agent/{id}
+//   hero (face, status, accounts, leaders) · stats · price chart with its fills + equity curve side by side
+//   control room (the live agent card: controls only for its deployer) · positions · activity with tx links
+// Market data comes straight from Hyperliquid's public API; funding and payments from the keeper.
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const HL_INFO = "https://api.hyperliquid.xyz/info";
+  const HL_WS = "wss://api.hyperliquid.xyz/ws";
+  const HL_EXP = "https://app.hyperliquid.xyz/explorer";
+  const BASESCAN = "https://basescan.org";
+  const EXP = (Echo.cfg.explorer || "https://elysium.kinetiq.xyz").replace(/\/$/, "");
+  const RISK = ["Conservative", "Balanced", "Degen"];
+  const IVS = { "5m": 300e3, "15m": 900e3, "1h": 3600e3, "4h": 14400e3, "1d": 86400e3 };
+  const RANGES = [["day", "24H"], ["week", "7D"], ["month", "30D"], ["allTime", "ALL"]];
+  const esc = (s) => Echo.esc(String(s ?? ""));
+  const fmtPx = (v) => EchoChart.fmtPx(v);
+  const money = (x, dp = 2) => (x < 0 ? "−" : "") + "$" + Math.abs(x).toLocaleString(undefined, { minimumFractionDigits: dp, maximumFractionDigits: dp });
+  const signed = (x) => (x >= 0 ? "+" : "−") + "$" + Math.abs(x).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const cls = (x) => (x > 0 ? "accent" : x < 0 ? "rose" : "muted");
+  const ext = (href, text) => `<a href="${esc(href)}" target="_blank" rel="noopener">${esc(text)} ↗</a>`;
+  const hex = (tx) => (tx ? (String(tx).startsWith("0x") ? String(tx) : "0x" + tx) : "");
+
+  const id = Number((location.pathname.match(/\/agent\/(\d+)/) || [])[1] || new URLSearchParams(location.search).get("id"));
+  const S = {
+    agent: null, book: null, raw: [], trades: [], portfolio: null, candles: [], coin: null, iv: "15m",
+    range: "week", kind: "value", funding: [], scored: [], filter: "all", limit: 25, hotUntil: 0, ws: null, sub: null,
+  };
+
+  async function info(body) {
+    const r = await fetch(HL_INFO, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error("hyperliquid " + r.status);
+    return r.json();
+  }
+  function ago(ms) {
+    const s = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+    if (s < 60) return s + "s ago";
+    if (s < 3600) return Math.floor(s / 60) + "m ago";
+    if (s < 86400) return Math.floor(s / 3600) + "h ago";
+    return Math.floor(s / 86400) + "d ago";
+  }
+  const when = (ms) => new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const mine = () => !!(S.agent && window.EchoWallet && EchoWallet.account && S.agent.deployer === EchoWallet.account.toLowerCase());
+
+  const pxChart = EchoChart.candles($("pxChart"));
+  const eqChart = EchoChart.line($("eqChart"));
+
+  // ------------------------------------------------------------ agent (keeper)
+  async function loadAgent() {
+    let list;
+    try { list = await Echo.api("/agents"); } catch (_) {
+      if (!S.agent) { $("apName").textContent = "Can't reach Echo right now"; $("apMeta").textContent = "Try again in a minute."; }
+      return;
+    }
+    const a = list.find((x) => x.id === id);
+    if (!a) return notFound();
+    a.deployer = (a.deployer || "").toLowerCase();
+    a.account = a.account && !/^0x0{40}$/i.test(a.account) ? a.account : null;
+    const first = !S.agent;
+    S.agent = a;
+    document.title = `#${a.id} ${a.name} — Echo Labs`;
+    EchoAgents.update(list.filter((x) => x.id === id), $("agentCard"), "");
+    renderHero();
+    renderActivity();
+    if (first && a.account) {
+      await Promise.all([loadBook(), loadFills(), loadPortfolio()]);
+      pickCoin();
+      loadCandles();
+      connectWs();
+    } else if (first) {
+      pxChart.set({ candles: [] }); eqChart.set({ points: [] });
+      $("posTable").innerHTML = `<tbody><tr><td class="muted">Its Hyperliquid account is still being set up.</td></tr></tbody>`;
+    }
+  }
+
+  function notFound() {
+    $("apName").textContent = `Agent #${id || "?"} not found`;
+    $("apMeta").innerHTML = `It may not be deployed yet. <a href="/app#agents">See all agents</a>.`;
+    document.querySelectorAll(".stats, .ap-charts, .ap-grid, .ap-face, .ap-side").forEach((el) => (el.style.display = "none"));
+  }
+
+  function renderHero() {
+    const a = S.agent;
+    $("apEyebrow").textContent = `AGENT #${a.id}`;
+    $("apName").textContent = a.name;
+    const st = { Live: ["● LIVE", "accent"], Pending: ["○ SETTING UP", "muted"], Stopped: ["■ DAILY STOP", "rose"], Retired: ["RETIRED", "dim"] }[a.status] || [a.status, "muted"];
+    const paused = a.controls && a.controls.paused;
+    $("apChips").innerHTML = [
+      `<span class="ap-chip ${paused ? "muted" : st[1]}">${paused ? "‖ PAUSED" : st[0]}</span>`,
+      `<span class="ap-chip">${a.mode === "own" ? "OWN FUNDS" : "DAILY POOL"}</span>`,
+      `<span class="ap-chip">${esc((RISK[a.risk] || "").toUpperCase())}${a.caps ? ` · ${a.caps.maxLeverage}x MAX` : ""}</span>`,
+    ].join("");
+    const since = a.createdAt ? `live since ${new Date(a.createdAt * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })} · ${Math.max(0, Math.floor((Date.now() / 1000 - a.createdAt) / 86400))}d` : "";
+    $("apMeta").innerHTML = [
+      a.account ? `Hyperliquid account ${ext(`${HL_EXP}/address/${a.account}`, Echo.short(a.account))}` : "Hyperliquid account: setting up",
+      `deployed by ${ext(`${EXP}/address/${a.deployer}`, Echo.short(a.deployer))}`,
+      since,
+    ].filter(Boolean).join(" · ");
+    $("apOwner").innerHTML = mine()
+      ? `<b class="accent">This is your agent.</b> <span class="muted">Fund, withdraw, pause, change leaders and set payments in the control room below.</span>`
+      : `<span class="muted">Watching live. Only its deployer can change it${window.EchoWallet && EchoWallet.account ? "" : " (connect the deployer wallet to see controls)"}.</span>
+         <button type="button" class="btn ghost ap-share" id="apShare">Copy link</button>`;
+    const share = $("apShare");
+    if (share) share.onclick = () => navigator.clipboard && navigator.clipboard.writeText(location.href).then(() => (share.textContent = "Copied"));
+    const scored = (addr) => S.scored.find((l) => l.address === addr) || {};
+    const infoOf = (addr) => (a.leaderInfo || []).find((l) => l.address === addr) || {};
+    $("apLeaders").innerHTML = `<span class="steplabel">COPYING ${a.leaders.length} LEADER${a.leaders.length === 1 ? "" : "S"}</span>` +
+      a.leaders.map((addr) => {
+        const s = scored(addr.toLowerCase()), i = infoOf(addr.toLowerCase());
+        const bits = [s.roi30d != null ? `<span class="${cls(s.roi30d)}">${s.roi30d >= 0 ? "+" : ""}${Math.round(s.roi30d * 100)}% 30d</span>` : "",
+          s.score != null ? `score ${s.score}` : "", i.inactive ? `<span class="rose">idle</span>` : i.lastFillMs ? `traded ${ago(i.lastFillMs)}` : ""].filter(Boolean).join(" · ");
+        return `<div>${ext(`${HL_EXP}/address/${addr}`, Echo.short(addr))} <span class="muted">${bits}</span></div>`;
+      }).join("");
+  }
+
+  // ------------------------------------------------------------ Hyperliquid data
+  async function loadBook() {
+    if (!S.agent || !S.agent.account) return;
+    try {
+      const s = await info({ type: "clearinghouseState", user: S.agent.account });
+      S.book = {
+        av: Number(s.marginSummary.accountValue) || 0,
+        free: Number(s.withdrawable) || 0,
+        positions: (s.assetPositions || []).map((p) => p.position).filter((p) => Number(p.szi)).map((p) => ({
+          coin: p.coin, szi: Number(p.szi), value: Number(p.positionValue), entry: Number(p.entryPx), upnl: Number(p.unrealizedPnl),
+          roe: Number(p.returnOnEquity), liq: p.liquidationPx ? Number(p.liquidationPx) : null,
+          lev: p.leverage ? p.leverage.value : null, levType: p.leverage ? p.leverage.type : "",
+        })),
+      };
+      renderStats(); renderPositions(); drawPrice();
+    } catch (_) {}
+  }
+
+  async function loadFills() {
+    if (!S.agent || !S.agent.account) return;
+    try {
+      S.raw = await info({ type: "userFills", user: S.agent.account, aggregateByTime: true });
+      groupFills();
+    } catch (_) {}
+  }
+
+  function groupFills() {
+    const by = new Map();
+    for (const f of S.raw) {
+      const k = (f.oid != null ? f.oid : f.tid != null ? "t" + f.tid : f.hash + f.time) + ":" + f.coin;
+      const g = by.get(k) || { t: f.time, coin: f.coin, buy: f.side === "B", dir: f.dir, sz: 0, usd: 0, fee: 0, pnl: 0, hash: f.hash };
+      const sz = Number(f.sz), px = Number(f.px);
+      g.sz += sz; g.usd += sz * px; g.fee += Number(f.fee) || 0; g.pnl += Number(f.closedPnl) || 0;
+      g.t = Math.min(g.t, f.time);
+      by.set(k, g);
+    }
+    S.trades = [...by.values()].map((g) => ({ ...g, px: g.usd / g.sz, sz: Number(g.sz.toPrecision(6)) })).sort((x, y) => y.t - x.t);
+    renderStats(); renderActivity(); drawPrice();
+  }
+
+  async function loadPortfolio() {
+    if (!S.agent || !S.agent.account) return;
+    try {
+      const p = await info({ type: "portfolio", user: S.agent.account });
+      S.portfolio = Object.fromEntries(p);
+      renderStats(); drawEquity();
+    } catch (_) { eqChart.set({ points: [] }); }
+  }
+
+  async function loadFunding() {
+    try {
+      const rows = await Echo.api("/funding-plan");
+      S.funding = rows.filter((r) => r.agent_id === id);
+      renderActivity();
+    } catch (_) {}
+  }
+
+  function pickCoin() {
+    const coins = [];
+    (S.book ? S.book.positions : []).forEach((p) => coins.includes(p.coin) || coins.push(p.coin));
+    S.trades.forEach((t) => coins.includes(t.coin) || coins.push(t.coin));
+    ["BTC", "ETH", "HYPE"].forEach((c) => coins.length < 3 && !coins.includes(c) && coins.push(c));
+    S.coins = coins.slice(0, 6);
+    if (!S.coin || !S.coins.includes(S.coin)) S.coin = S.coins[0];
+    renderTabs();
+  }
+
+  async function loadCandles() {
+    const coin = S.coin, iv = S.iv;
+    pxChart.set({ candles: [], loading: true });
+    try {
+      const now = Date.now();
+      const rows = await info({ type: "candleSnapshot", req: { coin, interval: iv, startTime: now - IVS[iv] * 150, endTime: now } });
+      if (coin !== S.coin || iv !== S.iv) return;
+      S.candles = rows.map((k) => ({ t: k.t, o: +k.o, h: +k.h, l: +k.l, c: +k.c }));
+      drawPrice();
+      subscribeCandles();
+    } catch (_) { pxChart.set({ candles: [] }); }
+  }
+
+  // ------------------------------------------------------------ live (Hyperliquid websocket)
+  function connectWs() {
+    if (S.ws && S.ws.readyState <= 1) return;
+    const ws = (S.ws = new WebSocket(HL_WS));
+    S.sub = null;
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ method: "subscribe", subscription: { type: "userFills", user: S.agent.account } }));
+      subscribeCandles();
+    };
+    ws.onmessage = (m) => {
+      let msg;
+      try { msg = JSON.parse(m.data); } catch (_) { return; }
+      if (msg.channel === "candle" && msg.data) {
+        const k = msg.data;
+        if (k.s !== S.coin || k.i !== S.iv) return;
+        const c = { t: k.t, o: +k.o, h: +k.h, l: +k.l, c: +k.c };
+        const last = S.candles[S.candles.length - 1];
+        if (last && last.t === c.t) S.candles[S.candles.length - 1] = c;
+        else if (!last || c.t > last.t) { S.candles.push(c); if (S.candles.length > 400) S.candles.shift(); }
+        $("pxLive").textContent = `${S.coin} ${fmtPx(c.c)}`;
+        drawPrice();
+      } else if (msg.channel === "userFills" && msg.data && !msg.data.isSnapshot) {
+        const fresh = msg.data.fills || [];
+        if (!fresh.length) return;
+        const seen = new Set(S.raw.map((f) => f.tid));
+        S.raw = fresh.filter((f) => !seen.has(f.tid)).concat(S.raw);
+        S.hotUntil = Date.now() + 2500;
+        groupFills();
+        setTimeout(loadBook, 1200);
+        if (!S.coins.includes(fresh[0].coin)) { S.coin = fresh[0].coin; pickCoin(); loadCandles(); }
+      }
+    };
+    ws.onclose = () => setTimeout(connectWs, 3000);
+    ws.onerror = () => ws.close();
+  }
+  setInterval(() => { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify({ method: "ping" })); }, 30000);
+
+  function subscribeCandles() {
+    if (!S.ws || S.ws.readyState !== 1 || !S.coin) return;
+    const want = { type: "candle", coin: S.coin, interval: S.iv };
+    if (S.sub && S.sub.coin === want.coin && S.sub.interval === want.interval) return;
+    if (S.sub) S.ws.send(JSON.stringify({ method: "unsubscribe", subscription: S.sub }));
+    S.ws.send(JSON.stringify({ method: "subscribe", subscription: want }));
+    S.sub = want;
+  }
+
+  // ------------------------------------------------------------ render
+  function renderTabs() {
+    const tabs = (el, items, cur, attr) => {
+      $(el).innerHTML = items.map(([v, label]) => `<button type="button" aria-pressed="${v === cur}" data-${attr}="${esc(v)}">${esc(label)}</button>`).join("");
+    };
+    tabs("coinTabs", (S.coins || []).map((c) => [c, c]), S.coin, "coin");
+    tabs("ivTabs", Object.keys(IVS).map((k) => [k, k]), S.iv, "iv");
+    tabs("eqTabs", RANGES, S.range, "range");
+    tabs("eqKind", [["value", "VALUE"], ["pnl", "PNL"]], S.kind, "kind");
+    tabs("actTabs", [["all", "ALL"], ["trade", "TRADES"], ["funding", "FUNDING"], ["payment", "PAYMENTS"]], S.filter, "filter");
+  }
+
+  function drawPrice() {
+    if (!S.coin) return;
+    const pos = S.book && S.book.positions.find((p) => p.coin === S.coin);
+    const lines = [];
+    if (pos) {
+      lines.push({ px: pos.entry, label: `ENTRY ${pos.szi > 0 ? "LONG" : "SHORT"} ${fmtPx(pos.entry)}`, color: pos.szi > 0 ? "acc" : "rose" });
+      if (pos.liq) lines.push({ px: pos.liq, label: `LIQUIDATION ${fmtPx(pos.liq)}`, color: "rose" });
+    }
+    const markers = S.trades.filter((t) => t.coin === S.coin).map((t) => ({ t: t.t, px: t.px, buy: t.buy, sz: t.sz, usd: t.usd, dir: t.dir }));
+    pxChart.set({ coin: S.coin, candles: S.candles, intervalMs: IVS[S.iv], markers, lines });
+    const last = S.candles[S.candles.length - 1];
+    if (last) $("pxLive").textContent = `${S.coin} ${fmtPx(last.c)}`;
+  }
+
+  function drawEquity() {
+    const p = S.portfolio && S.portfolio[S.range];
+    if (!p) return eqChart.set({ points: [] });
+    let pts = (S.kind === "pnl" ? p.pnlHistory : p.accountValueHistory).map(([t, v]) => [Number(t), Number(v)]);
+    if (S.kind === "value" && S.book && pts.length) pts = pts.concat([[Date.now(), S.book.av]]);
+    eqChart.set({ points: pts, label: S.kind === "pnl" ? "pnl" : "equity", baseline: S.kind === "pnl" ? 0 : undefined });
+    $("eqLive").textContent = S.book ? money(S.book.av) : "";
+  }
+
+  function pnlOf(range) {
+    const p = S.portfolio && S.portfolio[range];
+    const h = p && p.pnlHistory;
+    return h && h.length ? Number(h[h.length - 1][1]) - Number(h[0][1]) : null;
+  }
+
+  function renderStats() {
+    const a = S.agent;
+    if (!a) return;
+    const eq = S.book ? S.book.av : a.equity;
+    $("stEq").textContent = eq != null ? money(eq) : "—";
+    $("stEqS").textContent = S.book ? `${money(S.book.free)} free · ${a.hwm_usd != null ? "peak " + money(a.hwm_usd) : a.mode === "own" ? "" : "funded by the daily pool"}` : " ";
+    const all = pnlOf("allTime"), day = pnlOf("day");
+    $("stAll").innerHTML = all == null ? "—" : `<span class="${cls(all)}">${signed(all)}</span>`;
+    $("stDay").innerHTML = day == null ? "—" : `<span class="${cls(day)}">${signed(day)}</span>`;
+    $("stDayS").textContent = day != null && eq ? `${day >= 0 ? "+" : "−"}${Math.abs((day / Math.max(eq - day, 1e-9)) * 100).toFixed(2)}% today` : " ";
+    const ps = S.book ? S.book.positions : [];
+    $("stPos").textContent = S.book ? ps.length : "—";
+    const up = ps.reduce((s, p) => s + p.upnl, 0), ntl = ps.reduce((s, p) => s + Math.abs(p.value), 0);
+    $("stPosS").innerHTML = ps.length ? `${money(ntl, 0)} open · <span class="${cls(up)}">${signed(up)}</span> unrealized` : "flat right now";
+    const m30 = S.trades.filter((t) => Date.now() - t.t < 30 * 86400e3);
+    $("stTr").textContent = S.book ? m30.length : "—";
+    $("stTrS").textContent = m30.length ? `${money(m30.reduce((s, t) => s + t.usd, 0), 0)} volume · ${money(m30.reduce((s, t) => s + t.fee, 0))} fees` : "no trades in 30 days";
+  }
+
+  // Hyperliquid sends returnOnEquity; if it's missing, work it out from the margin the position uses
+  const roeOf = (p) => (isFinite(p.roe) ? p.roe : p.lev ? p.upnl / (Math.abs(p.value) / p.lev) : null);
+
+  function renderPositions() {
+    const ps = S.book ? S.book.positions : [];
+    if (!ps.length) {
+      $("posTable").innerHTML = `<tbody><tr><td class="muted">No open positions. It's flat until one of its leaders trades.</td></tr></tbody>`;
+      return;
+    }
+    $("posTable").innerHTML = `<thead><tr><th>Position</th><th>Size</th><th>Value</th><th>Entry</th><th>Mark</th><th>PnL</th><th>Liq.</th><th>Lev.</th></tr></thead><tbody>` +
+      ps.map((p) => `<tr data-coin="${esc(p.coin)}" class="${p.coin === S.coin ? "on" : ""}" title="Show ${esc(p.coin)} on the chart">
+        <td><b class="${p.szi > 0 ? "accent" : "rose"}">${p.szi > 0 ? "LONG" : "SHORT"}</b> ${esc(p.coin)}</td>
+        <td>${Math.abs(p.szi)}</td><td>${money(Math.abs(p.value))}</td><td>${fmtPx(p.entry)}</td>
+        <td>${fmtPx(Math.abs(p.value / p.szi))}</td>
+        <td class="${cls(p.upnl)}">${signed(p.upnl)} ${roeOf(p) != null ? `<span class="muted">${(roeOf(p) * 100).toFixed(1)}%</span>` : ""}</td>
+        <td class="rose">${p.liq ? fmtPx(p.liq) : "—"}</td><td>${p.lev ? p.lev + "x" : "—"} <span class="muted">${esc(p.levType)}</span></td></tr>`).join("") + "</tbody>";
+  }
+
+  function activity() {
+    const rows = [];
+    S.trades.forEach((t) => rows.push({
+      t: t.t, kind: "trade",
+      ev: `<b class="${t.buy ? "accent" : "rose"}">${esc((t.dir || (t.buy ? "Buy" : "Sell")).toUpperCase())}</b> ${esc(t.coin)}`,
+      detail: `${t.sz} @ ${fmtPx(t.px)} · ${money(t.usd)}${t.pnl ? ` · <span class="${cls(t.pnl)}">${signed(t.pnl)}</span> realized` : ""} · fee ${money(t.fee, t.fee < 0.01 ? 4 : 2)}`,
+      tx: t.hash && !/^0x0+$/.test(t.hash) ? ext(`${HL_EXP}/tx/${t.hash}`, "tx") : "",
+    }));
+    S.funding.forEach((f) => rows.push({
+      t: f.epoch * 86400e3, kind: "funding",
+      ev: `<b class="accent">POOL SHARE</b>`,
+      detail: `${Echo.hype(f.amount_wei, 4)} HYPE from the daily $ECHO pool${f.status ? ` · <span class="muted">${esc(f.status)}</span>` : ""}`,
+      tx: f.tx ? ext(`${EXP}/tx/${hex(f.tx)}`, "tx") : "",
+    }));
+    ((S.agent && S.agent.payments && S.agent.payments.log) || []).forEach((p) => {
+      const host = String(p.origin || "").replace(/^https?:\/\//, "");
+      if (p.status === "bridged" || p.status === "bridging") {
+        rows.push({ t: p.time, kind: "payment", ev: `<b class="accent">TO BASE</b>`,
+          detail: `${money(p.usd)} float for Base APIs${p.detail ? ` · <span class="muted">${esc(p.detail)}</span>` : ""}`,
+          tx: p.payTo ? ext(`${BASESCAN}/address/${p.payTo}#tokentxns`, "wallet") : "" });
+      } else {
+        const ok = p.status === "paid";
+        rows.push({ t: p.time, kind: "payment", ev: `<b class="${ok ? "accent" : p.status === "refused" ? "muted" : "rose"}">${esc(p.status.toUpperCase())}</b> ${esc(host)}`,
+          detail: `$${p.usd} USDC${p.detail ? ` · <span class="muted">${esc(p.detail)}</span>` : ""}`,
+          tx: p.tx ? ext(`${BASESCAN}/tx/${p.tx}`, "tx") : "" });
+      }
+    });
+    return rows.sort((x, y) => y.t - x.t);
+  }
+
+  function renderActivity() {
+    const all = activity();
+    const rows = all.filter((r) => S.filter === "all" || r.kind === S.filter);
+    $("actMore").hidden = rows.length <= S.limit;
+    if (!rows.length) {
+      $("actTable").innerHTML = `<tbody><tr><td class="muted">${S.agent ? "Nothing here yet." : "Loading…"}</td></tr></tbody>`;
+      return;
+    }
+    $("actTable").innerHTML = "<tbody>" + rows.slice(0, S.limit).map((r) => `<tr class="k-${r.kind}">
+      <td class="muted" title="${esc(when(r.t))}">${esc(ago(r.t))}</td><td>${r.ev}</td><td>${r.detail}</td><td class="ap-tx">${r.tx}</td></tr>`).join("") + "</tbody>";
+  }
+
+  // ------------------------------------------------------------ interactions
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-coin],button[data-iv],button[data-range],button[data-kind],button[data-filter],tr[data-coin]");
+    if (!b) return;
+    if (b.dataset.coin && b.dataset.coin !== S.coin) { S.coin = b.dataset.coin; if (!S.coins.includes(S.coin)) S.coins.unshift(S.coin); renderTabs(); renderPositions(); loadCandles(); }
+    else if (b.dataset.iv && b.dataset.iv !== S.iv) { S.iv = b.dataset.iv; renderTabs(); loadCandles(); }
+    else if (b.dataset.range) { S.range = b.dataset.range; renderTabs(); drawEquity(); }
+    else if (b.dataset.kind) { S.kind = b.dataset.kind; renderTabs(); drawEquity(); }
+    else if (b.dataset.filter) { S.filter = b.dataset.filter; S.limit = 25; renderTabs(); renderActivity(); }
+  });
+  $("actMore").addEventListener("click", () => { S.limit += 50; renderActivity(); });
+
+  // the face lights up when it trades
+  document.addEventListener("echo:tick", () => {
+    if (!S.agent) return;
+    const hot = Date.now() < S.hotUntil;
+    $("apFace").textContent = Echo.avatar(S.agent.id, hot);
+    $("apFace").classList.toggle("hot", hot);
+  });
+  Echo.onFeed((ev, live) => { if (live && ev.agentId === id) { S.hotUntil = Date.now() + 2500; if (ev.type === "paid") setTimeout(loadAgent, 800); } });
+
+  // ------------------------------------------------------------ wallet (same flow as the app page)
+  async function connect() {
+    try { await EchoWallet.connect(); } catch (e) { alert((e && e.message) || "Couldn't connect."); }
+  }
+  $("connect").addEventListener("click", connect);
+  document.addEventListener("echo:wallet", () => {
+    $("connect").textContent = EchoWallet.account ? Echo.short(EchoWallet.account) : "Connect wallet";
+    if (S.agent) renderHero();
+  });
+  // used by the card's "Use my own funds" button
+  window.EchoSetMode = async function (agentId, mode) {
+    const time = Date.now();
+    const label = mode === "own" ? "my own funds" : "the daily pool (fees)";
+    const signature = await EchoWallet.signText(`Echo Labs: fund agent #${agentId} with ${label}\n\nTime: ${time}`);
+    const r = await fetch((Echo.cfg.keeperUrl || "").replace(/\/$/, "") + "/agents/mode", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ agentId, mode, time, signature }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) throw new Error(j.error || "The keeper didn't accept the funding choice");
+  };
+  window.EchoApp = { reloadAgents: () => loadAgent() };
+
+  // ------------------------------------------------------------ boot
+  if (!id) return notFound();
+  renderTabs();
+  pxChart.set({ candles: [], loading: true });
+  eqChart.set({ points: [], loading: true });
+  Echo.startFeed();
+  Echo.loadStatus();
+  Echo.api("/leaders").then((l) => { S.scored = l || []; if (S.agent) renderHero(); }).catch(() => {});
+  loadAgent();
+  loadFunding();
+  setInterval(loadAgent, 30000);
+  setInterval(loadBook, 5000);
+  setInterval(loadFills, 60000);
+  setInterval(loadPortfolio, 60000);
+  setInterval(loadFunding, 120000);
+  setInterval(() => { if (S.agent) renderActivity(); }, 30000);
+  if (window.ethereum) {
+    window.ethereum.request({ method: "eth_accounts" }).then((a) => {
+      if (a && a[0]) { EchoWallet.account = a[0]; document.dispatchEvent(new CustomEvent("echo:wallet")); }
+    }).catch(() => {});
+  }
+})();

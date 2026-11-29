@@ -10,6 +10,7 @@ Env:
 
 import json
 import os
+import re
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
@@ -25,6 +26,7 @@ CONFIG = {
 CONFIG_JS = ("window.ECHO_CONFIG = " + json.dumps(CONFIG) + ";\n").encode()
 
 ROUTES = {"/app": "/app.html", "/app/": "/app.html", "/docs": "/docs.html", "/docs/": "/docs.html"}
+AGENT_PAGE = re.compile(r"^/agent/\d{1,9}/?$")  # /agent/4 -> agent.html (the page reads the id from the URL)
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -46,6 +48,8 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if path in ROUTES:
             self.path = ROUTES[path]
+        elif AGENT_PAGE.match(path):
+            self.path = "/agent.html"
         return super().do_GET()
 
     def end_headers(self):

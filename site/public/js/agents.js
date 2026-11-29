@@ -11,6 +11,7 @@
   const TRACK = 22;
   const RISK = ["Conservative", "Balanced", "Degen"];
   const SPIN = ["|", "/", "-", "\\"];
+  const ON_PAGE = /^\/agent\/\d+/.test(location.pathname); // already on the agent's own page
 
   const S = { agents: new Map(), leaders: new Map(), ws: null, wsLeaders: new Set(), mids: {} };
   const esc = (s) => Echo.esc(String(s));
@@ -159,7 +160,7 @@
     const risk = RISK[a.risk] || "";
     return `<article class="acard" id="acard-${a.id}">
       <header>
-        <b>#${a.id} ${esc(a.name)} <span class="amode" data-k="mode"></span></b>
+        <b>#${a.id} ${esc(a.name)} <span class="amode" data-k="mode"></span>${ON_PAGE ? "" : `<a class="aopen" href="/agent/${a.id}">OPEN ↗</a>`}</b>
         <span class="astatus" data-k="status"></span>
       </header>
       <div class="abody">
@@ -567,7 +568,7 @@
         <button type="button" class="btn ghost" data-act="pay-fetch" data-id="${a.id}">Fetch</button>
       </div>
       <pre class="apay-out" data-k="pout" hidden></pre>
-      ${log.length ? `<div class="apay-log">${log.map((l) => `<span><b class="${l.status === "paid" || l.status === "bridged" ? "accent" : l.status === "refused" || l.status === "bridging" ? "muted" : "rose"}">${esc(l.status === "bridged" || l.status === "bridging" ? "TO BASE" : l.status.toUpperCase())}</b> $${l.usd} · ${esc(l.origin === "base" ? "float" : host(l.origin))}${l.detail ? ` <span class="muted">${esc(l.detail)}</span>` : ""}<i>${ago(l.time)}</i></span>`).join("")}</div>` : ""}
+      ${log.length ? `<div class="apay-log">${log.map((l) => `<span><b class="${l.status === "paid" || l.status === "bridged" ? "accent" : l.status === "refused" || l.status === "bridging" ? "muted" : "rose"}">${esc(l.status === "bridged" || l.status === "bridging" ? "TO BASE" : l.status.toUpperCase())}</b> $${l.usd} · ${esc(l.origin === "base" ? "float" : host(l.origin))}${l.detail ? ` <span class="muted">${esc(l.detail)}</span>` : ""}${l.tx ? ` <a href="https://basescan.org/tx/${esc(l.tx)}" target="_blank" rel="noopener">tx ↗</a>` : ""}<i>${ago(l.time)}</i></span>`).join("")}</div>` : ""}
       <ul>
         <li>Paid in USDC with x402, gasless, and it can't be reversed. Services on Hyperliquid are paid directly; services on Base are paid from a small float: the agent moves $3 from its Hyperliquid balance to its own Base address when it runs low.</li>
         <li>Only approved services, each locked to the address it gets paid to; 3 failed paid calls suspend a service.</li>

@@ -195,6 +195,10 @@ class Payments:
         self.db = db
         for stmt in SCHEMA:
             self.db.x(stmt)
+        try:  # added later: the settlement tx a service reports back (PAYMENT-RESPONSE)
+            self.db.x("ALTER TABLE agent_payments ADD COLUMN tx TEXT")
+        except Exception:  # noqa: BLE001 - already there
+            pass
 
     def policy(self, agent_id: int) -> dict:
         rows = self.db.q("SELECT policy FROM agent_payment_policy WHERE agent_id=?", (agent_id,))
@@ -260,13 +264,15 @@ class Payments:
                   (agent_id, int(time.time()), url[:500], origin, amount, pay_to, status, detail[:500]))
         return int(self.db.q("SELECT MAX(id) AS i FROM agent_payments WHERE agent_id=?", (agent_id,))[0]["i"])
 
-    def update(self, payment_id: int, status: str, detail: str = "") -> None:
-        self.db.x("UPDATE agent_payments SET status=?, detail=? WHERE id=?", (status, detail[:500], payment_id))
+    def update(self, payment_id: int, status: str, detail: str = "", tx: str = "") -> None:
+        self.db.x("UPDATE agent_payments SET status=?, detail=?, tx=COALESCE(NULLIF(?, ''), tx) WHERE id=?",
+                  (status, detail[:500], tx[:100], payment_id))
 
-    def log(self, agent_id: int, n: int = 8) -> list[dict]:
+    def log(self, agent_id: int, n: int = 12) -> list[dict]:
         rows = self.db.q("SELECT * FROM agent_payments WHERE agent_id=? ORDER BY id DESC LIMIT ?", (agent_id, n))
         return [{"time": r["created"] * 1000, "origin": r["origin"], "url": r["url"], "usd": r["amount_usd"],
-                 "status": r["status"], "detail": r["detail"]} for r in rows]
+                 "status": r["status"], "detail": r["detail"], "payTo": r["pay_to"],
+                 "tx": r["tx"] if "tx" in r.keys() else None} for r in rows]
 
     # browser sessions for "Ask your agent"
     def add_session(self, agent_id: int, expires_ms: int, signature: str) -> None:

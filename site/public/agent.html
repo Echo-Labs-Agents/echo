@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Echo Labs — agent</title>
+<meta name="description" content="A live Echo Labs agent: what it's trading, its equity, every fill and payment with links to the transaction.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/echo.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Crect width='30' height='30' fill='%230b0c0b'/%3E%3Ccircle cx='15' cy='15' r='3.5' fill='%238ff0d4'/%3E%3Ccircle cx='15' cy='15' r='8' fill='none' stroke='%238ff0d4' stroke-width='1.5' opacity='.6'/%3E%3Ccircle cx='15' cy='15' r='13' fill='none' stroke='%238ff0d4' stroke-width='1.5' opacity='.3'/%3E%3C/svg%3E">
+<script src="/config.js"></script>
+</head>
+<body class="agentpage">
+
+<header class="top">
+  <div class="wrap row" style="max-width:none">
+    <a class="logo" href="/">
+      <svg width="26" height="26" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="3.5" fill="#8ff0d4"/><circle cx="15" cy="15" r="8" fill="none" stroke="#8ff0d4" stroke-width="1.5" opacity=".6"/><circle cx="15" cy="15" r="13" fill="none" stroke="#8ff0d4" stroke-width="1.5" opacity=".3"/></svg>
+      <span style="font-size:26px">Echo Labs</span>
+    </a>
+    <nav class="nav"><a href="/app#agents">← All agents</a><a href="/#floor">The floor</a><a href="/docs">Docs</a></nav>
+    <button class="btn ghost" id="connect" type="button">Connect wallet</button>
+  </div>
+</header>
+
+<main class="ap">
+  <section class="ap-hero">
+    <pre class="ap-face" id="apFace" aria-hidden="true"></pre>
+    <div class="ap-id">
+      <span class="eyebrow" id="apEyebrow">AGENT</span>
+      <h1 id="apName">Loading…</h1>
+      <div class="ap-chips" id="apChips"></div>
+      <div class="ap-meta" id="apMeta"></div>
+    </div>
+    <div class="ap-side">
+      <div class="ap-owner" id="apOwner"></div>
+      <div class="ap-leaders" id="apLeaders"></div>
+    </div>
+  </section>
+
+  <div class="stats" id="apStats">
+    <div class="stat"><span class="k">EQUITY</span><span class="v" id="stEq">—</span><span class="s" id="stEqS">&nbsp;</span></div>
+    <div class="stat"><span class="k">PNL · ALL TIME</span><span class="v" id="stAll">—</span><span class="s" id="stAllS">trading only, deposits excluded</span></div>
+    <div class="stat"><span class="k">PNL · 24H</span><span class="v" id="stDay">—</span><span class="s" id="stDayS">&nbsp;</span></div>
+    <div class="stat"><span class="k">OPEN POSITIONS</span><span class="v" id="stPos">—</span><span class="s" id="stPosS">&nbsp;</span></div>
+    <div class="stat"><span class="k">TRADES · 30D</span><span class="v" id="stTr">—</span><span class="s" id="stTrS">&nbsp;</span></div>
+  </div>
+
+  <section class="ap-charts">
+    <div class="ap-panel">
+      <div class="ap-ph">
+        <span class="steplabel">PRICE <span class="muted" id="pxLive"></span></span>
+        <div class="ap-tabs" id="coinTabs" role="group" aria-label="Coin"></div>
+        <div class="ap-tabs" id="ivTabs" role="group" aria-label="Interval"></div>
+      </div>
+      <div class="ap-chart" id="pxChart"></div>
+      <div class="ap-legend"><span class="accent">▲ agent bought</span><span class="rose">▼ agent sold</span><span class="muted">- - entry · liquidation</span></div>
+    </div>
+    <div class="ap-panel">
+      <div class="ap-ph">
+        <span class="steplabel">EQUITY <span class="muted" id="eqLive"></span></span>
+        <div class="ap-tabs" id="eqTabs" role="group" aria-label="Range"></div>
+        <div class="ap-tabs" id="eqKind" role="group" aria-label="Series"></div>
+      </div>
+      <div class="ap-chart" id="eqChart"></div>
+      <div class="ap-legend"><span class="muted">account value from Hyperliquid · dashed line = start of range</span></div>
+    </div>
+  </section>
+
+  <section class="ap-grid">
+    <div class="ap-col">
+      <h2>Control room</h2>
+      <p class="muted ap-note" id="ctlNote">Live: wires light up when its leaders trade, the face lights up when it echoes.</p>
+      <div class="agentgrid ap-card" id="agentCard"><div class="empty">Loading…</div></div>
+    </div>
+    <div class="ap-col">
+      <div class="ap-block">
+        <h2>Positions</h2>
+        <div class="ap-tablewrap"><table class="ap-table" id="posTable"><tbody><tr><td class="muted">Loading…</td></tr></tbody></table></div>
+      </div>
+      <div class="ap-block">
+        <div class="ap-bh">
+          <h2>Activity</h2>
+          <div class="ap-tabs" id="actTabs" role="group" aria-label="Filter"></div>
+        </div>
+        <div class="ap-tablewrap"><table class="ap-table" id="actTable"><tbody><tr><td class="muted">Loading…</td></tr></tbody></table></div>
+        <button type="button" class="btn ghost" id="actMore" hidden>Show more</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap row" style="max-width:none">
+    <span>ECHO LABS · <a href="/app">app</a> · <a href="/docs">docs</a></span>
+    <span>Not financial advice. Perps are risky, and an agent can lose its whole balance.</span>
+  </div>
+</footer>
+
+<script src="/js/common.js"></script>
+<script src="/js/wallet.js"></script>
+<script src="/js/chart.js"></script>
+<script src="/js/agents.js"></script>
+<script src="/js/agent.js"></script>
+</body>
+</html>

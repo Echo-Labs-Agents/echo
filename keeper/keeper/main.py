@@ -119,7 +119,7 @@ def main() -> None:
         for a in copier.agents.values():
             st = db.agent(a.id)
             out.append({
-                "id": a.id, "name": a.name, "status": a.status, "deployer": a.deployer.lower(), "leaders": a.leaders, "account": a.vault,
+                "id": a.id, "name": a.name, "status": a.status, "deployer": a.deployer.lower(), "leaders": a.leaders, "account": a.vault, "createdAt": a.created_at,
                 "equity": copier.equity.get(a.id), "hwm_usd": st["hwm_usd"] if st else None,
                 "hasKey": hl.has_key(a.vault),
                 "risk": a.risk,

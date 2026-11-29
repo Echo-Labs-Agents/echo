@@ -101,3 +101,13 @@ def test_store_budget_suspension_sessions(tmp_path):
     assert pay.has_session(7, "0xsig") and not pay.has_session(7, "0xother") and not pay.has_session(8, "0xsig")
     pub = pay.public(7, equity=4.0)
     assert pub["dailyEffectiveUsd"] == 0.2 and pub["spentTodayUsd"] == 0.1 and len(pub["log"]) == 3
+
+
+def test_log_keeps_settlement_tx(tmp_path):
+    p = Payments(DB(str(tmp_path / "t.db")))
+    Payments(p.db)  # re-opening must not fail on the added column
+    pid = p.record(4, "https://x.example/a", "https://x.example", 0.005, "0x" + "1" * 40, "pending", "Base")
+    p.update(pid, "paid", "Base", "0x" + "cd" * 32)
+    p.update(pid, "paid", "Base")  # a later update without a tx keeps it
+    row = p.log(4)[0]
+    assert row["status"] == "paid" and row["tx"] == "0x" + "cd" * 32 and row["payTo"] == "0x" + "1" * 40
