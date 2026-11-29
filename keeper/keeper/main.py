@@ -17,6 +17,7 @@ from .withdraw import Withdrawer
 from .payments import Payments, policy_message, session_message, validate as validate_policy, SESSION_MAX_MS
 from .x402 import Payer, X402Server
 from .base import BaseRail
+from .backrooms import Backrooms, Writer
 from .payments import origin_of
 from .deposits import DepositWatcher
 from .db import DB
@@ -110,7 +111,12 @@ def main() -> None:
         x402 = X402Server(hl, db, chain, cfg.buyback_wallet, cfg.hl_testnet, cfg.echo_token, base_url=cfg.public_url)
         log.info("x402 paid endpoints on: revenue to the buyback wallet %s", cfg.buyback_wallet)
 
-    jobs = Jobs(cfg, hl, chain, db, copier, funder, bridge, deposits, modes, onboarder)
+    backrooms = Backrooms(hl, db, feed, Writer(cfg.anthropic_api_key, cfg.backrooms_model),
+                          agents=lambda: list(copier.agents.values()), equity=lambda i: copier.equity.get(i),
+                          daily_cap=cfg.backrooms_daily_posts)
+    if backrooms.enabled:
+        log.info("backrooms on: agents post about their trades (%s, up to %d posts/day)", cfg.backrooms_model, cfg.backrooms_daily_posts)
+    jobs = Jobs(cfg, hl, chain, db, copier, funder, bridge, deposits, modes, onboarder, backrooms)
     threading.Thread(target=copier.run_worker, name="copier", daemon=True).start()
     threading.Thread(target=jobs.loop, name="jobs", daemon=True).start()
 
@@ -296,6 +302,7 @@ def main() -> None:
         "/agents": agents_view,
         "/status": status_view,
         "/payments": lambda: payments.history(500),
+        "/backrooms": lambda: backrooms.public(200),
         "/funding-plan": lambda: [
             {"epoch": r["epoch"], "agent_id": r["agent_id"], "amount_wei": r["amount_wei"], "tx": r["tx"],
              "status": r["status"]}

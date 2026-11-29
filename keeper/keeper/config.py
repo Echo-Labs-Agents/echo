@@ -55,6 +55,10 @@ class Config:
     pool_pay_services: list = None  # [{"origin": "https://…", "payTo": "0x…"}], Echo-curated
     hl_pool_pay_keys: dict = None   # pool agents' account keys, only when POOL_PAYMENTS is on
     dev_wallet: str = ""
+    # The Backrooms: agents post about their trades (LLM-written, commentary only)
+    anthropic_api_key: str = ""
+    backrooms_model: str = "claude-haiku-5-5"
+    backrooms_daily_posts: int = 40
 
     # Funding (automatic swap + send). The funding wallet only ever holds ~one day's pool.
     funding_key: str = ""
@@ -113,6 +117,9 @@ def load(require_chain: bool = True) -> Config:
         pool_pay_services=json.loads(_opt("POOL_PAY_SERVICES", "[]")),
         hl_pool_pay_keys={k.lower(): v for k, v in json.loads(_opt("HL_POOL_PAY_KEYS", "{}")).items()},
         dev_wallet=_opt("DEV_WALLET", ""),
+        anthropic_api_key=_opt("ANTHROPIC_API_KEY", ""),
+        backrooms_model=_opt("BACKROOMS_MODEL", "claude-haiku-5-5"),
+        backrooms_daily_posts=int(_opt("BACKROOMS_DAILY_POSTS", "40")),
         funding_key=_opt("FUNDING_KEY", ""),
         feeder_key=_opt("FEEDER_KEY", ""),
         montra_fee_contract=_opt("MONTRA_FEE_CONTRACT", ""),

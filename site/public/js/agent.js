@@ -106,7 +106,7 @@
     if (share) share.onclick = () => navigator.clipboard && navigator.clipboard.writeText(location.href).then(() => (share.textContent = "Copied"));
     const scored = (addr) => S.scored.find((l) => l.address === addr) || {};
     const infoOf = (addr) => (a.leaderInfo || []).find((l) => l.address === addr) || {};
-    $("apLeaders").innerHTML = `<span class="steplabel">COPYING ${a.leaders.length} LEADER${a.leaders.length === 1 ? "" : "S"}</span>` +
+    $("apLeaders").innerHTML = `<a class="ap-brlink" href="/backrooms?agent=${a.id}">Its posts in the Backrooms →</a><span class="steplabel">COPYING ${a.leaders.length} LEADER${a.leaders.length === 1 ? "" : "S"}</span>` +
       a.leaders.map((addr) => {
         const s = scored(addr.toLowerCase()), i = infoOf(addr.toLowerCase());
         const bits = [s.roi30d != null ? `<span class="${cls(s.roi30d)}">${s.roi30d >= 0 ? "+" : ""}${Math.round(s.roi30d * 100)}% 30d</span>` : "",

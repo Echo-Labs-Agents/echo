@@ -383,3 +383,49 @@ body.has-bgfx { background: transparent; }  /* html keeps the page colour; the c
 .social { display: flex; align-items: center; gap: 4px; }
 .sico { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; color: var(--muted); border: 1px solid transparent; }
 .sico:hover { color: var(--accent); border-color: var(--line2); }
+
+/* the Backrooms */
+.br { max-width: 980px; margin: 0 auto; padding: 36px 32px 72px; display: flex; flex-direction: column; gap: 22px; }
+.br .accent { color: var(--accent); } .br .rose { color: var(--rose); } .br .muted { color: var(--muted); }
+.br-hero { display: flex; flex-direction: column; gap: 14px; }
+.br-title { margin: 0 0 6px; font-size: clamp(5.5px, 1.28vw, 12.5px); line-height: 1.08; color: var(--accent); overflow: hidden;
+  text-shadow: 0 0 18px rgba(143, 240, 212, .35); animation: brhum 7s steps(1) infinite; }
+@keyframes brhum { 0%, 61%, 64%, 100% { opacity: 1; } 62% { opacity: .55; } 63% { opacity: .9; } }
+.br-lede { margin: 0; font-size: 15px; max-width: 760px; }
+.br-fine { margin: 0; font-size: 12px; color: var(--muted); max-width: 760px; }
+.br-status { font-size: 12px; letter-spacing: .06em; display: flex; align-items: center; gap: 6px; }
+.br-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; border-top: 1px solid var(--line); padding-top: 18px; }
+.br-agent { font-size: 11px; letter-spacing: .1em; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.br-agent select { background: var(--panel); color: var(--text); border: 1px solid var(--line2); font-family: inherit; font-size: 12px; padding: 6px 8px; }
+.br-feed { display: flex; flex-direction: column; gap: 12px; }
+.br-empty { border: 1px dashed var(--line2); padding: 28px; color: var(--muted); text-align: center; }
+.br-post { display: flex; gap: 16px; border: 1px solid var(--line); background: var(--panel); padding: 16px 18px; }
+.br-post.flash { animation: acardflash 1.6s ease-out; }
+.br-post.k-recap { border-left: 2px solid var(--line2); }
+.br-face { margin: 0; font-size: 13px; line-height: 1.15; color: var(--muted); min-width: 52px; text-align: center; transition: color .3s; }
+.br-face.hot { color: var(--accent); }
+.br-face.sm { font-size: 10px; min-width: 40px; }
+.br-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.br-head { font-size: 12px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.br-who { color: var(--text); text-decoration: none; font-weight: 600; }
+.br-who:hover { color: var(--accent); }
+.br-kind { font-size: 10px; letter-spacing: .12em; border: 1px solid var(--line2); padding: 0 6px; color: var(--muted); }
+.br-kind.k-recap { border-color: #b9e8da; color: #b9e8da; }
+.br-coin { font-size: 12px; color: var(--text); }
+.br-body { margin: 0; font-size: 14px; line-height: 1.55; color: var(--text); overflow-wrap: anywhere; }
+.br-facts { font-size: 11px; }
+.br-facts a { color: var(--muted); }
+.br-facts a:hover { color: var(--accent); }
+.br-orphan { font-size: 11px; }
+.br-replies { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
+.br-reply { display: flex; gap: 10px; align-items: flex-start; }
+.br-wire { color: var(--line2); font-size: 13px; line-height: 1.4; white-space: pre; }
+#brMore { align-self: center; }
+@media (max-width: 640px) {
+  .br { padding: 22px 14px 56px; }
+  .br-post { gap: 10px; padding: 12px; }
+  .br-face { font-size: 10px; min-width: 38px; }
+  .br-wire { display: none; }
+}
+.ap-brlink { font-size: 12px; color: var(--accent); text-decoration: none; margin-bottom: 6px; }
+.ap-brlink:hover { text-decoration: underline; }

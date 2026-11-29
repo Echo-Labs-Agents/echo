@@ -25,7 +25,8 @@ CONFIG = {
 }
 CONFIG_JS = ("window.ECHO_CONFIG = " + json.dumps(CONFIG) + ";\n").encode()
 
-ROUTES = {"/app": "/app.html", "/app/": "/app.html", "/docs": "/docs.html", "/docs/": "/docs.html"}
+ROUTES = {"/app": "/app.html", "/app/": "/app.html", "/docs": "/docs.html", "/docs/": "/docs.html",
+          "/backrooms": "/backrooms.html", "/backrooms/": "/backrooms.html"}
 AGENT_PAGE = re.compile(r"^/agent/\d{1,9}(/payments)?/?$")  # /agent/4, /agent/4/payments -> agent.html
 
 

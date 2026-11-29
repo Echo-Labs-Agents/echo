@@ -21,13 +21,14 @@ log = logging.getLogger("jobs")
 
 class Jobs:
     def __init__(self, cfg: Config, hl: HL, chain: Chain, db: DB, copier: Copier, funder: Funder | None,
-                 bridge=None, deposits=None, modes=None, onboarder=None):
+                 bridge=None, deposits=None, modes=None, onboarder=None, backrooms=None):
         self.cfg, self.hl, self.chain, self.db, self.copier = cfg, hl, chain, db, copier
         self.funder = funder
         self.bridge = bridge
         self.deposits = deposits
         self.modes = modes
         self.onboarder = onboarder
+        self.backrooms = backrooms
         self._last: dict[str, float] = {}
         self._distributed_day: str | None = None
         self._reset_day: str | None = None
@@ -75,6 +76,8 @@ class Jobs:
                 self._run("route", self.chain.route_fees)
                 if self.cfg.feeder_key:
                     self._run("forward", lambda: self.chain.forward_fees(self.cfg.feeder_key))
+            if self.backrooms and self.backrooms.enabled and self._due("backrooms", 120):
+                self._run("backrooms", self.backrooms.scan)
             self._run("daily", self.maybe_daily)
             time.sleep(5)
 
