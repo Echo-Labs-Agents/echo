@@ -556,6 +556,7 @@
       <span class="muted">This agent runs on the daily pool, so it can only pay services Echo has approved.</span>` : `
       <label>Approved services (up to 3)</label>
       <div class="aldr-chips">${d.services.length ? d.services.map(svc).join("") : '<span class="muted">None yet. The agent can only pay services you approve.</span>'}</div>`}
+      ${!curated ? recommended(a, d) : ""}
       ${!curated && d.services.length < 3 ? `<div class="afund-row">
         <input id="papr-${a.id}" type="text" placeholder="https://… an x402 URL to approve" spellcheck="false" autocomplete="off" value="${pr && pr.url ? esc(pr.url) : ""}">
         <button type="button" class="btn ghost" data-act="pay-probe" data-id="${a.id}">Check</button>
@@ -584,6 +585,32 @@
       </ul>
       <div class="afund-msg" data-k="fmsg" role="status"></div>
     </div>`;
+  }
+
+  // Recommended services (js/x402catalog.js): a starting point, checked live before anything is approved
+  function catalog() {
+    const k = KEEPER();
+    return (window.ECHO_X402_CATALOG || []).map((c) => ({ ...c, url: c.url.replace("{keeper}", k) }))
+      .filter((c) => /^https:\/\//.test(c.url));
+  }
+  function recommended(a, d) {
+    const list = catalog();
+    if (!list.length) return "";
+    const full = d.services.length >= 3;
+    const originOf = (u) => { try { return new URL(u).origin; } catch (_) { return ""; } };
+    return `<label>Recommended for trading agents <i>pay per call · no API keys or subscriptions</i></label>
+      <div class="apay-cat">${list.map((c, i) => {
+        const on = d.services.some((x) => x.origin === originOf(c.url));
+        return `<div class="apay-svc${on ? " on" : ""}">
+          <div class="apay-svc-h"><b>${esc(c.name)}</b><span class="apay-tag">${esc(c.cat)}</span></div>
+          <span class="muted">${esc(c.what)}</span>
+          <div class="apay-svc-f"><span>${esc(c.price)} <span class="muted">· ${esc(c.rail)}</span></span>
+            ${on ? `<button type="button" class="btn ghost" data-act="pay-try" data-i="${i}" data-id="${a.id}">✓ Approved · try it</button>`
+              : `<button type="button" class="btn ghost" data-act="pay-rec" data-i="${i}" data-id="${a.id}" ${full ? "disabled title=\"Up to 3 services during the beta\"" : ""}>Check price</button>`}
+          </div>
+        </div>`;
+      }).join("")}</div>
+      <span class="muted">Third-party services, listed as a starting point: Echo doesn't run them or vouch for their data. Check asks the service itself for its live price and pay-to address; nothing is approved until you approve it and sign.</span>`;
   }
 
   async function probeService(a, btn) {
@@ -781,6 +808,17 @@
       renderFund(a);
     } else if (act === "pay-probe") {
       probeService(a, b);
+    } else if (act === "pay-rec" || act === "pay-try") {
+      const c = catalog()[Number(b.dataset.i)];
+      if (!c) return;
+      if (act === "pay-rec") {
+        readPayForm(a);
+        const inp = document.getElementById("papr-" + a.id);
+        if (inp) { inp.value = c.url; probeService(a, b); }
+      } else {
+        const inp = document.getElementById("pask-" + a.id);
+        if (inp) { inp.value = c.url; inp.focus(); inp.scrollIntoView({ block: "center", behavior: "smooth" }); }
+      }
     } else if (act === "pay-approve") {
       readPayForm(a); payDraft(a).services.push(a.probe.service); a.probe = null; renderFund(a);
       { const m = document.querySelector(`#acard-${a.id} [data-k="fmsg"]`);

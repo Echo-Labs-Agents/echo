@@ -505,3 +505,14 @@ body.has-bgfx { background: transparent; }  /* html keeps the page colour; the c
 }
 .dmodal .rose { color: var(--rose); } .dmodal .accent { color: var(--accent); }
 .dmodal-ctas .btn.ghost { padding: 14px 20px; align-self: stretch; }
+
+/* payments: recommended x402 services */
+.apay-cat { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; }
+.apay-svc { border: 1px solid var(--line); background: #111311; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; line-height: 1.45; }
+.apay-svc.on { border-color: rgba(143, 240, 212, .45); }
+.apay-svc-h { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.apay-svc-h b { font-size: 13px; }
+.apay-tag { font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--accent); white-space: nowrap; }
+.apay-svc-f { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: auto; }
+.apay-svc-f .btn { min-height: 34px; padding: 6px 10px; font-size: 12px; }
+.apay-svc-f .btn[disabled] { opacity: .45; cursor: not-allowed; }
