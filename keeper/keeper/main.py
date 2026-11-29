@@ -127,6 +127,9 @@ def main() -> None:
             out.append({
                 "id": a.id, "name": a.name, "status": a.status, "deployer": a.deployer.lower(), "leaders": a.leaders, "account": a.vault, "createdAt": a.created_at,
                 "equity": copier.equity.get(a.id), "hwm_usd": st["hwm_usd"] if st else None,
+                # pool payouts received: shown on the site next to trading PnL, never counted as profit
+                "poolFunding": ({"usd": st["pool_usd"] or 0, "count": st["pool_count"] or 0, "lastMs": st["pool_last_ms"] or 0}
+                                if st and "pool_usd" in st.keys() else None),
                 "hasKey": hl.has_key(a.vault),
                 "risk": a.risk,
                 "caps": {"maxLeverage": a.caps.max_leverage, "maxPositionBps": a.caps.max_position_bps,

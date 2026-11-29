@@ -171,6 +171,7 @@
           <div><span class="k">ACCOUNT</span><span class="v">${a.account ? `<a href="https://app.hyperliquid.xyz/explorer/address/${a.account}" target="_blank" rel="noopener">${esc(Echo.short(a.account))}</a>` : "—"}</span></div>
         </div>
       </div>
+      <div class="apool" data-k="pool"></div>
       <pre class="awires" data-k="wires"></pre>
       <div class="aline" data-k="line"></div>
       <div class="actl-sum" data-k="ctl"></div>
@@ -213,6 +214,10 @@
         q("fills").innerHTML = a.fills.length
           ? a.fills.slice(0, 3).map((f) => `<span><b class="${f.side === "SHORT" ? "rose" : f.side === "CLOSE" ? "" : "accent"}">${esc(f.side)}</b> ${esc(f.coin)} ${money(Number(f.notional) || 0)}<i>${ago(f.time)}</i></span>`).join("")
           : `<span class="dim">no trades yet</span>`;
+        const pf = a.poolFunding;
+        q("pool").innerHTML = pf && pf.usd > 0
+          ? `<span class="k">FROM THE POOL</span> <b class="accent">+$${Number(pf.usd).toFixed(2)}</b> <span class="muted">· ${pf.count} payout${pf.count === 1 ? "" : "s"}${pf.lastMs ? " · last " + ago(pf.lastMs) + " ago" : ""}</span>`
+          : "";
         const pay = a.payments;
         q("pays").innerHTML = pay && (pay.enabled || (pay.log || []).length)
           ? `<span class="k">PAYMENTS</span> <span class="muted">$${(pay.spentTodayUsd || 0).toFixed(2)} of $${(pay.dailyEffectiveUsd || 0).toFixed(2)} today</span>`
@@ -847,7 +852,8 @@
         Object.assign(a, { name: src.name, status: src.status, leaders: (src.leaders || []).map((x) => x.toLowerCase()),
           account: acct, equity: src.equity, risk: src.risk, caps: src.caps, deployer: (src.deployer || "").toLowerCase(),
           controls: src.controls || a.controls || null, mode: src.mode || "pool", modeLocked: !!src.modeLocked,
-          hwm: src.hwm_usd, leaderInfo: src.leaderInfo || [], payments: src.payments || null });
+          hwm: src.hwm_usd, leaderInfo: src.leaderInfo || [], payments: src.payments || null,
+          poolFunding: src.poolFunding || null });
         const pl = a.pendingLeaders;
         if (pl && Date.now() < pl.until && a.leaders.slice().sort().join() !== pl.list.slice().sort().join()) a.leaders = pl.list.slice();
         else a.pendingLeaders = null;

@@ -66,15 +66,38 @@ def inflows(updates: list[dict], account: str, exclude: set[str]) -> list[tuple[
     return out
 
 
+def pool_inflows(updates: list[dict], account: str, funding: set[str]) -> list[tuple[int, float]]:
+    """[(time_ms, usd)] for money the funding wallet sent `account`: its daily pool payouts. The one-off
+    $2 activation (an internalTransfer of exactly 2 USDC) isn't pool money, so it's left out. Pure."""
+    me = account.lower()
+    out = []
+    for u in updates:
+        d = u.get("delta") or {}
+        t = d.get("type")
+        if t not in TRANSFER_TYPES:
+            continue
+        src, dst = str(d.get("user") or "").lower(), str(d.get("destination") or "").lower()
+        if dst != me or src not in funding:
+            continue
+        usd = _amount(d)
+        if t == "internalTransfer" and abs(usd - 2.0) < 1e-9:
+            continue  # activation
+        if usd > 0:
+            out.append((int(u.get("time") or 0), usd))
+    return out
+
+
 class DepositWatcher:
     def __init__(self, hl: HL, db: DB, feed: Feed, funding_address: str | None, controls=None):
         self.hl, self.db, self.feed = hl, db, feed
         self.controls = controls
         self.exclude = {funding_address.lower()} if funding_address else set()
-        try:
-            self.db.x("ALTER TABLE agent_state ADD COLUMN ledger_ms INTEGER DEFAULT 0")
-        except Exception:  # noqa: BLE001 - column already exists
-            pass
+        for col in ("ledger_ms INTEGER DEFAULT 0", "pool_usd REAL DEFAULT 0", "pool_count INTEGER DEFAULT 0",
+                    "pool_last_ms INTEGER DEFAULT 0", "pool_ms INTEGER DEFAULT 0"):
+            try:
+                self.db.x(f"ALTER TABLE agent_state ADD COLUMN {col}")
+            except Exception:  # noqa: BLE001 - column already exists
+                pass
 
     def _ledger(self, account: str, start_ms: int) -> list[dict]:
         updates: list[dict] = []
@@ -103,6 +126,7 @@ class DepositWatcher:
         st = self.db.agent(agent_id)
         cursor = int(st["ledger_ms"] or 0)
         updates = self._ledger(account, cursor + 1 if cursor else 0)
+        self._count_pool(agent_id, account, st, updates)
         if not updates:
             return
         newest = max(int(u.get("time") or 0) for u in updates)
@@ -120,3 +144,20 @@ class DepositWatcher:
             self.feed.broadcast(event)
         elif newest > cursor:
             self.db.set_agent(agent_id, ledger_ms=newest)
+
+    def _count_pool(self, agent_id: int, account: str, st, updates: list[dict]) -> None:
+        """Keep a running total of pool payouts the agent received, for display only (they're never
+        profit). The first time, read the whole ledger so earlier payouts are counted too."""
+        if not self.exclude:
+            return
+        seen = int(st["pool_ms"] or 0) if "pool_ms" in st.keys() else 0
+        if not seen:
+            updates = self._ledger(account, 0)
+        got = [(t, usd) for t, usd in pool_inflows(updates, account, self.exclude) if t > seen]
+        newest = max([seen] + [int(u.get("time") or 0) for u in updates])
+        fields = {"pool_ms": max(newest, 1)}
+        if got:
+            fields.update(pool_usd=round((st["pool_usd"] or 0) + sum(u for _, u in got), 2),
+                          pool_count=(st["pool_count"] or 0) + len(got),
+                          pool_last_ms=max(t for t, _ in got))
+        self.db.set_agent(agent_id, **fields)

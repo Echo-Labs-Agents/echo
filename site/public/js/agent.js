@@ -288,6 +288,12 @@
     const eq = S.book ? S.book.av : a.equity;
     $("stEq").textContent = eq != null ? money(eq) : "—";
     $("stEqS").textContent = S.book ? `${money(S.book.free)} free · ${a.hwm_usd != null ? "peak " + money(a.hwm_usd) : a.mode === "own" ? "" : "funded by the daily pool"}` : " ";
+    const pf = a.poolFunding;
+    $("stPoolBox").hidden = !(pf && pf.usd > 0);
+    if (pf && pf.usd > 0) {
+      $("stPool").innerHTML = `<span class="accent">+${money(pf.usd)}</span>`;
+      $("stPoolS").textContent = `${pf.count} daily payout${pf.count === 1 ? "" : "s"} from $ECHO fees${pf.lastMs ? " · last " + ago(pf.lastMs) : ""} · not trading PnL`;
+    }
     const all = pnlOf("allTime"), day = pnlOf("day");
     $("stAll").innerHTML = all == null ? "—" : `<span class="${cls(all)}">${signed(all)}</span>`;
     $("stDay").innerHTML = day == null ? "—" : `<span class="${cls(day)}">${signed(day)}</span>`;
