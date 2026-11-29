@@ -16,6 +16,7 @@ Ignored on purpose:
 from __future__ import annotations
 
 import logging
+import threading
 import time
 
 from .db import DB
@@ -91,6 +92,7 @@ class DepositWatcher:
     def __init__(self, hl: HL, db: DB, feed: Feed, funding_address: str | None, controls=None):
         self.hl, self.db, self.feed = hl, db, feed
         self.controls = controls
+        self._lock = threading.RLock()
         self.exclude = {funding_address.lower()} if funding_address else set()
         for col in ("ledger_ms INTEGER DEFAULT 0", "pool_usd REAL DEFAULT 0", "pool_count INTEGER DEFAULT 0",
                     "pool_last_ms INTEGER DEFAULT 0", "pool_ms INTEGER DEFAULT 0"):
@@ -117,9 +119,15 @@ class DepositWatcher:
         """accounts: agent_id -> agent's Hyperliquid account."""
         for agent_id, account in accounts.items():
             try:
-                self._check_one(agent_id, account)
+                with self._lock:
+                    self._check_one(agent_id, account)
             except Exception as e:  # noqa: BLE001
                 log.warning("agent %s ledger: %s", agent_id, e)
+
+    def check_one(self, agent_id: int, account: str) -> None:
+        """One agent, now (before a withdrawal or settlement). Serialized with the background check."""
+        with self._lock:
+            self._check_one(agent_id, account)
 
     def _check_one(self, agent_id: int, account: str) -> None:
         self.db.ensure_agent(agent_id)
@@ -133,8 +141,8 @@ class DepositWatcher:
         found = [i for i in inflows(updates, account, self.exclude) if i[0] > cursor]
         if found:
             added = sum(usd for _, usd, _ in found)
-            hwm = (st["hwm_usd"] or 0) + added
-            self.db.set_agent(agent_id, hwm_usd=hwm, ledger_ms=max(newest, cursor))
+            hwm = self.db.add_hwm(agent_id, added)
+            self.db.set_agent(agent_id, ledger_ms=max(newest, cursor))
             if self.controls:
                 self.controls.flow(agent_id, added)
             for ts, usd, what in found:

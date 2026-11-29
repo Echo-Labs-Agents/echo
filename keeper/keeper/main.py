@@ -13,7 +13,7 @@ from .copier import Copier
 from .keystore import KeyStore
 from .modes import Modes, mode_message, withdraw_message
 from .onboard import Onboarder
-from .withdraw import Withdrawer
+from .withdraw import SettledReports, Withdrawer
 from .payments import Payments, policy_message, session_message, validate as validate_policy, SESSION_MAX_MS
 from .x402 import Payer, X402Server
 from .base import BaseRail
@@ -64,6 +64,7 @@ def main() -> None:
 
     withdrawer = Withdrawer(hl, db, feed, controls, modes, cfg.hl_account_keys, cfg.buyback_wallet,
                             cfg.dev_wallet, cfg.dry_run)
+    withdrawer.refresh = deposits.check_one
 
     # automatic onboarding: keys the keeper creates live in its own encrypted keystore
     keys = None
@@ -170,12 +171,23 @@ def main() -> None:
             status_cache.update(at=_t.time(), body=body)
         return status_cache["body"]
 
-    def settled(body: dict):
-        agent_id = int(body["agent_id"])
-        db.set_agent(agent_id, hwm_usd=float(body["hwm_usd"]))
-        if body.get("withdrawn_usd"):
-            controls.flow(agent_id, -float(body["withdrawn_usd"]))
-        return {"ok": True}
+    settled_reports = SettledReports(db, controls)
+    settled = settled_reports.apply
+
+    def refresh_hwm(body: dict):
+        """Read every agent's ledger now so recent top-ups raise the marks before the Mac settles."""
+        ids = {int(i) for i in body.get("agent_ids") or []}
+        accts = {a.id: a.vault for a in copier.agents.values() if int(a.vault, 16) and (not ids or a.id in ids)}
+        for agent_id, account in accts.items():
+            deposits.check_one(agent_id, account)
+        return {"ok": True, "checked": len(accts)}
+
+    def settle_own(body: dict):
+        """Own-funds fee, charged by the keeper under the withdrawal lock when it holds the agent's key."""
+        a = copier.agents.get(int(body["agent_id"]))
+        if not a or modes.get(a.id) != "own":
+            return {"handled": False, "reason": "not an own-funds agent"}
+        return withdrawer.settle_fee(a, float(body.get("min_profit") or 0))
 
     def _signed(body: dict, text_for) -> tuple:
         """Common checks for deployer-signed requests: fresh time, signer == on-chain deployer."""
@@ -320,7 +332,8 @@ def main() -> None:
              "status": r["status"]}
             for r in db.q("SELECT * FROM funding_plan ORDER BY epoch DESC, agent_id LIMIT 1000")
         ],
-    }, post_routes={"/admin/settled": settled, "/admin/sealed-keys": sealed_keys}, admin_token=cfg.admin_token,
+    }, post_routes={"/admin/settled": settled, "/admin/sealed-keys": sealed_keys,
+                                "/admin/refresh-hwm": refresh_hwm, "/admin/settle-own": settle_own}, admin_token=cfg.admin_token,
        public_post_routes={"/agents/settings": save_controls, "/agents/mode": save_mode,
                            "/agents/withdraw": withdraw, "/agents/payments": save_payments,
                            "/agents/payments/session": payment_session, "/agents/pay": pay,

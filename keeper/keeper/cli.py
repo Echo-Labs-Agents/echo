@@ -220,51 +220,40 @@ def cmd_distribute(cfg, db, args):
 def cmd_settle_withdraw(cfg, db, args):
     """For each agent: profit = equity - high-water mark. Withdraw 60% of it to the funding wallet;
     40% stays in the agent. Reports the new high-water mark to the keeper service."""
-    hl = HL(cfg.hl_testnet, with_ws=False)
     funding = _funding()
-    ks = load_keystore()
-    svc = {a["id"]: a for a in (_service("/agents") or [])}
-    if not svc:
-        sys.exit("KEEPER_URL not reachable: the service holds the high-water marks")
-    for agent_id, entry in ks.items():
-        s = svc.get(int(agent_id))
-        if not s or s.get("hwm_usd") is None:
-            print(f"agent {agent_id}: no high-water mark yet (not funded), skipping")
-            continue
-        account = entry["account"]
-        equity = hl.book(account).account_value
-        if s.get("mode") == "own":
-            _settle_own(cfg, hl, int(agent_id), entry, equity, s["hwm_usd"], args.execute)
-            continue
-        profit = settleable_profit(equity, s["hwm_usd"], cfg.min_profit_usd)
-        if not profit:
-            print(f"agent {agent_id}: equity ${equity:,.2f} vs hwm ${s['hwm_usd']:,.2f}, nothing to settle")
-            continue
-        out = round(withdraw_for_profit(profit), 2)
-        free = hl.withdrawable(account)
-        print(f"agent {agent_id}: profit ${profit:,.2f} -> withdraw ${out:,.2f} (withdrawable ${free:,.2f}), keep ${profit - out:,.2f}")
-        if out > free:
-            print("  not enough free margin right now; try again when positions are smaller")
-            continue
-        if not args.execute:
-            continue
-        resp = Exchange(Account.from_key(entry["account_key"]), hl.url).usd_transfer(out, funding.address)
-        print(json.dumps(resp))
-        if not action_ok(resp):
-            continue
-        new_hwm = equity - out
-        _service("/admin/settled", {"agent_id": int(agent_id), "hwm_usd": new_hwm, "withdrawn_usd": out})
-        db.x("INSERT INTO settlements(agent_id, profit_usd, withdrawn_usd, created) VALUES (?,?,?,?)",
-             (int(agent_id), profit, out, int(time.time())))
+    _withdraw_profits(cfg, db, funding.address, args.execute)
     if not args.execute:
         print("dry run: add --execute to withdraw")
     else:
         print("Next: sell the USDC for HYPE, bridge it to the operator wallet on Elysium, then settle-finalize.")
 
 
-def _settle_own(cfg, hl, agent_id: int, entry: dict, equity: float, hwm: float, execute: bool) -> None:
+def _settlement_cols(db) -> None:
+    for col in ("hwm_usd REAL", "hwm_from REAL", "acked INTEGER DEFAULT 1"):
+        try:
+            db.x(f"ALTER TABLE settlements ADD COLUMN {col}")
+        except Exception:  # noqa: BLE001 - already there
+            pass
+
+
+def _report(db, row) -> bool:
+    """Tell the keeper about one withdrawal (new mark relative to the mark we read). Safe to repeat."""
+    try:
+        _service("/admin/settled", {"agent_id": int(row["agent_id"]), "hwm_usd": row["hwm_usd"],
+                                    "hwm_from": row["hwm_from"], "withdrawn_usd": row["withdrawn_usd"],
+                                    "key": f"settle-{row['id']}-{row['created']}"})
+    except Exception as e:  # noqa: BLE001
+        print(f"  couldn't report agent {row['agent_id']}'s new high-water mark yet ({e}); next run retries")
+        return False
+    db.x("UPDATE settlements SET acked=1 WHERE id=?", (row["id"],))
+    return True
+
+
+def _settle_own(cfg, hl, db, agent_id: int, entry: dict, equity: float, hwm: float, execute: bool) -> None:
     """Own-funds agent: the deployer keeps 80% of new profit (it stays in the agent); 10% goes to the
-    buyback wallet and 10% to the dev wallet, sent on Hyperliquid. No ProfitSplitter involved."""
+    buyback wallet and 10% to the dev wallet, sent on Hyperliquid. No ProfitSplitter involved.
+    The keeper charges it when it holds the agent's key (under its withdrawal lock, so a withdrawal at
+    the same moment can't charge the same profit twice); otherwise it's done here."""
     profit = settleable_profit(equity, hwm, cfg.min_profit_usd)
     if not profit:
         print(f"agent {agent_id} (own funds): equity ${equity:,.2f} vs hwm ${hwm:,.2f}, nothing to settle")
@@ -275,54 +264,87 @@ def _settle_own(cfg, hl, agent_id: int, entry: dict, equity: float, hwm: float, 
           f"(${buyback:,.2f} buybacks to {bw}, ${dev:,.2f} dev to {dw}); deployer keeps the rest in the agent")
     if not execute:
         return
+    r = _service("/admin/settle-own", {"agent_id": agent_id, "min_profit": cfg.min_profit_usd}) or {}
+    if r.get("handled"):
+        print(f"  charged by the keeper: fee ${float(r.get('fee') or 0):,.2f}" + (f" ({r['reason']})" if r.get("reason") else ""))
+        return
     if not (bw and dw):
         sys.exit("BUYBACK_WALLET and DEV_WALLET must be set")
     ex = Exchange(Account.from_key(entry["account_key"]), hl.url)
+    paid = 0.0
     for to, usd in ((bw, buyback), (dw, dev)):
-        r = ex.usd_transfer(usd, to)
-        print(json.dumps(r))
-        if not action_ok(r):
-            return
-    _service("/admin/settled", {"agent_id": agent_id, "hwm_usd": equity - fee, "withdrawn_usd": fee})
+        resp = ex.usd_transfer(usd, to)
+        print(json.dumps(resp))
+        if not action_ok(resp):
+            break
+        paid += usd
+    if paid <= 0:
+        return
+    # record first, then report (retried next run if the keeper doesn't answer): a lost report must
+    # never mean the same profit is charged again
+    _settlement_cols(db)
+    db.x("INSERT INTO settlements(agent_id, profit_usd, withdrawn_usd, created, status, hwm_usd, hwm_from, acked) "
+         "VALUES (?,?,?,?,?,?,?,0)", (agent_id, profit, paid, int(time.time()), "own_fee", equity - paid, hwm))
+    _report(db, db.q("SELECT * FROM settlements ORDER BY id DESC LIMIT 1")[0])
 
 
 def _withdraw_profits(cfg, db, dest: str, execute: bool) -> tuple[list[int], float]:
     """settle-auto's withdrawal step: pool agents send 60% of new profit to `dest` (the operator wallet);
-    own-funds agents pay their fee to the buyback and dev wallets. Returns (settlement row ids, USDC total)."""
+    own-funds agents pay their fee to the buyback and dev wallets. Returns (settlement row ids, USDC total).
+
+    Safe to interrupt: each withdrawal is written down before it's reported to the keeper, a report that
+    didn't get through is retried on the next run, and an agent with an unreported withdrawal is skipped
+    until it's reported (so the same profit is never withdrawn twice)."""
+    _settlement_cols(db)
     hl = HL(cfg.hl_testnet, with_ws=False)
     ks = load_keystore()
+    if execute:
+        for row in db.q("SELECT * FROM settlements WHERE acked=0 ORDER BY id"):
+            _report(db, row)
+        try:
+            _service("/admin/refresh-hwm", {})  # count deposits made in the last couple of minutes first
+        except Exception as e:  # noqa: BLE001
+            raise RuntimeError(f"couldn't refresh high-water marks on the keeper: {e}") from e
     svc = {a["id"]: a for a in (_service("/agents") or [])}
     if not svc:
         raise RuntimeError("KEEPER_URL not reachable: the service holds the high-water marks")
+    waiting = {r["agent_id"] for r in db.q("SELECT agent_id FROM settlements WHERE acked=0")}
     ids, total = [], 0.0
     for agent_id, entry in ks.items():
         s = svc.get(int(agent_id))
         if not s or s.get("hwm_usd") is None or not entry.get("account_key"):
             continue
-        account = entry["account"]
-        equity = hl.book(account).account_value
-        if s.get("mode") == "own":
-            _settle_own(cfg, hl, int(agent_id), entry, equity, s["hwm_usd"], execute)
+        if int(agent_id) in waiting:
+            print(f"agent {agent_id}: last withdrawal not reported to the keeper yet, skipped")
             continue
-        profit = settleable_profit(equity, s["hwm_usd"], cfg.min_profit_usd)
-        if not profit:
-            continue
-        out = round(withdraw_for_profit(profit), 2)
-        free = hl.withdrawable(account)
-        print(f"agent {agent_id}: profit ${profit:,.2f} -> withdraw ${out:,.2f} to {dest} (free ${free:,.2f})")
-        if out > free or not execute:
-            if out > free:
-                print("  not enough free margin right now; tomorrow's run tries again")
-            continue
-        resp = Exchange(Account.from_key(entry["account_key"]), hl.url).usd_transfer(out, dest)
-        if not action_ok(resp):
-            print(f"  withdrawal refused: {json.dumps(resp)}")
-            continue
-        _service("/admin/settled", {"agent_id": int(agent_id), "hwm_usd": equity - out, "withdrawn_usd": out})
-        db.x("INSERT INTO settlements(agent_id, profit_usd, withdrawn_usd, created) VALUES (?,?,?,?)",
-             (int(agent_id), profit, out, int(time.time())))
-        ids.append(db.q("SELECT MAX(id) i FROM settlements")[0]["i"])
-        total += out
+        try:
+            account = entry["account"]
+            equity = hl.book(account).account_value
+            if s.get("mode") == "own":
+                _settle_own(cfg, hl, db, int(agent_id), entry, equity, s["hwm_usd"], execute)
+                continue
+            profit = settleable_profit(equity, s["hwm_usd"], cfg.min_profit_usd)
+            if not profit:
+                continue
+            out = round(withdraw_for_profit(profit), 2)
+            free = hl.withdrawable(account)
+            print(f"agent {agent_id}: profit ${profit:,.2f} -> withdraw ${out:,.2f} to {dest} (free ${free:,.2f})")
+            if out > free or not execute:
+                if out > free:
+                    print("  not enough free margin right now; tomorrow's run tries again")
+                continue
+            resp = Exchange(Account.from_key(entry["account_key"]), hl.url).usd_transfer(out, dest)
+            if not action_ok(resp):
+                print(f"  withdrawal refused: {json.dumps(resp)}")
+                continue
+            db.x("INSERT INTO settlements(agent_id, profit_usd, withdrawn_usd, created, hwm_usd, hwm_from, acked) "
+                 "VALUES (?,?,?,?,?,?,0)", (int(agent_id), profit, out, int(time.time()), equity - out, s["hwm_usd"]))
+            row = db.q("SELECT * FROM settlements ORDER BY id DESC LIMIT 1")[0]
+            ids.append(row["id"])
+            total += out
+            _report(db, row)
+        except Exception as e:  # noqa: BLE001 - one agent's trouble shouldn't strand what's already withdrawn
+            print(f"agent {agent_id}: {e}")
     return ids, round(total, 2)
 
 
@@ -369,8 +391,8 @@ def cmd_settle_auto(cfg, db, args):
         if b:
             p.advance(b, wait_s=1200)
     if not p.active("settle") and not p.started_today("settle"):
+        ids, total = _withdraw_profits(cfg, db, ops["settle"].address, True)  # raises only before moving anything
         p.mark_started("settle")
-        ids, total = _withdraw_profits(cfg, db, ops["settle"].address, True)
         if total > 0:
             b = p.start("settle", total)
             for i in ids:

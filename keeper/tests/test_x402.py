@@ -237,3 +237,13 @@ def test_settlement_tx_from_payment_response():
     assert settlement_tx({"PAYMENT-RESPONSE": b64({"transaction": "not-a-hash"})}) == ""
     assert settlement_tx({"PAYMENT-RESPONSE": "%%%junk"}) == ""
     assert settlement_tx({}) == ""
+
+
+def test_seller_takes_no_money_when_it_cannot_build_the_answer(tmp_path):
+    t = setup(tmp_path)
+    def boom(kind, arg):
+        raise ValueError("Hyperliquid info is down")
+    t.server.resource = boom
+    with pytest.raises(ValueError):
+        t.payer.pay(t.agent, "https://keeper.test/x402/ping")
+    assert t.settled == []  # the transfer was never submitted

@@ -148,6 +148,7 @@ class HL:
         r = self.exchange_for(account).update_leverage(leverage, coin, True)
         if r.get("status") != "ok":
             log.warning("update_leverage %s %s: %s", account, coin, r)
+            return  # not cached: tried again before the next order
         self._lev_set.add(key)
 
     def market(self, account: str, coin: str, size: float, slippage: float) -> dict:

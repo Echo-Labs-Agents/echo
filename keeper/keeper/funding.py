@@ -88,9 +88,26 @@ class Funder:
     def pending(self) -> list:
         return self.db.q("SELECT * FROM funding_plan WHERE status='pending' ORDER BY epoch, agent_id")
 
-    def run(self, accounts: dict[int, str]) -> None:
-        """accounts: agent_id -> agent's Hyperliquid account address."""
+    def _ensure_cols(self) -> None:
+        if getattr(self, "_cols_ok", False):
+            return
+        try:
+            self.db.x("ALTER TABLE funding_plan ADD COLUMN usd REAL")
+        except Exception:  # noqa: BLE001 - already there
+            pass
+        self._cols_ok = True
+
+    def run(self, accounts: dict[int, str], retired: set[int] | None = None) -> None:
+        """accounts: agent_id -> agent's Hyperliquid account address. retired: agents retired since the
+        pool recorded their share; like own-funds agents, their share is carried to the next payout.
+
+        Each row goes pending -> sold (its USDC amount fixed, HYPE already sold) -> funded. A send that
+        fails stays 'sold' and is retried from the USDC already in the wallet, so one bad send never
+        stalls later payouts or gets the HYPE sold twice."""
+        self._ensure_cols()
         self.core_deposit_from_evm()
+        retired = retired or set()
+        self._send_sold(accounts, retired)
 
         rows = self.pending()
         if not rows:
@@ -123,34 +140,54 @@ class Funder:
             log.error("spot -> perp transfer failed: %s", resp)
             return
 
-        total_wei = sum(int(r["amount_wei"]) for r in rows)
         own = self.modes.own_ids() if self.modes else set()
+        out = own | retired
+        total_wei = sum(int(r["amount_wei"]) for r in rows)
         carried_in = self.modes.carry() if self.modes else 0.0
-        pool_wei = sum(int(r["amount_wei"]) for r in rows if r["agent_id"] not in own)
-        held = usdc * (total_wei - pool_wei) / total_wei      # own-funds agents' shares: held back
-        if self.modes:
-            # held-back USDC stays in the funding wallet and goes to pool agents with the next payout
-            self.modes.set_carry(held if pool_wei else held + carried_in)
-        budget = usdc - held + carried_in if pool_wei else 0.0  # what pool agents get today
+        pool_rows = [r for r in rows if r["agent_id"] not in out and accounts.get(r["agent_id"])]
+        pool_wei = sum(int(r["amount_wei"]) for r in pool_rows)
+        budget = usdc * pool_wei / total_wei + carried_in if pool_wei else 0.0  # what pool agents get today
+        shares = {r["agent_id"]: floor_to(budget * int(r["amount_wei"]) / pool_wei, 2) for r in pool_rows}
+        # fix every row's outcome before sending anything
+        paying = 0.0
         for r in rows:
-            agent_id = r["agent_id"]
+            agent_id, usd = r["agent_id"], shares.get(r["agent_id"], 0.0)
+            if agent_id in out:
+                log.info("agent %s is %s: its pool share is carried to the next payout", agent_id,
+                         "own-funds" if agent_id in own else "retired")
+                status = "carried"
+            elif usd < MIN_SEND_USD:
+                log.warning("agent %s: skipped (account=%s, $%.2f), carried to the next payout", agent_id,
+                            accounts.get(agent_id), usd)
+                status, usd = "skipped", 0.0
+            else:
+                status = "sold"
+                paying += usd
+            self.db.x("UPDATE funding_plan SET status=?, usd=? WHERE epoch=? AND agent_id=?",
+                      (status, usd, r["epoch"], agent_id))
+        if self.modes:
+            # whatever isn't paid out today stays in the funding wallet for pool agents next time
+            self.modes.set_carry(usdc + carried_in - paying)
+        self._send_sold(accounts, retired)
+
+    def _send_sold(self, accounts: dict[int, str], retired: set[int]) -> None:
+        for r in self.db.q("SELECT * FROM funding_plan WHERE status='sold' ORDER BY epoch, agent_id"):
+            agent_id, usd = r["agent_id"], float(r["usd"] or 0)
             account = accounts.get(agent_id)
-            if agent_id in own:
-                log.info("agent %s is own-funds: its pool share is carried to the next payout", agent_id)
+            if agent_id in retired or not account:
+                # retired after its share was priced: hand the USDC back to the carry
                 self.db.x("UPDATE funding_plan SET status='carried' WHERE epoch=? AND agent_id=?", (r["epoch"], agent_id))
+                if self.modes:
+                    self.modes.set_carry(self.modes.carry() + usd)
                 continue
-            usd = floor_to(budget * int(r["amount_wei"]) / pool_wei, 2)
-            if not account or usd < MIN_SEND_USD:
-                log.warning("agent %s: skipped (account=%s, $%.2f)", agent_id, account, usd)
-                self.db.x("UPDATE funding_plan SET status='skipped' WHERE epoch=? AND agent_id=?", (r["epoch"], agent_id))
+            if self.dry_run:
                 continue
             resp = self.ex.usd_transfer(usd, account)
             if not action_ok(resp):
-                log.error("send to agent %s failed: %s", agent_id, resp)
+                log.error("send to agent %s failed (retrying next check): %s", agent_id, resp)
                 continue
             self.db.x("UPDATE funding_plan SET status='funded' WHERE epoch=? AND agent_id=?", (r["epoch"], agent_id))
-            st = self.db.agent(agent_id)
-            self.db.set_agent(agent_id, hwm_usd=((st["hwm_usd"] or 0) if st else 0) + usd)
+            self.db.add_hwm(agent_id, usd)
             if self.controls:
                 self.controls.flow(agent_id, usd)
             event = {"type": "funded", "agentId": agent_id, "usd": usd, "time": int(time.time() * 1000)}

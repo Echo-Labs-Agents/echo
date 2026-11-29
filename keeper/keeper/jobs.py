@@ -126,7 +126,8 @@ class Jobs:
         return {a.id: a.vault for a in self.copier.agents.values() if int(a.vault, 16)}
 
     def fund(self) -> None:
-        self.funder.run(self._accounts())
+        retired = {a.id for a in self.copier.agents.values() if a.status == "Retired"}
+        self.funder.run(self._accounts(), retired)
 
     def start_scout(self) -> None:
         """The scout paces its Hyperliquid calls and takes ~10-15 min, so it gets its own thread."""

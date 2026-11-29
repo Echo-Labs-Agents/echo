@@ -84,6 +84,12 @@ class DB:
         cols = ", ".join(f"{k}=?" for k in fields)
         self.x(f"UPDATE agent_state SET {cols} WHERE agent_id=?", (*fields.values(), agent_id))
 
+    def add_hwm(self, agent_id: int, delta: float) -> float:
+        """Move an agent's high-water mark by delta in one statement (no lost updates between threads)."""
+        self.ensure_agent(agent_id)
+        self.x("UPDATE agent_state SET hwm_usd=COALESCE(hwm_usd, 0)+? WHERE agent_id=?", (delta, agent_id))
+        return float(self.agent(agent_id)["hwm_usd"])
+
     def note_fill(self, agent_id: int, ts_ms: int) -> None:
         self.ensure_agent(agent_id)
         self.x(

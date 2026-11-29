@@ -327,7 +327,7 @@ class Payer:
         trading loss. Pool (treasury) money: leave the mark alone, so refilling it never counts as profit."""
         st = self.db.agent(agent.id)
         if not is_pool and st and st["hwm_usd"] is not None:
-            self.db.set_agent(agent.id, hwm_usd=st["hwm_usd"] - usd)
+            self.db.add_hwm(agent.id, -usd)
         if self.controls:
             self.controls.flow(agent.id, -usd)
 
@@ -527,6 +527,7 @@ class X402Server:
             free = self.hl.withdrawable(payer) if act["sourceDex"] == "" else self.hl.spot_balance(payer, "USDC")
             if free < float(dec(req["amount"])):
                 raise ValueError("payer's balance is too low")
+            data = json.dumps(self.resource(kind, arg)).encode()  # before taking the money: a failure here costs the buyer nothing
             with self._lock:
                 if self.db.q("SELECT 1 FROM x402_sales WHERE payer=? AND nonce=?", (payer, act["nonce"])):
                     raise ValueError("payment already used")
@@ -539,7 +540,7 @@ class X402Server:
             return self._ask(req, kind, url, str(e))
         log.info("x402 sale: %s paid $%s for %s", payer, req["amount"], kind)
         resp = b64({"success": True, "transaction": "", "network": req["network"], "payer": payer})
-        return 200, {HEADER_RESPONSE: resp}, json.dumps(self.resource(kind, arg)).encode()
+        return 200, {HEADER_RESPONSE: resp}, data
 
     def _ask(self, req: dict, kind: str, url: str, error: str) -> tuple[int, dict, bytes]:
         body = {"x402Version": VERSION, "error": error,

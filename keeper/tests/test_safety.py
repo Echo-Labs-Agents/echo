@@ -56,7 +56,7 @@ def test_failed_payout_at_a_loss_leaves_the_mark_alone(monkeypatch):
     db = _DB(1000.0)
     wd = w.Withdrawer.__new__(w.Withdrawer)
     wd.hl, wd.db, wd.keys, wd.buyback, wd.dev, wd.dry_run = HL(), db, {VAULT: "k"}, "0xb", "0xdev", False
-    wd.controls, wd.feed = None, None
+    wd.controls, wd.feed, wd.refresh, wd.modes = None, None, None, None
     import threading
     wd._lock = threading.Lock()
     monkeypatch.setattr(wd, "_ex", lambda _a: Ex())
