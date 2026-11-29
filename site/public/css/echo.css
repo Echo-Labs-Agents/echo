@@ -365,3 +365,15 @@ body.has-bgfx { background: transparent; }  /* html keeps the page colour; the c
 
 /* button from a card to its agent page */
 .acard .aview { width: 100%; min-height: 40px; margin-top: 2px; }
+
+/* agent page: Terminal / Payments views */
+.ap-view[hidden], .ap-col[hidden] { display: none !important; }
+.ap-view { display: flex; flex-direction: column; gap: 28px; }
+.ap-viewtabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: -8px; }
+.ap-viewtabs a { padding: 10px 18px; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); text-decoration: none; border: 1px solid transparent; border-bottom: none; margin-bottom: -1px; }
+.ap-viewtabs a:hover { color: var(--text); }
+.ap-viewtabs a[aria-current] { color: var(--accent); border-color: var(--line); background: var(--panel); }
+.ap-chart-sm { height: 220px; }
+.ap-howto ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; display: flex; flex-direction: column; gap: 8px; }
+.ap-howto b { color: var(--text); font-weight: 500; }
+.ap-nw { white-space: nowrap; }

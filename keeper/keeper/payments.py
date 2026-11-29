@@ -274,6 +274,13 @@ class Payments:
                  "status": r["status"], "detail": r["detail"], "payTo": r["pay_to"],
                  "tx": r["tx"] if "tx" in r.keys() else None} for r in rows]
 
+    def history(self, n: int = 500) -> list[dict]:
+        """Recent payments across all agents (newest first), for the agent pages' Payments tab."""
+        rows = self.db.q("SELECT * FROM agent_payments ORDER BY id DESC LIMIT ?", (n,))
+        return [{"agentId": r["agent_id"], "time": r["created"] * 1000, "origin": r["origin"], "url": r["url"],
+                 "usd": r["amount_usd"], "status": r["status"], "detail": r["detail"], "payTo": r["pay_to"],
+                 "tx": r["tx"] if "tx" in r.keys() else None} for r in rows]
+
     # browser sessions for "Ask your agent"
     def add_session(self, agent_id: int, expires_ms: int, signature: str) -> None:
         self.db.x("INSERT OR REPLACE INTO payment_sessions(agent_id, expires_ms, signature) VALUES (?,?,?)",

@@ -219,7 +219,7 @@
       const { g, w, h, c } = this.ctx();
       const d = this.data;
       const pts = d && d.points ? d.points.filter((p) => isFinite(p[1])) : [];
-      if (pts.length < 2) return this.empty(g, w, h, c, d && d.loading ? "loading…" : "not enough history yet");
+      if (pts.length < 2) return this.empty(g, w, h, c, d && d.loading ? "loading…" : (d && d.emptyText) || "not enough history yet");
       const t0 = pts[0][0], t1 = pts[pts.length - 1][0];
       let lo = Math.min(...pts.map((p) => p[1])), hi = Math.max(...pts.map((p) => p[1]));
       const base = d.baseline != null ? d.baseline : pts[0][1];

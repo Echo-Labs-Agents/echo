@@ -111,3 +111,11 @@ def test_log_keeps_settlement_tx(tmp_path):
     p.update(pid, "paid", "Base")  # a later update without a tx keeps it
     row = p.log(4)[0]
     assert row["status"] == "paid" and row["tx"] == "0x" + "cd" * 32 and row["payTo"] == "0x" + "1" * 40
+
+
+def test_history_across_agents_newest_first(tmp_path):
+    p = Payments(DB(str(tmp_path / "h.db")))
+    p.record(4, "https://a.example/x", "https://a.example", 0.01, "0x" + "2" * 40, "paid")
+    p.record(7, "", "base", 3, "0x" + "3" * 40, "bridged", "float on Base: $2.80")
+    h = p.history()
+    assert [x["agentId"] for x in h] == [7, 4] and h[0]["status"] == "bridged" and h[1]["usd"] == 0.01

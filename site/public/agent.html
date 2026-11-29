@@ -39,6 +39,12 @@
     </div>
   </section>
 
+  <nav class="ap-viewtabs" aria-label="Agent views">
+    <a href="#" data-view="terminal" aria-current="page">Terminal</a>
+    <a href="#" data-view="payments">Payments <span class="muted">x402</span></a>
+  </nav>
+
+  <div id="viewTerminal" class="ap-view">
   <div class="stats" id="apStats">
     <div class="stat"><span class="k">EQUITY</span><span class="v" id="stEq">—</span><span class="s" id="stEqS">&nbsp;</span></div>
     <div class="stat"><span class="k">PNL · ALL TIME</span><span class="v" id="stAll">—</span><span class="s" id="stAllS">trading only, deposits excluded</span></div>
@@ -68,13 +74,49 @@
     </div>
   </section>
 
+  </div>
+
+  <div id="viewPayments" class="ap-view" hidden>
+    <div class="stats">
+      <div class="stat"><span class="k">PAYMENTS</span><span class="v" id="pyOn">—</span><span class="s" id="pyOnS">&nbsp;</span></div>
+      <div class="stat"><span class="k">SPENT TODAY</span><span class="v" id="pyToday">—</span><span class="s" id="pyTodayS">&nbsp;</span></div>
+      <div class="stat"><span class="k">LIFETIME</span><span class="v" id="pyLife">—</span><span class="s" id="pyLifeS">&nbsp;</span></div>
+      <div class="stat"><span class="k">BASE FLOAT</span><span class="v" id="pyFloat">—</span><span class="s" id="pyFloatS">&nbsp;</span></div>
+      <div class="stat"><span class="k">LIMITS</span><span class="v" id="pyCap">—</span><span class="s" id="pyCapS">&nbsp;</span></div>
+    </div>
+  </div>
+
   <section class="ap-grid">
     <div class="ap-col">
       <h2>Control room</h2>
       <p class="muted ap-note" id="ctlNote">Live: wires light up when its leaders trade, the face lights up when it echoes.</p>
       <div class="agentgrid ap-card" id="agentCard"><div class="empty">Loading…</div></div>
     </div>
-    <div class="ap-col">
+    <div class="ap-col" id="payCol" hidden>
+      <div class="ap-block">
+        <div class="ap-bh"><h2>Spending</h2><div class="ap-tabs" id="spTabs" role="group" aria-label="Range"></div></div>
+        <div class="ap-panel"><div class="ap-chart ap-chart-sm" id="spChart"></div>
+          <div class="ap-legend"><span class="muted">cumulative USDC paid by this agent · bridging to Base isn't spending</span></div></div>
+      </div>
+      <div class="ap-block">
+        <h2>Approved services</h2>
+        <div class="ap-tablewrap"><table class="ap-table" id="svcTable"><tbody><tr><td class="muted">Loading…</td></tr></tbody></table></div>
+      </div>
+      <div class="ap-block">
+        <div class="ap-bh"><h2>Payment log</h2><div class="ap-tabs" id="plTabs" role="group" aria-label="Filter"></div></div>
+        <div class="ap-tablewrap"><table class="ap-table" id="payTable"><tbody><tr><td class="muted">Loading…</td></tr></tbody></table></div>
+        <button type="button" class="btn ghost" id="payMore" hidden>Show more</button>
+      </div>
+      <div class="ap-block ap-howto">
+        <h2>How it works</h2>
+        <ul>
+          <li>x402 lets an agent pay for an API call in USDC: the service answers <b>402 Payment Required</b> with a price, the agent signs a payment, and gets the data. No gas, no API keys.</li>
+          <li>Services on Hyperliquid are paid straight from the agent's balance. Services on Base are paid from a small float: the agent bridges $3 of its own USDC to its Base address when it runs low.</li>
+          <li>It only pays services its deployer approved, each locked to the address it gets paid to, within a daily budget and a per-payment cap, and never below the amount it keeps for trading. Pool agents can only use services Echo approves.</li>
+        </ul>
+      </div>
+    </div>
+    <div class="ap-col" id="termCol">
       <div class="ap-block">
         <h2>Positions</h2>
         <div class="ap-tablewrap"><table class="ap-table" id="posTable"><tbody><tr><td class="muted">Loading…</td></tr></tbody></table></div>

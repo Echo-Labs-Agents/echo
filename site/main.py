@@ -26,7 +26,7 @@ CONFIG = {
 CONFIG_JS = ("window.ECHO_CONFIG = " + json.dumps(CONFIG) + ";\n").encode()
 
 ROUTES = {"/app": "/app.html", "/app/": "/app.html", "/docs": "/docs.html", "/docs/": "/docs.html"}
-AGENT_PAGE = re.compile(r"^/agent/\d{1,9}/?$")  # /agent/4 -> agent.html (the page reads the id from the URL)
+AGENT_PAGE = re.compile(r"^/agent/\d{1,9}(/payments)?/?$")  # /agent/4, /agent/4/payments -> agent.html
 
 
 class Handler(SimpleHTTPRequestHandler):

@@ -24,6 +24,8 @@
   const S = {
     agent: null, book: null, raw: [], trades: [], portfolio: null, candles: [], coin: null, iv: "15m",
     range: "week", kind: "value", funding: [], scored: [], filter: "all", limit: 25, hotUntil: 0, ws: null, sub: null,
+    view: /\/payments\/?$/.test(location.pathname) ? "payments" : "terminal",
+    pays: null, payFilter: "all", payLimit: 25, spRange: "month", float: undefined,
   };
 
   async function info(body) {
@@ -61,6 +63,7 @@
     EchoAgents.update(list.filter((x) => x.id === id), $("agentCard"), "");
     renderHero();
     renderActivity();
+    if (!first) { renderPayments(); openPayPanel(); }
     if (first && a.account) {
       await Promise.all([loadBook(), loadFills(), loadPortfolio()]);
       pickCoin();
@@ -75,7 +78,7 @@
   function notFound() {
     $("apName").textContent = `Agent #${id || "?"} not found`;
     $("apMeta").innerHTML = `It may not be deployed yet. <a href="/app#agents">See all agents</a>.`;
-    document.querySelectorAll(".stats, .ap-charts, .ap-grid, .ap-face, .ap-side").forEach((el) => (el.style.display = "none"));
+    document.querySelectorAll(".stats, .ap-charts, .ap-grid, .ap-face, .ap-side, .ap-viewtabs").forEach((el) => (el.style.display = "none"));
   }
 
   function renderHero() {
@@ -377,7 +380,7 @@
     $("apFace").textContent = Echo.avatar(S.agent.id, hot);
     $("apFace").classList.toggle("hot", hot);
   });
-  Echo.onFeed((ev, live) => { if (live && ev.agentId === id) { S.hotUntil = Date.now() + 2500; if (ev.type === "paid") setTimeout(loadAgent, 800); } });
+  Echo.onFeed((ev, live) => { if (live && ev.agentId === id) { S.hotUntil = Date.now() + 2500; if (ev.type === "paid") setTimeout(() => { loadAgent(); loadPayments(); }, 800); } });
 
   // ------------------------------------------------------------ wallet (same flow as the app page)
   async function connect() {
@@ -386,7 +389,7 @@
   $("connect").addEventListener("click", connect);
   document.addEventListener("echo:wallet", () => {
     $("connect").textContent = EchoWallet.account ? Echo.short(EchoWallet.account) : "Connect wallet";
-    if (S.agent) renderHero();
+    if (S.agent) { renderHero(); openPayPanel(); renderPayments(); }
   });
   // used by the card's "Use my own funds" button
   window.EchoSetMode = async function (agentId, mode) {
@@ -401,6 +404,144 @@
   };
   window.EchoApp = { reloadAgents: () => loadAgent() };
 
+  // ------------------------------------------------------------ payments tab (x402)
+  const BASE_RPC = "https://mainnet.base.org";
+  const BASE_USDC = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
+  const spChart = EchoChart.line($("spChart"));
+  const KEEPER_ORIGIN = (() => { try { return new URL(Echo.cfg.keeperUrl).origin; } catch (_) { return ""; } })();
+  const hostOf = (o) => (o && KEEPER_ORIGIN && String(o).replace(/\/$/, "") === KEEPER_ORIGIN ? "Echo Labs" : String(o || "").replace(/^https?:\/\//, ""));
+  // "/api/v3/x402/simple/price?…" -> "/simple/price": the last two path parts, no query (full URL is in the tooltip)
+  const shortPath = (u) => { try { const parts = new URL(u).pathname.split("/").filter(Boolean); return parts.length ? "/" + parts.slice(-2).join("/") : ""; } catch (_) { return ""; } };
+
+  function setView(v, push) {
+    S.view = v;
+    $("viewTerminal").hidden = v !== "terminal";
+    $("viewPayments").hidden = v !== "payments";
+    $("termCol").hidden = v !== "terminal";
+    $("payCol").hidden = v !== "payments";
+    document.querySelectorAll(".ap-viewtabs a").forEach((x) => x.toggleAttribute("aria-current", x.dataset.view === v));
+    document.querySelectorAll(".ap-viewtabs a").forEach((x) => (x.href = `/agent/${id}${x.dataset.view === "payments" ? "/payments" : ""}`));
+    if (push) history.replaceState(null, "", `/agent/${id}${v === "payments" ? "/payments" : ""}`);
+    $("ctlNote").textContent = v === "payments"
+      ? (mine() ? "Set its budget, approve services, and ask it to fetch a paid URL." : "Only its deployer can change how it pays.")
+      : "Live: wires light up when its leaders trade, the face lights up when it echoes.";
+    if (v === "payments") { openPayPanel(); renderPayments(); }
+  }
+  function openPayPanel() {
+    if (S.view === "payments" && mine() && S.agent && S.agent.payments) EchoAgents.openPanel(id, "pay");
+  }
+  document.querySelectorAll(".ap-viewtabs a").forEach((x) => x.addEventListener("click", (e) => { e.preventDefault(); setView(x.dataset.view, true); }));
+
+  async function loadPayments() {
+    try {
+      const rows = await Echo.api("/payments");
+      S.pays = rows.filter((r) => r.agentId === id);
+    } catch (_) {
+      S.pays = null; // older keeper: fall back to the last few on the agent itself
+    }
+    await loadFloat();
+    renderPayments();
+  }
+  function payRows() {
+    return S.pays || ((S.agent && S.agent.payments && S.agent.payments.log) || []);
+  }
+  function baseAddr() {
+    const b = payRows().find((r) => (r.status === "bridged" || r.status === "bridging") && r.payTo);
+    return b ? b.payTo : null;
+  }
+  async function loadFloat() {
+    const addr = baseAddr();
+    if (!addr) { S.float = null; return; }
+    try {
+      const r = await fetch(BASE_RPC, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: BASE_USDC, data: "0x70a08231" + addr.slice(2).toLowerCase().padStart(64, "0") }, "latest"] }) });
+      const j = await r.json();
+      S.float = Number(BigInt(j.result || "0x0")) / 1e6;
+    } catch (_) { S.float = undefined; }
+  }
+
+  function renderPayments() {
+    if (S.view !== "payments" || !S.agent) return;
+    const a = S.agent, p = a.payments;
+    const rows = payRows();
+    const paid = rows.filter((r) => r.status === "paid");
+    // stats
+    if (!p) {
+      $("pyOn").innerHTML = `<span class="muted">Off</span>`;
+      $("pyOnS").textContent = a.mode === "own" ? "not set up yet" : "pool agents can't pay for services yet";
+    } else {
+      $("pyOn").innerHTML = p.enabled ? `<span class="accent">On</span>` : `<span class="muted">Off</span>`;
+      $("pyOnS").textContent = a.mode === "own" ? "pays from its own USDC" : "Echo-approved services only";
+    }
+    const today = paid.filter((r) => new Date(r.time).toISOString().slice(0, 10) === new Date().toISOString().slice(0, 10));
+    $("pyToday").textContent = p ? money(p.spentTodayUsd || 0, (p.spentTodayUsd || 0) && p.spentTodayUsd < 1 ? 3 : 2) : "—";
+    $("pyTodayS").textContent = p ? `of ${money(p.dailyEffectiveUsd || 0)} today · ${today.length} call${today.length === 1 ? "" : "s"}` : " ";
+    const life = paid.reduce((s2, r) => s2 + Number(r.usd || 0), 0);
+    $("pyLife").textContent = money(life, life && life < 1 ? 3 : 2);
+    $("pyLifeS").textContent = `${paid.length} paid call${paid.length === 1 ? "" : "s"}${S.pays ? "" : " (recent)"}`;
+    const addr = baseAddr();
+    $("pyFloat").textContent = S.float == null ? "—" : money(S.float);
+    $("pyFloatS").innerHTML = addr ? `on Base · ${ext(`${BASESCAN}/address/${addr}#tokentxns`, Echo.short(addr))}` : "set up on its first Base payment";
+    $("pyCap").textContent = p ? `${money(p.perPaymentUsd || 0)} / call` : "—";
+    $("pyCapS").textContent = p ? `keeps ${money(p.keepUsd || 0, 0)} for trading · ${(p.services || []).length}/3 services` : " ";
+
+    // spending chart (cumulative, paid only)
+    const span = { week: 7, month: 30, allTime: null }[S.spRange];
+    const asc = paid.slice().sort((x, y) => x.time - y.time);
+    const t0 = span ? Date.now() - span * 86400e3 : (asc[0] ? asc[0].time - 3600e3 : Date.now() - 86400e3);
+    let cum = asc.filter((r) => r.time < t0).reduce((s2, r) => s2 + Number(r.usd || 0), 0);
+    const pts = [[t0, cum]];
+    asc.filter((r) => r.time >= t0).forEach((r) => { pts.push([r.time - 1, cum]); cum += Number(r.usd || 0); pts.push([r.time, cum]); });
+    pts.push([Date.now(), cum]);
+    spChart.set(paid.length ? { points: pts, label: "spent", baseline: pts[0][1] } : { points: [], emptyText: "No payments yet" });
+
+    // services
+    const svcs = (p && p.services) || [];
+    $("svcTable").innerHTML = svcs.length
+      ? `<thead><tr><th>Service</th><th>Pays to</th><th>Calls</th><th>Spent</th><th>Status</th></tr></thead><tbody>` + svcs.map((x) => {
+          const mineRows = paid.filter((r) => r.origin === x.origin);
+          const onBase = mineRows.some((r) => r.detail === "Base");
+          const to = onBase ? `${BASESCAN}/address/${x.payTo}` : `${HL_EXP}/address/${x.payTo}`;
+          return `<tr><td>${ext(x.origin, hostOf(x.origin))}</td><td>${ext(to, Echo.short(x.payTo))}</td><td>${mineRows.length}</td>
+            <td>${money(mineRows.reduce((s2, r) => s2 + Number(r.usd || 0), 0), 3)}</td>
+            <td>${x.suspended ? `<span class="rose">suspended: ${esc(x.suspended)}</span>` : `<span class="accent">active</span>`}</td></tr>`;
+        }).join("") + "</tbody>"
+      : `<tbody><tr><td class="muted">${p ? "No services approved yet." + (mine() ? " Approve one in the control room." : "") : "Payments aren't on for this agent."}</td></tr></tbody>`;
+
+    // log
+    const f = S.payFilter;
+    const shown = rows.filter((r) => f === "all" || (f === "paid" && r.status === "paid") || (f === "base" && /^bridg/.test(r.status))
+      || (f === "refused" && (r.status === "refused" || r.status === "failed")));
+    $("payMore").hidden = shown.length <= S.payLimit;
+    $("payTable").innerHTML = shown.length
+      ? `<thead><tr><th>When</th><th>What</th><th>Amount</th><th>Rail</th><th>Detail</th><th></th></tr></thead><tbody>` + shown.slice(0, S.payLimit).map((r) => {
+          const bridge = /^bridg/.test(r.status);
+          const label = bridge ? "TO BASE" : r.status.toUpperCase();
+          const c = r.status === "paid" || r.status === "bridged" ? "accent" : r.status === "refused" || r.status === "bridging" || r.status === "pending" ? "muted" : "rose";
+          const what = bridge ? "float for Base APIs" : `<span class="ap-nw" title="${esc(r.url || "")}">${esc(hostOf(r.origin))}${r.url ? `<span class="muted">${esc(shortPath(r.url))}</span>` : ""}</span>`;
+          const rail = bridge ? "HL → Base" : r.detail === "Base" ? "Base" : r.status === "paid" ? "Hyperliquid" : "—";
+          const tx = r.tx ? ext(`${BASESCAN}/tx/${r.tx}`, "tx") : bridge && r.payTo ? ext(`${BASESCAN}/address/${r.payTo}#tokentxns`, "wallet") : "";
+          const detail = r.detail && r.detail !== "Base" ? `<span class="muted">${esc(r.detail)}</span>` : "";
+          return `<tr><td class="muted" title="${esc(when(r.time))}">${esc(ago(r.time))}</td><td class="ap-nw"><b class="${c}">${label}</b> ${what}</td>
+            <td>$${Number(r.usd)}</td><td class="muted">${rail}</td><td>${detail}</td><td class="ap-tx">${tx}</td></tr>`;
+        }).join("") + "</tbody>"
+      : `<tbody><tr><td class="muted">No payments yet.</td></tr></tbody>`;
+    renderPayTabs();
+  }
+  function renderPayTabs() {
+    const tabs = (el, items, cur, attr) => ($(el).innerHTML = items.map(([v, l]) => `<button type="button" aria-pressed="${v === cur}" data-${attr}="${v}">${l}</button>`).join(""));
+    tabs("spTabs", [["week", "7D"], ["month", "30D"], ["allTime", "ALL"]], S.spRange, "sprange");
+    tabs("plTabs", [["all", "ALL"], ["paid", "PAID"], ["base", "TO BASE"], ["refused", "REFUSED"]], S.payFilter, "payfilter");
+  }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-sprange],button[data-payfilter]");
+    if (!b) return;
+    if (b.dataset.sprange) S.spRange = b.dataset.sprange;
+    if (b.dataset.payfilter) { S.payFilter = b.dataset.payfilter; S.payLimit = 25; }
+    renderPayments();
+  });
+  $("payMore").addEventListener("click", () => { S.payLimit += 50; renderPayments(); });
+
   // ------------------------------------------------------------ boot
   if (!id) return notFound();
   renderTabs();
@@ -409,8 +550,9 @@
   Echo.startFeed();
   Echo.loadStatus();
   Echo.api("/leaders").then((l) => { S.scored = l || []; if (S.agent) renderHero(); }).catch(() => {});
-  loadAgent();
+  loadAgent().then(() => { setView(S.view, false); loadPayments(); });
   loadFunding();
+  setInterval(loadPayments, 30000);
   setInterval(loadAgent, 30000);
   setInterval(loadBook, 5000);
   setInterval(loadFills, 60000);

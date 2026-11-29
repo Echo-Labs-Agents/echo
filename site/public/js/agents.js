@@ -820,6 +820,13 @@
   window.EchoAgents = {
     _leaderFill: leaderFill, // for testing/demo
     _agentFill: agentFill,
+    // open one of a card's panels (used by the agent page's Payments tab); only deployers see panels
+    openPanel(id, panel) {
+      const a = S.agents.get(Number(id));
+      if (!a || a.panel === panel) return;
+      a.panel = panel; a.draft = null; a.payDraft = null; a.probe = null;
+      renderFund(a);
+    },
     // list: the keeper's /agents response
     update(list, container, emptyText) {
       if (!list.length) {

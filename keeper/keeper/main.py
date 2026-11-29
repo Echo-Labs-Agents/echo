@@ -295,6 +295,7 @@ def main() -> None:
         "/leaders": lambda: db.top_leaders(100),
         "/agents": agents_view,
         "/status": status_view,
+        "/payments": lambda: payments.history(500),
         "/funding-plan": lambda: [
             {"epoch": r["epoch"], "agent_id": r["agent_id"], "amount_wei": r["amount_wei"], "tx": r["tx"],
              "status": r["status"]}
