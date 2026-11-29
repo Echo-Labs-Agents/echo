@@ -357,6 +357,5 @@ body.has-bgfx { background: transparent; }  /* html keeps the page colour; the c
   .ap-face { font-size: 22px; min-width: 0; }
 }
 
-/* link from a card to its agent page */
-.acard .aopen { font-size: 11px; letter-spacing: .08em; color: var(--muted); text-decoration: none; margin-left: 10px; }
-.acard .aopen:hover { color: var(--accent); }
+/* button from a card to its agent page */
+.acard .aview { width: 100%; min-height: 40px; margin-top: 2px; }

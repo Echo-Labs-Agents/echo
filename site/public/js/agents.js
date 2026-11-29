@@ -160,7 +160,7 @@
     const risk = RISK[a.risk] || "";
     return `<article class="acard" id="acard-${a.id}">
       <header>
-        <b>#${a.id} ${esc(a.name)} <span class="amode" data-k="mode"></span>${ON_PAGE ? "" : `<a class="aopen" href="/agent/${a.id}">OPEN ↗</a>`}</b>
+        <b>#${a.id} ${esc(a.name)} <span class="amode" data-k="mode"></span></b>
         <span class="astatus" data-k="status"></span>
       </header>
       <div class="abody">
@@ -178,6 +178,7 @@
       <div class="afills" data-k="fills"></div>
       <div class="apays" data-k="pays"></div>
       <div class="afund" data-k="fund"></div>
+      ${ON_PAGE ? "" : `<a class="btn aview" data-k="view" href="/agent/${a.id}">${isMine(a) ? "Control agent →" : "View agent →"}</a>`}
     </article>`;
   }
 
@@ -197,6 +198,8 @@
       q("line").textContent = st.text;
       if (Echo.tick % 10 === 0) {
         q("ctl").textContent = ctlSummary(a);
+        const view = q("view");
+        if (view) view.textContent = isMine(a) ? "Control agent →" : "View agent →";
         q("mode").textContent = a.mode === "own" ? "OWN FUNDS" : "POOL";
         q("mode").className = "amode " + (a.mode === "own" ? "own" : "pool");
         const color = { Live: "accent", Stopped: "rose", Pending: "muted", Retired: "dim" }[a.status] || "muted";
