@@ -298,8 +298,11 @@ class Copier:
             self._pnl_cache[agent_id] = hit
         day = hit[1]
         if day is not None:
-            pnl, start = day
-            return daily_stop_hit(start, start + pnl, a.caps)
+            pnl, _start = day
+            # Measure the loss against the money the agent is trading now, minus today's PnL. The account
+            # value 24h ago is the wrong base when the agent was funded in the last 24h: a fresh $290 pool
+            # payout on top of a $2 account turned a $0.20 dip into a "10% loss" and stopped the agent.
+            return daily_stop_hit(equity - pnl, equity, a.caps)
 
         today = utc_day()
         st = self.db.agent(agent_id)
@@ -363,6 +366,25 @@ class Copier:
         if self._close_all(a, book):
             self._retired_flat.add(agent_id)
             self._event(a, "retired")
+
+    def recheck_stopped(self) -> None:
+        """Resume agents marked Stopped whose 24h loss isn't actually past their stop (once, at startup:
+        undoes stops made by the old rule, which measured new deposits as part of the loss base)."""
+        for a in list(self.agents.values()):
+            if a.status != "Stopped" or not int(a.vault, 16) or not self.hl.has_key(a.vault):
+                continue
+            try:
+                equity = self.hl.book(a.vault).account_value
+                self._pnl_cache.pop(a.id, None)
+                if self._stop_check(a.id, a, equity):
+                    continue
+                self.chain.set_status(a.id, "Live")
+                a.status = "Live"
+                self.db.set_agent(a.id, stopped_day=None)
+                log.info("agent %s: not past its daily stop after all, resumed", a.id)
+                self._event(a, "resumed", reason="daily stop re-checked")
+            except Exception as e:  # noqa: BLE001
+                log.warning("re-check stop for agent %s: %s", a.id, e)
 
     def daily_reset(self) -> None:
         """New UTC day: resume agents the daily stop paused yesterday (or earlier)."""

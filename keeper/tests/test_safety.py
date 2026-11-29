@@ -145,3 +145,46 @@ def test_retired_agent_gets_its_positions_closed():
 
     c.sync_agents()  # flat now: no more checks
     assert c._q.empty()
+
+
+# ------------------------------------------------------------ daily stop base
+
+class PnlHL(FakeHL):
+    def __init__(self, equity, pnl, start):
+        super().__init__({})
+        self.equity, self.pnl, self.start = equity, pnl, start
+    def book(self, _): return Book(account_value=self.equity, positions={}, entries={})
+    def day_pnl(self, _): return (self.pnl, self.start)
+
+
+def test_fresh_pool_payout_does_not_turn_a_tiny_dip_into_a_daily_stop():
+    # 24h ago the account held $2 (activation). Then $290 of pool money landed and it lost $0.18.
+    a = agent()
+    a.caps = Caps(max_leverage=10, max_position_bps=2000, daily_stop_bps=1200)
+    c = copier(PnlHL(equity=290.07, pnl=-0.18, start=2.0), FakeChain())
+    assert c._stop_check(7, a, 290.07) is False
+
+
+def test_a_real_loss_still_stops_the_agent():
+    a = agent()  # 6% stop
+    c = copier(PnlHL(equity=930.0, pnl=-70.0, start=1000.0), FakeChain())
+    assert c._stop_check(7, a, 930.0) is True
+
+
+def test_wrongly_stopped_agents_are_resumed_at_startup():
+    a = agent("Stopped")
+    a.caps = Caps(max_leverage=10, max_position_bps=2000, daily_stop_bps=1200)
+    chain = FakeChain([a])
+    c = copier(PnlHL(equity=290.07, pnl=-0.18, start=2.0), chain)
+    c.sync_agents()
+    c.recheck_stopped()
+    assert chain.statuses == [(7, "Live")] and c.agents[7].status == "Live"
+
+
+def test_properly_stopped_agents_stay_stopped_at_startup():
+    a = agent("Stopped")
+    chain = FakeChain([a])
+    c = copier(PnlHL(equity=930.0, pnl=-70.0, start=1000.0), chain)
+    c.sync_agents()
+    c.recheck_stopped()
+    assert chain.statuses == []

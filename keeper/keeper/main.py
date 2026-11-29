@@ -45,6 +45,8 @@ def main() -> None:
     modes = Modes(db)
     copier = Copier(hl, chain, db, feed, cfg.slippage, cfg.dry_run, controls)
     copier.sync_agents()
+    if not cfg.dry_run:
+        copier.recheck_stopped()
 
     funder = None
     if cfg.funding_key:
