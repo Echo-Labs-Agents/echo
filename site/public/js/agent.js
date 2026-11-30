@@ -604,7 +604,7 @@
   async function connect() {
     try { await EchoWallet.connect(); } catch (e) { alert((e && e.message) || "Couldn't connect."); }
   }
-  $("connect").addEventListener("click", connect);
+  $("connect").addEventListener("click", () => (EchoWallet.privy && EchoWallet.account ? EchoWallet.menu($("connect")) : connect()));
   document.addEventListener("echo:wallet", () => {
     $("connect").textContent = EchoWallet.account ? Echo.short(EchoWallet.account) : "Sign in";
     if (S.agent) { renderHero(); openPayPanel(); renderPayments(); }

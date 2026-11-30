@@ -228,27 +228,7 @@
       return null;
     }
   }
-  // signed in through Privy: the button opens a small menu (copy address, sign out) instead of reconnecting
-  function walletMenu() {
-    let m = document.getElementById("walletMenu");
-    if (m) { m.remove(); return; }
-    const p = EchoWallet.privy || {};
-    m = document.createElement("div");
-    m.id = "walletMenu"; m.className = "walletmenu"; m.setAttribute("role", "menu");
-    m.innerHTML = `<div class="wm-who">${Echo.esc(p.label || (p.embedded ? "Echo wallet" : "Wallet"))}<span>${Echo.esc(EchoWallet.account || "")}</span></div>
-      <button type="button" role="menuitem" data-wm="copy">Copy address</button>
-      <button type="button" role="menuitem" data-wm="out">Sign out</button>`;
-    $("connect").after(m);
-    m.addEventListener("click", async (e) => {
-      const b = e.target.closest("button"); if (!b) return;
-      if (b.dataset.wm === "copy") { try { await navigator.clipboard.writeText(EchoWallet.account); b.textContent = "Copied"; } catch (_) {} return; }
-      if (b.dataset.wm === "out") { m.remove(); await EchoWallet.disconnect(); }
-    });
-    setTimeout(() => document.addEventListener("click", function off(ev) {
-      if (!m.contains(ev.target) && ev.target !== $("connect")) { m.remove(); document.removeEventListener("click", off); }
-    }), 0);
-  }
-  $("connect").addEventListener("click", () => (EchoWallet.privy && EchoWallet.account ? walletMenu() : connect()));
+  $("connect").addEventListener("click", () => (EchoWallet.privy && EchoWallet.account ? EchoWallet.menu($("connect")) : connect()));
 
   // email / social sign-in makes a fresh, empty wallet: show where to send HYPE before it can deploy
   let fundTimer = 0;

@@ -59,6 +59,40 @@
       document.dispatchEvent(new CustomEvent("echo:wallet"));
       return this.account;
     },
+    // Privy email / social users: open Privy's export window so they can move this wallet into
+    // MetaMask or Rabby (to list an agent NFT on a marketplace, say). Only Privy ever shows the key.
+    async exportKey() {
+      if (!this.privy || !this.privy.embedded) throw new Error("Only wallets made at sign-in can be exported.");
+      if (!window.EchoPrivy || !window.EchoPrivy.exportWallet) throw new Error("Refresh the page and try again.");
+      await window.EchoPrivy.exportWallet(this.privy.address);
+    },
+    // signed in through Privy: the account button opens this menu (copy address, export, sign out)
+    menu(btn) {
+      let m = document.getElementById("walletMenu");
+      if (m) { m.remove(); return; }
+      const p = this.privy || {};
+      const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+      m = document.createElement("div");
+      m.id = "walletMenu"; m.className = "walletmenu"; m.setAttribute("role", "menu");
+      m.innerHTML = `<div class="wm-who">${esc(p.label || (p.embedded ? "Echo wallet" : "Wallet"))}<span>${esc(this.account || "")}</span></div>
+        <button type="button" role="menuitem" data-wm="copy">Copy address</button>
+        ${p.embedded ? `<button type="button" role="menuitem" data-wm="export">Export wallet<i>Use it in MetaMask or Rabby, e.g. to list your agent on an NFT marketplace. Keep the key private: anyone with it controls this wallet and its agents.</i></button>` : ""}
+        <button type="button" role="menuitem" data-wm="out">Sign out</button>`;
+      btn.after(m);
+      m.addEventListener("click", async (e) => {
+        const b = e.target.closest("button"); if (!b) return;
+        if (b.dataset.wm === "copy") { try { await navigator.clipboard.writeText(this.account); b.textContent = "Copied"; } catch (_) {} return; }
+        if (b.dataset.wm === "export") {
+          m.remove();
+          try { await this.exportKey(); } catch (err) { if (!/closed|cancel/i.test(String(err && err.message))) alert((err && err.message) || "Couldn't open the export window."); }
+          return;
+        }
+        if (b.dataset.wm === "out") { m.remove(); await this.disconnect(); }
+      });
+      setTimeout(() => document.addEventListener("click", function off(ev) {
+        if (!m.contains(ev.target) && ev.target !== btn) { m.remove(); document.removeEventListener("click", off); }
+      }), 0);
+    },
     async disconnect() {
       if (this.privy && window.EchoPrivy && window.EchoPrivy.logout) await window.EchoPrivy.logout();
       this.privy = null;

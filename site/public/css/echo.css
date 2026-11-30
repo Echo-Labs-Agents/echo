@@ -384,7 +384,7 @@ body.has-bgfx { background: transparent; }  /* html keeps the page colour; the c
 .ap-nw { white-space: nowrap; }
 
 /* X + GitHub links in the top bar */
-.topright { display: flex; align-items: center; gap: 14px; }
+.topright { display: flex; align-items: center; gap: 14px; position: relative; }
 .social { display: flex; align-items: center; gap: 4px; }
 .sico { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; color: var(--muted); border: 1px solid transparent; }
 .sico:hover { color: var(--accent); border-color: var(--line2); }
@@ -664,12 +664,13 @@ body.has-toasts .afund-msg { display: none !important; }
 .toast[data-kind="warn"] { border-color: #f0d48f; } .toast[data-kind="warn"] .ti, .toast[data-kind="warn"] .tt { color: #f0d48f; }
 @media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
 /* Privy sign-in: wallet menu + "fund your wallet" step */
-.walletmenu { position: absolute; z-index: 120; margin-top: 8px; right: 0; min-width: 260px; background: #0f110f; border: 1px solid var(--line2); box-shadow: 0 14px 40px rgba(0, 0, 0, .6); display: flex; flex-direction: column; }
+.walletmenu { position: absolute; z-index: 120; top: 100%; margin-top: 8px; right: 0; min-width: 260px; background: #0f110f; border: 1px solid var(--line2); box-shadow: 0 14px 40px rgba(0, 0, 0, .6); display: flex; flex-direction: column; }
 .walletmenu .wm-who { padding: 12px 14px; border-bottom: 1px solid var(--line); font-size: 12px; color: var(--text); display: flex; flex-direction: column; gap: 4px; }
 .walletmenu .wm-who span { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .walletmenu button { background: none; border: 0; border-bottom: 1px solid var(--line); color: var(--text); font: inherit; font-size: 12.5px; text-align: left; padding: 12px 14px; cursor: pointer; min-height: 44px; }
 .walletmenu button:last-child { border-bottom: 0; color: var(--rose); }
 .walletmenu button:hover { background: var(--panel2); }
+.walletmenu button i { display: block; font-style: normal; font-size: 11px; line-height: 1.45; color: var(--muted); margin-top: 4px; }
 .fundhint { border: 1px solid #f0d48f; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
 .fundhint.ok { border-color: var(--accent); }
 .fundhint .fh-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; }

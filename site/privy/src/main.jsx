@@ -8,7 +8,7 @@
 import "./polyfills.js";
 import React, { useEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { PrivyProvider, usePrivy, useWallets, useLogin } from "@privy-io/react-auth";
+import { PrivyProvider, usePrivy, useWallets, useLogin, useExportWallet } from "@privy-io/react-auth";
 import { defineChain } from "viem";
 
 const cfg = window.ECHO_CONFIG || {};
@@ -37,6 +37,7 @@ const emit = (name, detail) => document.dispatchEvent(new CustomEvent(name, { de
 function Bridge() {
   const { ready, authenticated, logout, user } = usePrivy();
   const { wallets, ready: walletsReady } = useWallets();
+  const { exportWallet } = useExportWallet();
   const { login } = useLogin({
     onError: (error) => emit("echo:privy-error", { error: String(error || "cancelled") }),
   });
@@ -45,9 +46,11 @@ function Bridge() {
     if (!ready) return;
     bridge.login = () => login();
     bridge.logout = async () => { await logout(); emit("echo:privy", null); };
+    // Privy's own modal shows the embedded wallet's key on Privy's domain: the site never sees it
+    bridge.exportWallet = (address) => exportWallet(address ? { address } : undefined);
     bridge.authenticated = authenticated;
     markReady();
-  }, [ready, authenticated, login, logout]);
+  }, [ready, authenticated, login, logout, exportWallet]);
 
   useEffect(() => {
     let live = true;
