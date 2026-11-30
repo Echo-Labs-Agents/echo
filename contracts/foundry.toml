@@ -7,6 +7,8 @@ optimizer = true
 optimizer_runs = 200
 # Elysium is an Arbitrum Orbit chain; paris keeps bytecode free of newer opcodes.
 evm_version = "paris"
+# the art preview test writes its SVGs here
+fs_permissions = [{ access = "read-write", path = "./nft-preview" }]
 
 [rpc_endpoints]
 elysium = "${ELYSIUM_RPC_URL}"

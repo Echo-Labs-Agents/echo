@@ -24,6 +24,10 @@ contract RegistryHarness is AgentRegistryV2 {
     function xml(string memory n) external pure returns (string memory) {
         return _xmlEscape(n);
     }
+
+    function svg(uint256 id) external view returns (string memory) {
+        return _svgOf(id);
+    }
 }
 
 contract GoodReceiver {
@@ -554,6 +558,102 @@ contract AgentRegistryV2Test is Test {
     function test_base64_matches_the_reference_encoder(bytes memory data) public view {
         vm.assume(data.length < 400);
         assertEq(reg.b64(data), vm.toBase64(data));
+    }
+
+    // ---------------------------------------------------------------- the art: the agent's face from the site
+
+    function _has(string memory s, string memory sub) internal pure returns (bool) {
+        return vm.indexOf(s, sub) != type(uint256).max;
+    }
+
+    function test_art_is_the_agents_face_from_the_site() public {
+        _seal();
+        uint256 id = _deploy(alice); // id 1 -> the site's face 1
+        _live(id);
+        string memory s = reg.svg(id);
+        assertTrue(_has(s, unicode" /#\\ "), "top");
+        assertTrue(_has(s, unicode"[^ ^]"), "eyes");
+        assertTrue(_has(s, unicode"[- -]"), "blink frame");
+        assertTrue(_has(s, unicode" /_\\ "), "mouth");
+        assertTrue(_has(s, "<animate"), "blinks");
+        assertTrue(_has(s, unicode">● LIVE<"), "status");
+        assertTrue(_has(s, ">ORACLE-01<"), "name");
+        assertTrue(_has(s, ">AGENT #1<"), "number");
+        assertTrue(_has(s, unicode">BALANCED · 5x MAX<"), "risk chip");
+        assertTrue(_has(s, ">TRADEABLE<"), "tradeable chip");
+        assertTrue(_has(s, "echolabs.app/agent/1"), "link");
+        // the image in the metadata is exactly this SVG
+        assertTrue(_has(reg.json(id), string.concat("data:image/svg+xml;base64,", vm.toBase64(bytes(s)))));
+    }
+
+    function test_art_escapes_face_characters_and_follows_the_agent() public {
+        _seal();
+        _deploy(alice);
+        _deploy(alice);
+        uint256 id = _deploy(alice); // id 3 -> face 3, drawn with < and >
+        string memory s = reg.svg(id);
+        assertTrue(_has(s, unicode" &lt;|&gt; "), "top escaped");
+        assertTrue(_has(s, unicode"&lt;* *&gt;"), "eyes escaped");
+        assertFalse(_has(s, "<|>"), "no raw angle brackets");
+        assertTrue(_has(s, ">SETTING UP<"), "pending");
+
+        _live(id);
+        vm.prank(keeper);
+        reg.setTransferLock(id, true);
+        assertTrue(_has(reg.svg(id), ">LOCKED<"), "locked");
+
+        vm.prank(keeper);
+        reg.setStatus(id, AgentRegistryV2.Status.Stopped);
+        assertTrue(_has(reg.svg(id), unicode">■ STOPPED<"), "stopped");
+
+        vm.prank(alice);
+        reg.retire(id);
+        s = reg.svg(id);
+        assertTrue(_has(s, ">RETIRED<"), "retired");
+        assertTrue(_has(s, ">NOT TRADEABLE<"), "retired can't trade");
+    }
+
+    function test_art_faces_cycle_like_the_site_and_long_names_shrink() public {
+        _seal();
+        vm.startPrank(alice);
+        for (uint256 i; i < 8; ++i) {
+            reg.deploy{value: FEE}("X", _leaders1(), AgentRegistryV2.Risk.Degen);
+        }
+        uint256 id = reg.deploy{value: FEE}("abcdefghijklmnopqrstuvwxyz012345", _leaders1(), AgentRegistryV2.Risk.Conservative);
+        vm.stopPrank();
+        // agent 9 has the same face as agent 1 (id % 8), like Echo.avatar on the site
+        assertTrue(_has(reg.svg(id), unicode"[^ ^]"));
+        assertTrue(_has(reg.svg(7), unicode"(e e)"));
+        assertTrue(_has(reg.svg(8), unicode"(o o)"));
+        assertTrue(_has(reg.svg(id), 'font-size="32"'), "32 characters fit");
+        assertTrue(_has(reg.svg(id), unicode">CONSERVATIVE · 2x MAX<"));
+        assertTrue(_has(reg.svg(1), unicode">DEGEN · 10x MAX<"));
+    }
+
+    /// Writes a few cards to contracts/nft-preview/ (gitignored) so the art can be checked by eye.
+    function test_write_art_previews() public {
+        _seal();
+        string[8] memory names =
+            ["mew", "riskrider", "cat01", "slow trad3r", "kite", "night-shift-ops", "0xDEADBEEF", "a name that is thirty chars!!"];
+        vm.createDir("nft-preview", true);
+        for (uint256 i; i < 8; ++i) {
+            vm.prank(alice);
+            uint256 id = reg.deploy{value: FEE}(names[i], _leaders1(), AgentRegistryV2.Risk(i % 3));
+            if (i != 3) _live(id);
+            if (i % 2 == 0) {
+                vm.prank(keeper);
+                reg.setTransferLock(id, false);
+            }
+            if (i == 2) {
+                vm.prank(keeper);
+                reg.setStatus(id, AgentRegistryV2.Status.Stopped);
+            }
+            if (i == 5) {
+                vm.prank(alice);
+                reg.retire(id);
+            }
+            vm.writeFile(string.concat("nft-preview/agent-", vm.toString(id), ".svg"), reg.svg(id));
+        }
     }
 
     function test_locked_shows_in_traits() public {
