@@ -75,8 +75,9 @@ class HL:
                 mode = r
             elif isinstance(r, dict):
                 mode = r.get("abstraction") or r.get("type") or mode
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001 - don't remember a guess: ask again next time
             log.warning("userAbstraction %s: %s", address, e)
+            return mode
         self._abstraction[a] = (time.time(), mode)
         return mode
 
@@ -96,6 +97,23 @@ class HL:
         if self.abstraction(address) != "disabled":
             equity += self.spot_balance_total(address, "USDC")
         return Book(equity, positions, entries)
+
+    def holdings_usd(self, address: str) -> float:
+        """Everything the account holds, for deciding whether its NFT may change hands: the perps
+        account value plus every spot balance (USDC bridged in from HyperEVM lands in spot, whatever the
+        account mode). Any non-USDC spot token counts as plenty, since we don't price it here. Raises if
+        either read fails, so the caller can keep the token locked."""
+        s = self.info.user_state(address)
+        total = float(s["marginSummary"]["accountValue"])
+        for b in self.info.spot_user_state(address).get("balances", []):
+            amt = float(b.get("total") or 0)
+            if amt <= 0:
+                continue
+            if b["coin"] in ("USDC", "USDT0", "USDH", "USDE"):
+                total += amt
+            else:
+                return float("inf")
+        return total
 
     def spot_balance_total(self, address: str, coin: str) -> float:
         for b in self.info.spot_user_state(address).get("balances", []):

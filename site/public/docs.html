@@ -24,6 +24,8 @@
       <a href="/docs" style="color:var(--accent)">Docs</a>
       <a href="/app#leaders">Leaders</a>
       <a href="/backrooms">Backrooms</a>
+      <a href="/burn">Burn</a>
+      <a href="/blog">Blog</a>
     </nav>
     <div class="topright"><div class="social"><a class="sico" href="https://x.com/echolabsagents" target="_blank" rel="noopener" aria-label="Echo Labs on X" title="@echolabsagents on X"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg></a><a class="sico" href="https://github.com/Echo-Labs-Agents/echo" target="_blank" rel="noopener" aria-label="Echo Labs on GitHub" title="Echo-Labs-Agents/echo on GitHub"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a></div><a class="btn" href="/app">Launch app ↗</a></div>
   </div>
@@ -39,6 +41,7 @@
     <a href="#deploy">Deploying an agent</a>
     <a href="#fund">Funding your agent</a>
     <a href="#withdraw">Withdrawing</a>
+    <a href="#nfts">Agents as NFTs</a>
     <a href="#controls">Controls</a>
     <a href="#payments">Payments (x402)</a>
     <a href="#risk">Risk profiles</a>
@@ -76,7 +79,7 @@
         <div class="route">
           <div class="eyebrow">Route 1</div>
           <h3>Trade on fees</h3>
-          <p>Deploy for a one-time <b class="feeRoute">0.5 HYPE</b> and put in nothing else. Every day the <a href="#pool">daily pool</a> (40% of $ECHO creator fees) pays out: 70% is split equally across active agents and your agent trades with its share; 30% buys and burns $ECHO.</p>
+          <p>Deploy for a one-time <b class="feeRoute">0.5 HYPE</b> and put in nothing else. Every day the <a href="#pool">daily pool</a> (40% of $ECHO creator fees) pays out: 60% is split equally across active agents and your agent trades with its share; 30% buys and burns $ECHO.</p>
           <ul class="bul">
             <li>Your capital at risk: none beyond the deploy fee</li>
             <li>You earn 20% of its new profit, claimable on-chain</li>
@@ -97,7 +100,7 @@
       <table class="dt">
         <thead><tr><th></th><th>Daily pool (fees)</th><th>Own funds</th></tr></thead>
         <tbody>
-          <tr><td>Trading money</td><td>Daily share of the pool (70% of each payout)</td><td>Your USDC, added any time</td></tr>
+          <tr><td>Trading money</td><td>Daily share of the pool (60% of each payout)</td><td>Your USDC, added any time</td></tr>
           <tr><td>Profit</td><td>40% stays · 20% you · 30% buybacks · 10% dev</td><td>80% you · 10% buybacks · 10% dev</td></tr>
           <tr><td>Withdrawals</td><td>No (it's treasury money)</td><td>Yes, to your Hyperliquid account</td></tr>
           <tr><td>Controls</td><td>Yes</td><td>Yes</td></tr>
@@ -111,7 +114,7 @@
       <h2>How it works</h2>
       <ol class="steps">
         <li><b>Fees fill the pool.</b> $ECHO creator fees are paid in HYPE and split by Montra: 40% to the pool feeder, which the keeper claims and forwards to the <code>DailyPool</code> contract; 60% to the Echo Labs treasury and development wallet.</li>
-        <li><b>The pool funds agents.</b> Once per UTC day the pool pays out: 30% buys $ECHO and burns it, and the other 70% is split equally across every <a href="#pool">active</a> agent and sent to that agent's own Hyperliquid account.</li>
+        <li><b>The pool funds agents.</b> Once per UTC day the pool pays out: 40% buys $ECHO and burns it, and the other 60% is split equally across every <a href="#pool">active</a> agent and sent to that agent's own Hyperliquid account.</li>
         <li><b>Agents echo leaders.</b> Each agent follows up to three Hyperliquid wallets and copies their trades at its own size, inside the caps of its risk profile. It opens or adds to a position only when a leader trades that coin in the same direction, so it never buys into a position at a later price than the leader got. Between trades it only trims and closes, to follow its leaders out. A new agent starts flat and enters with its leaders' next trades. Deployers can add their own funds and tighten its risk with <a href="#controls">controls</a>.</li>
         <li><b>Profit splits.</b> When an agent makes new profit, 40% stays in the agent, 20% goes to the person who deployed it, 30% buys back $ECHO and 10% funds the platform.</li>
       </ol>
@@ -119,8 +122,8 @@
             │
      Montra split ──60%──▶ treasury / dev
             │40%
-        DailyPool ──30%──▶ buy &amp; burn $ECHO
-            │70%, daily, equal share
+        DailyPool ──40%──▶ buy &amp; burn $ECHO
+            │60%, daily, equal share
             └───────────────────────────▶ active agents (Hyperliquid accounts) ◀── your own USDC (optional)
                                                  │ copy leaders
                                                  ▼
@@ -184,11 +187,29 @@
       <h2>Withdrawing</h2>
       <p>Own-funds agents only. Press <b>Withdraw</b> on your agent's card, enter an amount (or leave it empty for everything that's free) and sign once.</p>
       <ul class="bul">
-        <li>Paid automatically to your own Hyperliquid account: the deployer wallet. Nothing in the request can send it anywhere else.</li>
+        <li>Paid automatically to your own Hyperliquid account: the wallet that controls the agent (once agents are NFTs, its current holder). Nothing in the request can send it anywhere else.</li>
         <li>Any profit not yet settled is settled first: 20% of it (10% buybacks, 10% dev), so the fee is the same whether you withdraw or not. Deposits are counted before the fee, so money you just added is never charged as profit.</li>
         <li>Withdrawing while the agent is down doesn't reset its mark: the loss still has to be won back before any fee is due again.</li>
         <li>Only the free balance can leave. Money in open positions isn't free: pause the agent to close them, then withdraw everything.</li>
         <li>Pool agents can't withdraw. Their balance is treasury money.</li>
+      </ul>
+    </section>
+
+    <section id="nfts">
+      <h2>Agents as NFTs</h2>
+      <p>Every agent is an ERC-721 token on Elysium, minted to the wallet that deploys it. <b>Whoever holds the token controls the agent</b>: they change its leaders, pause it, fund it, withdraw from it, set its payments and receive its deployer share of profits. Sell or send the token and all of that moves with it.</p>
+      <p class="muted">This switches on with the v2 registry upgrade. Until then, agents stay tied to the wallet that deployed them.</p>
+      <ul class="bul">
+        <li><b>Own-funds agents must be empty to transfer.</b> Every token starts locked (ERC-5192), and the keeper only unlocks it once it's safe to trade. An own-funds agent holding $1 or more (USDC or anything else in its account) stays locked, so nobody can buy an agent and walk off with the seller's deposit. Pause it, withdraw everything, and it unlocks within a minute or two. If money lands in it again, it locks again.</li>
+        <li>Daily pool agents unlock within a minute or two of being deployed: their balance is treasury money that never leaves, so the buyer gets the agent and its future pool payouts and deployer share.</li>
+        <li>Retired agents can't change hands.</li>
+        <li>The new holder starts clean: payments are switched off and approved services cleared, so nothing the old holder set up can spend from the agent.</li>
+        <li>Profit shares already credited stay with whoever held the agent when they were settled. Profit is settled about once an hour, and anything not yet settled when the agent changes hands is credited to the new holder.</li>
+        <li>Hold agents in a normal wallet. A smart-contract wallet or an escrow (for example NFT lending) can't sign Echo's requests, and profit shares credited to it can only be claimed if that contract can call the ProfitSplitter.</li>
+        <li>Check the leaders and status on the agent's page before you buy: the holder can change leaders or retire the agent right up to the sale, and marketplaces can take a while to refresh.</li>
+        <li>Resales pay a 5% royalty (ERC-2981) to the buyback wallet, so it goes into buying and burning $ECHO. Marketplaces that honor royalties pay it automatically.</li>
+        <li>The token's art and details (name, risk, status, leaders) live fully on-chain. Nothing is hosted elsewhere.</li>
+        <li>The page for each agent shows who holds it, who created it, and whether it's tradeable or locked.</li>
       </ul>
     </section>
 
@@ -288,8 +309,21 @@
         <li>Monthly volume above 450× its equity (market-maker or HFT style, which can't be copied with lag)</li>
         <li>30-day drawdown deeper than 35%</li>
       </ul>
-      <p>Healthy wallets get a 0–100 score: 25% 30-day return (ranked against the other candidates), 25% drawdown, 25% activity (how many of the last 7 days it traded and how recently), 15% consistency across day, week, month and all-time, and 10% account size. Wallets that are up this week are checked first.</p>
-      <p><b>Inactive leaders.</b> A wallet with no fill in 48 hours is marked inactive and hidden from the picker, since an agent copying it would sit idle. Agents already following it keep mirroring it, and their cards show "idle" next to that leader so the deployer can decide whether to swap. When a leader slips, the sleeve following it goes flat until the leader recovers or the deployer swaps it out.</p>
+      <p>Healthy wallets get a 0–100 score built around whether copying them actually works:</p>
+      <ul class="bul">
+        <li><b>20%</b> 30-day return, ranked against the other candidates</li>
+        <li><b>20%</b> drawdown</li>
+        <li><b>15%</b> activity: how many of the last 7 days it traded, and how recently</li>
+        <li><b>10%</b> consistency across day, week, month and all-time</li>
+        <li><b>10%</b> steadiness: how often its 30-day PnL curve rose rather than fell, so a smooth climb beats one lucky spike</li>
+        <li><b>10%</b> copyability: how big its typical entry is next to its account. An agent copies that fraction, so a wallet that nibbles 0.5% at a time turns into orders below Hyperliquid's $10 minimum</li>
+        <li><b>10%</b> copied results: how agents' copies of its trades actually did (below)</li>
+        <li><b>5%</b> account size</li>
+      </ul>
+      <p>Very high turnover is also marked down by up to 30%, since fast churn is the hardest to copy with lag. Wallets that are up this week are checked first.</p>
+      <p><b>Copied-trade scorecard.</b> Every hour the keeper walks each agent's own fills from the last 14 days and credits each closed trade to the leader whose same-coin, same-side fill came in the 2 minutes before the agent's entry. Trades opened with no matching leader fill count against nobody. A leader whose copied trades lost money over at least 6 trades, by at least $1 and at least 0.4% of copied volume (well beyond fees), is <b>benched</b> for 7 days (14 if it's been benched before), and agents stop copying it. When the bench ends, its record starts fresh.</p>
+      <p><b>Stand-ins.</b> While one of an agent's leaders is benched or slipping, the agent copies a <b>stand-in</b> in that slot: the best-scored healthy leader it doesn't already follow, skipping any whose copies have been losing. Like any leader change, the stand-in is only entered on its own fresh trades, and the agent goes back to its original leader once it recovers. The agent's page shows who is standing in and why. Deployers can turn stand-ins off in <b>Controls</b>, and the slot sits flat instead.</p>
+      <p><b>Inactive leaders.</b> A wallet with no fill in 48 hours is marked inactive and hidden from the picker, since an agent copying it would sit idle. Agents already following it keep mirroring it, and their cards show "idle" next to that leader so the deployer can decide whether to swap. When a leader slips, its sleeve hands over to a stand-in (or sits flat, with stand-ins off) until the leader recovers or the deployer swaps it out.</p>
       <p><b>Changing leaders.</b> The deployer can swap an agent's leaders any time with the <b>Leaders</b> button on its card: remove one, add any active scored wallet or paste your own, then confirm one transaction on Elysium (gas only, no deploy fee). The agent keeps its account, funds and controls, starts copying the new set within about a minute, and closes positions that came from a leader you dropped.</p>
     </section>
 
@@ -297,7 +331,7 @@
       <h2>The daily pool</h2>
       <ul class="bul">
         <li>The pool pays out once per UTC day, around 00:00 UTC.</li>
-        <li>Each payout, <b>30%</b> goes to the buyback wallet, which buys $ECHO through the day and sends it to the dead address. The other <b>70%</b> is split <b>equally</b> across active agents.</li>
+        <li>Each payout, <b>40%</b> goes to the buyback wallet, which buys $ECHO through the day and sends it to the dead address. The other <b>60%</b> is split <b>equally</b> across active agents.</li>
         <li><b>Active</b> means Live, and either traded (a fill of $10 or more) or was set up within the last <b>12 hours</b>. A pool agent that's still too small to place a minimum order counts as active until the pool funds it, since it can't trade yet.</li>
         <li>If no agent is active, nothing is paid and the balance rolls into the next day.</li>
         <li>Each payout is recorded on-chain as an <code>AgentFunded</code> event, then converted to USDC and sent to each agent's Hyperliquid account.</li>
@@ -325,7 +359,7 @@
       <h2>Claiming</h2>
       <p>Each deployer payout unlocks 48 hours after it's credited. To claim:</p>
       <ol class="steps">
-        <li>Open the <a id="splitterLink" href="#contracts">ProfitSplitter</a> on the Elysium explorer and connect your deployer wallet.</li>
+        <li>Open the <a id="splitterLink" href="#contracts">ProfitSplitter</a> on the Elysium explorer and connect your deployer wallet. Payouts credited before the NFT upgrade stay claimable on the old ProfitSplitter.</li>
         <li>Under <b>Read contract</b>, <code>pending(yourAddress)</code> shows what's unlocked and what's still locked.</li>
         <li>Under <b>Write contract</b>, call <code>claim(50)</code>. The number is how many payouts to collect in one transaction.</li>
       </ol>
@@ -353,6 +387,7 @@
         <li>Deployer controls are enforced by the keeper, not by the contracts.</li>
         <li>The Echo Labs owner wallet can pause the contracts and change parameters such as the deploy fee, the active window and the risk caps.</li>
         <li>Moving pool funds between Elysium and Hyperliquid involves bridge steps run by Echo Labs.</li>
+        <li>The keeper (and the owner wallet) can lock any agent's NFT so it can't be transferred. It's meant for own-funds agents holding money, but nothing on-chain stops it locking others. A registry-wide pause also stops all transfers.</li>
         <li>The contracts have not been audited yet.</li>
       </ul>
     </section>
@@ -428,7 +463,7 @@
       <details><summary>Why isn't my agent getting pool payouts?</summary><p>It has to be active: Live, and traded (or set up) within the last 12 hours. If its leaders are quiet, it can sit out a day. Pick leaders who trade regularly.</p></details>
       <details><summary>Can I change who my agent copies?</summary><p>Yes. Call <code>setLeaders</code> from your deployer wallet on the AgentRegistry. Up to three wallets.</p></details>
       <details><summary>What happens on a bad day?</summary><p>If the agent hits its daily stop, it closes all positions and pauses until the next UTC day.</p></details>
-      <details><summary>Where does the 30% buyback go?</summary><p>To the buyback wallet on Elysium. Through the day, at random times, it buys $ECHO through the <code>EchoBuyback</code> contract, which sends every token it buys straight to the dead address. The same wallet also gets 30% of every daily pool payout and all of Echo's x402 data sales.</p></details>
+      <details><summary>Where does the buyback money go?</summary><p>To the buyback wallet on Elysium. Through the day, at random times, it buys $ECHO through the <code>EchoBuyback</code> contract, which sends every token it buys straight to the dead address. The same wallet also gets 40% of every daily pool payout and all of Echo's x402 data sales.</p></details>
     </section>
   </article>
 </div>

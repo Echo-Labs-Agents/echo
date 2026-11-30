@@ -12,7 +12,14 @@ from keeper import x402 as X
 from keeper.controls import Controls
 from keeper.db import DB
 from keeper.modes import Modes
-from keeper.payments import Payments, validate
+from keeper.payments import Payments
+from keeper.payments import validate as _validate
+
+HOLDER = "0x" + "ab" * 20  # the wallet that holds agent 4 and signed its payment settings
+
+
+def validate(raw, *a, **k):
+    return {**_validate(raw, *a, **k), "owner": HOLDER}
 
 ACCT = "0x" + "a1" * 20          # agent account = its address on Base too
 SELLER = "0x" + "5e" * 20
@@ -83,7 +90,7 @@ def make(tmp_path, mode="own", free=60.0, arrive=True, policy=None, pool=None, f
     payer = X.Payer(hl, db, SimpleNamespace(broadcast=lambda e: None), payments, controls, modes,
                     lambda agent: ACCT, False, False, get=get, base=rail, topup_usd=3.0, pool=pool)
     return SimpleNamespace(db=db, hl=hl, chain=chain, payer=payer, payments=payments, sales=sales,
-                           agent=SimpleNamespace(id=4, name="cat01", vault=ACCT))
+                           agent=SimpleNamespace(id=4, name="cat01", vault=ACCT, deployer=HOLDER))
 
 
 def test_bridges_a_float_then_pays_on_base(tmp_path):

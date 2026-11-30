@@ -51,6 +51,7 @@ class Controls:
 
 class DB:
     def slipping(self): return set()
+    def standins(self): return {}
     def push_feed(self, e): pass
     def agent(self, _): return None
     def set_agent(self, *a, **k): pass

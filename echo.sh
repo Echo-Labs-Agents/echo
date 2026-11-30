@@ -28,6 +28,9 @@
 #   ./echo.sh settle-auto [--execute]  settle agents' profit + move buyback USDC to Elysium (dry run without --execute)
 #   ./echo.sh settle-schedule      run settle-auto --execute every hour on this Mac (launchd)
 #   ./echo.sh settle-unschedule    stop the hourly settlement
+#   ./echo.sh v2-deploy [--execute]   agents as NFTs: pause v1, deploy v2 (paused) with every agent, fees to the new pool (dry run without --execute)
+#   ./echo.sh v2-verify            verify the v2 contracts on the Elysium explorer
+#   ./echo.sh v2-switch [--execute]   after the next daily payout: move keeper + site to v2, unpause it (dry run without --execute)
 #   ./echo.sh status            agents on-chain + what the keeper sees
 #   ./echo.sh settle-withdraw   move 60% of each agent's new profit to the funding wallet
 #   ./echo.sh settle-finalize <hype_wei>   split HYPE on Elysium across settlements (ProfitSplitter)
@@ -39,6 +42,181 @@ set -euo pipefail
 NETWORK="${NETWORK:-testnet}"
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 ENV="$ROOT/.env.$NETWORK"
+
+# ------------------------------------------------------------------ agents as NFTs (v2)
+# Cutover, in order:
+#   1. ./echo.sh v2-deploy --execute   pauses v1 (no new v1 agents), deploys v2 PAUSED with every agent
+#                                      imported and every token locked, points fees at the new pool
+#   2. wait for the next daily payout (00:00 UTC): the old pool pays out what it already holds
+#   3. ./echo.sh v2-switch --execute   syncs statuses, moves the keeper + site to v2, unpauses v2
+
+lc() { printf %s "$1" | tr A-F a-f; }
+ccall() { cast call "$@" --rpc-url "$ELYSIUM_RPC_URL" | cut -d' ' -f1; }
+
+# owner_tx ADDR "sig(types)" args...: send as the contract owner if DEPLOYER_KEY owns it, else explain how
+owner_tx() {
+  local addr="$1" sig="$2"; shift 2
+  local owner dep
+  owner=$(cast call "$addr" "owner()(address)" --rpc-url "$ELYSIUM_RPC_URL")
+  dep=$(cast wallet address --private-key "$DEPLOYER_KEY" 2>/dev/null || true)
+  if [ "$(lc "$dep")" = "$(lc "$owner")" ]; then
+    cast send "$addr" "$sig" "$@" --private-key "$DEPLOYER_KEY" --rpc-url "$ELYSIUM_RPC_URL" | grep -E "^(status|transactionHash)"
+  else
+    echo "  Send this from the owner wallet ($owner):"
+    # the explorer only loads checksummed addresses
+    echo "    $EXPLORER/address/$(cast to-check-sum-address "$addr") -> Contract -> Write contract -> ${sig%%(*}($*)"
+    echo "    or raw calldata to $addr: $(cast calldata "$sig" "$@")"
+    read -r -p "  Press Enter once it's confirmed... " _
+  fi
+}
+
+cmd_v2_deploy() {
+  need forge "install Foundry"; need cast "install Foundry"; load
+  [ -n "${REGISTRY_ADDRESS:-}" ] || die "REGISTRY_ADDRESS (v1) isn't set in $ENV"
+  [ -z "${REGISTRY_V2_ADDRESS:-}" ] || die "v2 is already deployed ($REGISTRY_V2_ADDRESS). Next: ./echo.sh v2-switch after the daily payout"
+  cd "$ROOT/contracts"
+  say "Contract tests first"
+  if ! forge test >/dev/null 2>&1; then forge test -vv | tail -60; die "tests fail: not deploying"; fi
+  echo "  all passing"
+  export V2_DEPLOYER_KEY="$DEPLOYER_KEY" OLD_REGISTRY="$REGISTRY_ADDRESS" DEV_WALLET="$DEV_WALLET" OPERATOR="$OPERATOR" \
+         FUNDING_WALLET="$FUNDING_WALLET" BUYBACK_WALLET="$BUYBACK_WALLET"
+  if [ "${1:-}" != "--execute" ]; then
+    say "Dry run: simulating against mainnet (nothing is sent)"
+    DRY_RUN=true forge script script/DeployV2.s.sol --rpc-url "$ELYSIUM_RPC_URL"
+    echo
+    echo "With --execute this will:"
+    echo "  1. pause the v1 registry: no new agents or leader changes until v2-switch (copying, payouts, funding carry on)"
+    echo "  2. deploy v2 paused, import all $(ccall "$REGISTRY_ADDRESS" "agentCount()(uint256)") agents, every token locked"
+    echo "  3. point the FeeRouter at the new pool (the old pool still pays what it holds at 00:00 UTC)"
+    return
+  fi
+
+  say "1/3 Pausing the v1 registry"
+  [ "$(cast call "$REGISTRY_ADDRESS" "paused()(bool)" --rpc-url "$ELYSIUM_RPC_URL")" = "true" ] \
+    || owner_tx "$REGISTRY_ADDRESS" "setPaused(bool)" true
+  [ "$(cast call "$REGISTRY_ADDRESS" "paused()(bool)" --rpc-url "$ELYSIUM_RPC_URL")" = "true" ] || die "v1 isn't paused yet"
+
+  say "2/3 Deploying v2 and importing every agent"
+  forge script script/DeployV2.s.sol --rpc-url "$ELYSIUM_RPC_URL" --broadcast || die "deploy failed (v1 stays paused: re-run, or unpause it with setPaused(false))"
+  local run="broadcast/DeployV2.s.sol/$CHAIN_ID/run-latest.json"
+  [ -f "$run" ] || die "no $run: nothing was broadcast"
+  eval "$(python3 - "$run" <<'PY'
+import json, sys
+names = {"AgentRegistryV2": "REGISTRY_V2_ADDRESS", "DailyPool": "POOL_V2_ADDRESS", "ProfitSplitter": "SPLITTER_V2_ADDRESS"}
+for tx in json.load(open(sys.argv[1]))["transactions"]:
+    if tx.get("transactionType") == "CREATE" and tx.get("contractName") in names:
+        print(f'{names[tx["contractName"]]}={tx["contractAddress"]}')
+PY
+)"
+  for k in REGISTRY_V2_ADDRESS POOL_V2_ADDRESS SPLITTER_V2_ADDRESS; do
+    [ -n "${!k:-}" ] || die "couldn't read $k from $run"
+    setvar "$k" "${!k}"
+    echo "$k=${!k}   $EXPLORER/address/$(cast to-check-sum-address "${!k}")"
+  done
+  # check what actually landed on-chain (the script's own checks ran against its simulation)
+  local n1 n2
+  n1=$(ccall "$REGISTRY_ADDRESS" "agentCount()(uint256)"); n2=$(ccall "$REGISTRY_V2_ADDRESS" "agentCount()(uint256)")
+  [ "$n1" = "$n2" ] || die "v1 has $n1 agents, v2 has $n2"
+  [ "$(cast call "$REGISTRY_V2_ADDRESS" "importsSealed()(bool)" --rpc-url "$ELYSIUM_RPC_URL")" = "true" ] || die "v2 imports aren't sealed"
+  [ "$(cast call "$REGISTRY_V2_ADDRESS" "paused()(bool)" --rpc-url "$ELYSIUM_RPC_URL")" = "true" ] || die "v2 isn't paused"
+  [ "$(lc "$(cast call "$POOL_V2_ADDRESS" "registry()(address)" --rpc-url "$ELYSIUM_RPC_URL")")" = "$(lc "$REGISTRY_V2_ADDRESS")" ] || die "new pool isn't wired to v2"
+  [ "$(lc "$(cast call "$SPLITTER_V2_ADDRESS" "registry()(address)" --rpc-url "$ELYSIUM_RPC_URL")")" = "$(lc "$REGISTRY_V2_ADDRESS")" ] || die "new splitter isn't wired to v2"
+  echo "  on-chain check: $n2 agents imported, sealed, paused, pool + splitter wired to v2"
+
+  say "3/3 Fees to the new pool"
+  local pool_bps router_dev
+  pool_bps=$(ccall "$ROUTER_ADDRESS" "poolBps()(uint256)")
+  router_dev=$(cast call "$ROUTER_ADDRESS" "devWallet()(address)" --rpc-url "$ELYSIUM_RPC_URL")
+  owner_tx "$ROUTER_ADDRESS" "setConfig(address,address,uint256)" "$POOL_V2_ADDRESS" "$router_dev" "$pool_bps"
+  say "Deployed. Live copying, funding and today's payout carry on as normal."
+  echo "Next: after the next daily payout (00:00 UTC), run ./echo.sh v2-switch --execute"
+  echo "Optional now: ./echo.sh v2-verify"
+}
+
+cmd_v2_verify() {
+  need forge "install Foundry"; load
+  [ -n "${REGISTRY_V2_ADDRESS:-}" ] || die "run ./echo.sh v2-deploy --execute first"
+  cd "$ROOT/contracts"
+  local dep fee_to fee
+  dep=$(cast wallet address --private-key "$DEPLOYER_KEY")
+  fee_to=$(cast call "${REGISTRY_V1_ADDRESS:-$REGISTRY_ADDRESS}" "feeRecipient()(address)" --rpc-url "$ELYSIUM_RPC_URL")
+  fee=$(ccall "${REGISTRY_V1_ADDRESS:-$REGISTRY_ADDRESS}" "deployFee()(uint256)")
+  V=(--verifier blockscout --verifier-url "$EXPLORER/api/" --chain "$CHAIN_ID" --watch)
+  forge verify-contract "$REGISTRY_V2_ADDRESS" src/AgentRegistryV2.sol:AgentRegistryV2 "${V[@]}" \
+    --constructor-args "$(cast abi-encode 'c(address,address,address,uint256,address,uint96)' "$dep" "$OPERATOR" "$fee_to" "$fee" "$BUYBACK_WALLET" "${ROYALTY_BPS:-500}")"
+  forge verify-contract "$POOL_V2_ADDRESS" src/DailyPool.sol:DailyPool "${V[@]}" \
+    --constructor-args "$(cast abi-encode 'c(address,address,address,address)' "$DEV_WALLET" "$OPERATOR" "$REGISTRY_V2_ADDRESS" "$FUNDING_WALLET")"
+  forge verify-contract "$SPLITTER_V2_ADDRESS" src/ProfitSplitter.sol:ProfitSplitter "${V[@]}" \
+    --constructor-args "$(cast abi-encode 'c(address,address,address,address,address)' "$dep" "$OPERATOR" "$REGISTRY_V2_ADDRESS" "$BUYBACK_WALLET" "$DEV_WALLET")"
+}
+
+cmd_v2_switch() {
+  need cast "install Foundry"; need railway "brew install railway"; need curl "install curl"; load
+  [ -n "${REGISTRY_V2_ADDRESS:-}" ] || die "run ./echo.sh v2-deploy --execute first"
+  [ "$(lc "$REGISTRY_ADDRESS")" != "$(lc "$REGISTRY_V2_ADDRESS")" ] || die "already switched to v2"
+  [ -n "${KEEPER_URL:-}" ] || die "KEEPER_URL is empty in $ENV"
+  local epoch done_today n1 n2 router_pool i s1 s2 fixes=()
+  epoch=$(ccall "$POOL_ADDRESS" "currentEpoch()(uint256)")
+  done_today=$(cast call "$POOL_ADDRESS" "distributed(uint256)(bool)" "$epoch" --rpc-url "$ELYSIUM_RPC_URL")
+  # an empty old pool has nothing left to pay out (and never will pay "today"): nothing to wait for
+  [ "$done_today" = "true" ] || [ "$(cast balance "$POOL_ADDRESS" --rpc-url "$ELYSIUM_RPC_URL")" != "0" ] || done_today=true
+  n1=$(ccall "$REGISTRY_ADDRESS" "agentCount()(uint256)")
+  n2=$(ccall "$REGISTRY_V2_ADDRESS" "agentCount()(uint256)")
+  router_pool=$(cast call "$ROUTER_ADDRESS" "pool()(address)" --rpc-url "$ELYSIUM_RPC_URL")
+  say "Switching to agents as NFTs"
+  echo "  today's payout from the old pool done: $done_today"
+  echo "  agents: v1 $n1, v2 $n2"
+  echo "  fees going to: $router_pool $( [ "$(lc "$router_pool")" = "$(lc "$POOL_V2_ADDRESS")" ] && echo "(new pool)" || echo "(NOT the new pool)")"
+  [ "$n1" = "$n2" ] || die "agent counts differ: v1 wasn't paused before the import. Unpause v1, clear REGISTRY_V2_ADDRESS and redeploy"
+  [ "$(lc "$router_pool")" = "$(lc "$POOL_V2_ADDRESS")" ] || die "point the FeeRouter at $POOL_V2_ADDRESS first (step 3 of v2-deploy)"
+  # anything that changed on v1 since the import (a retire, a stop or resume) is copied to v2
+  for ((i = 1; i <= n1; i++)); do
+    s1=$(cast call "$REGISTRY_ADDRESS" "getAgent(uint256)((address,uint8,uint8,uint64,uint64,address,string,address[]))" "$i" --rpc-url "$ELYSIUM_RPC_URL" | python3 -c "import sys;print(sys.stdin.read().strip('()').split(',')[1].strip())")
+    s2=$(cast call "$REGISTRY_V2_ADDRESS" "getAgent(uint256)((address,uint8,uint8,uint64,uint64,address,string,address[]))" "$i" --rpc-url "$ELYSIUM_RPC_URL" | python3 -c "import sys;print(sys.stdin.read().strip('()').split(',')[1].strip())")
+    if [ "$s1" != "$s2" ]; then fixes+=("$i:$s1:$s2"); fi
+  done
+  echo "  statuses changed on v1 since the import: ${#fixes[@]} (0=pending 1=live 2=stopped 3=retired)"
+  for f in "${fixes[@]}"; do echo "    agent ${f%%:*}: v2 ${f##*:} -> v1 $(echo "$f" | cut -d: -f2)"; done
+  echo "  then: keeper + site move to v2, and v2 is unpaused"
+  if [ "${1:-}" != "--execute" ]; then
+    [ "$done_today" = "true" ] || echo "  ! wait for today's payout (00:00 UTC) before --execute"
+    echo "Dry run: nothing changed. Re-run with --execute."; return
+  fi
+  [ "$done_today" = "true" ] || die "wait for today's payout from the old pool first"
+  read -r -p "Type SWITCH to continue: " ok; [ "$ok" = SWITCH ] || die "cancelled"
+
+  say "1/3 Copying status changes to v2"
+  for f in "${fixes[@]}"; do
+    i=${f%%:*}; s1=$(echo "$f" | cut -d: -f2); s2=${f##*:}
+    if [ "$s2" = "0" ] || [ "$s2" = "3" ] || [ "$s1" = "0" ]; then
+      echo "  agent $i: v2 is ${s2}, v1 is ${s1}: the keeper settles this one (activation) or it's already final"; continue
+    fi
+    owner_tx "$REGISTRY_V2_ADDRESS" "setStatus(uint256,uint8)" "$i" "$s1"
+  done
+
+  say "2/3 Keeper + site to v2"
+  setvar REGISTRY_V1_ADDRESS "$REGISTRY_ADDRESS"; setvar POOL_V1_ADDRESS "$POOL_ADDRESS"; setvar SPLITTER_V1_ADDRESS "$SPLITTER_ADDRESS"
+  setvar REGISTRY_ADDRESS "$REGISTRY_V2_ADDRESS"; setvar POOL_ADDRESS "$POOL_V2_ADDRESS"; setvar SPLITTER_ADDRESS "$SPLITTER_V2_ADDRESS"
+  ( cd "$ROOT/keeper" && railway service echo-keeper >/dev/null 2>&1; railway variables --set "REGISTRY_ADDRESS=$REGISTRY_V2_ADDRESS" \
+      --set "POOL_ADDRESS=$POOL_V2_ADDRESS" --set "SPLITTER_ADDRESS=$SPLITTER_V2_ADDRESS" >/dev/null ) || die "couldn't update the keeper's variables"
+  ( cd "$ROOT/site" && railway service echo-site >/dev/null 2>&1; railway variables --set "REGISTRY_ADDRESS=$REGISTRY_V2_ADDRESS" >/dev/null ) \
+    || echo "  ! set REGISTRY_ADDRESS=$REGISTRY_V2_ADDRESS on the echo-site service yourself"
+  echo "  waiting for the keeper to restart on v2 (up to 10 min)..."
+  local t=0 got=""
+  while [ $t -lt 600 ]; do
+    got=$(curl -fsS "$KEEPER_URL/status" 2>/dev/null | python3 -c "import sys,json;print(json.load(sys.stdin).get('registry',''))" 2>/dev/null || true)
+    [ "$(lc "$got")" = "$(lc "$REGISTRY_V2_ADDRESS")" ] && break
+    sleep 15; t=$((t + 15))
+  done
+  [ "$(lc "$got")" = "$(lc "$REGISTRY_V2_ADDRESS")" ] || die "the keeper isn't on v2 yet (check: railway logs). v2 stays paused; re-run when it is"
+  echo "  keeper is on v2"
+
+  say "3/3 Unpausing v2"
+  owner_tx "$REGISTRY_V2_ADDRESS" "setPaused(bool)" false
+  say "Done. Agents are NFTs: $EXPLORER/token/$REGISTRY_V2_ADDRESS"
+  echo "Tokens unlock over the next minute or two as the keeper checks each agent (own-funds agents with money stay locked)."
+  echo "Deployer payouts credited before today stay claimable on the old ProfitSplitter ($SPLITTER_V1_ADDRESS)."
+}
 
 case "$NETWORK" in
   testnet) CHAIN_ID=99801; HL_TESTNET=true;  EXPLORER=https://testnet.elysium.kinetiq.xyz; DEFAULT_FEE=100000000000000000 ;;
@@ -654,5 +832,8 @@ case "${1:-}" in
   settle-auto) shift; cmd_settle_auto "$@" ;;
   settle-schedule) cmd_settle_schedule ;;
   settle-unschedule) cmd_settle_unschedule ;;
-  *) sed -n '2,29p' "$0"; exit 1 ;;
+  v2-deploy) shift; cmd_v2_deploy "$@" ;;
+  v2-verify) cmd_v2_verify ;;
+  v2-switch) shift; cmd_v2_switch "$@" ;;
+  *) sed -n '2,32p' "$0"; exit 1 ;;
 esac

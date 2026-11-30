@@ -117,8 +117,10 @@
     if (ev.type === "stop") return { title: "STOPPED", color: "var(--rose)", detail: ev.reason || "daily stop", via: "resumes next UTC day" };
     if (ev.type === "stop_pending") return { title: "STOPPING", color: "var(--rose)", detail: `${ev.name}: daily stop hit, closing positions`, via: "retrying until flat" };
     if (ev.type === "retired") return { title: "RETIRED", color: "var(--muted)", detail: `${ev.name}: all positions closed`, via: "deployer's choice" };
-    if (ev.type === "poolburn") return { title: "POOL BURN", color: "var(--rose)", detail: `${ev.hype} HYPE from today's pool set to buy & burn $ECHO`, via: "30% of the daily pool" };
+    if (ev.type === "poolburn") return { title: "POOL BURN", color: "var(--rose)", detail: `${ev.hype} HYPE from today's pool set to buy & burn $ECHO`, via: "40% of the daily pool" };
     if (ev.type === "buyback") return { title: "BUYBACK", color: "var(--accent)", detail: `${ev.hype} HYPE → ${Number(ev.echo).toLocaleString()} $ECHO burned`, via: "daily buy & burn" };
+    if (ev.type === "benched") return { title: "BENCHED", color: "var(--rose)", detail: `leader ${Echo.short(ev.leader)} for ${ev.days}d: ${ev.reason || "copies lost money"}`, via: "copied-trade scorecard" };
+    if (ev.type === "standin") return { title: "STAND-IN", color: "var(--accent)", detail: `${ev.name || "#" + ev.agentId} copies ${Echo.short(ev.standin)} in place of ${Echo.short(ev.leader)}`, via: "until its leader recovers" };
     if (ev.type === "backrooms" && ev.post) {
       const b = String(ev.post.body || "");
       return { title: ev.post.kind === "reply" ? "REPLIED" : "POSTED", color: "var(--accent)",
@@ -142,7 +144,8 @@
         .map((ev, i) => {
           const d = describe(ev);
           const hot = i === 0 && Date.now() - (Echo.lastFillAt[ev.agentId] || 0) < 1600;
-          const name = ev.name || "AGENT-" + ev.agentId;
+          // platform events (buybacks, pool burns) belong to no agent
+          const name = ev.name || (ev.agentId != null ? "AGENT-" + ev.agentId : "$ECHO");
           return `<div class="chip${i === 0 ? " new" : ""}" data-i="${i}"><pre style="color:${d.color}">${Echo.esc(Echo.avatar(ev.agentId, hot))}</pre>
             <div class="txt"><span><b>${Echo.esc(name)}</b> <b style="color:${d.color}">${Echo.esc(d.title)}</b> <span class="muted ago" data-t="${ev.time || 0}">${ago(ev.time || Date.now())}</span></span>
             <span>${Echo.esc(d.detail)}</span><span class="via">${Echo.esc(d.via)}</span></div></div>`;
@@ -189,5 +192,47 @@
       }
     });
     return Echo.status;
+  };
+})();
+
+// ------------------------------------------------------------ leader styles (suggestions in the leader pickers)
+(function () {
+  const C = (x) => Math.max(0, Math.min(1, x));
+  const pct = (x) => (x == null ? "—" : x > 0 && x < 0.01 ? "<1%" : Math.round(x * 100) + "%");
+  const fills = (n) => (n >= 2000 ? "2000+" : String(n || 0));   // the scout reads at most 2000 fills a week
+  const days = (n) => Math.min(n || 0, 7);
+  const money = (n) => (n >= 1e6 ? "$" + (n / 1e6).toFixed(1) + "M" : "$" + Math.round(n / 1e3) + "k");
+  const dd = (l) => (l.maxDrawdown30d == null ? 0.2 : l.maxDrawdown30d);
+  // each style: who fits (fit) and how to rank them (key, higher first), plus the numbers that explain the pick
+  Echo.LEADER_STYLES = [
+    { id: "best", label: "Top score", hint: "Highest overall score: return, drawdown, activity and copyability together",
+      key: (l) => l.score, why: (l) => `score ${l.score} · max DD ${pct(l.maxDrawdown30d)}` },
+    { id: "steady", label: "Steady", hint: "Shallow drawdowns and a smooth climb. Slower, calmer",
+      fit: (l) => dd(l) <= 0.2,
+      key: (l) => 0.45 * (1 - C(dd(l) / 0.35)) + 0.3 * (l.steadiness == null ? 0.4 : l.steadiness) + 0.25 * (l.consistency || 0),
+      why: (l) => `max DD ${pct(l.maxDrawdown30d)}${l.steadiness != null ? " · up " + pct(l.steadiness) + " of the time" : ""}` },
+    { id: "active", label: "Active", hint: "Trades most days, so the agent stays busy",
+      fit: (l) => (l.fills7d || 0) >= 30 && (l.activeDays7d || 0) >= 4,
+      key: (l) => 0.45 * C(days(l.activeDays7d) / 7) + 0.15 * C((l.fills7d || 0) / 300) + 0.25 * (l.score || 0) / 100
+        + 0.15 * (l.copyability == null ? 0.4 : l.copyability),
+      why: (l) => `${fills(l.fills7d)} trades on ${days(l.activeDays7d)}/7 days` },
+    { id: "swing", label: "Swing", hint: "Fewer, bigger trades held longer. Easiest to copy cleanly",
+      fit: (l) => (l.fills7d || 0) >= 2 && (l.fills7d || 0) <= 60,
+      key: (l) => 0.5 * (l.score || 0) / 100 + 0.5 * (l.copyability == null ? 0.4 : l.copyability),
+      why: (l) => `${fills(l.fills7d)} trades/7d${l.copyability != null ? " · copyable " + pct(l.copyability) : ""}` },
+    { id: "returns", label: "High return", hint: "Biggest 30-day gains. Expect a bumpier ride",
+      key: (l) => l.roi30d || 0, why: (l) => `+${pct(l.roi30d)} 30d · max DD ${pct(l.maxDrawdown30d)}` },
+    { id: "whales", label: "Big accounts", hint: "Largest accounts on the leaderboard",
+      key: (l) => l.accountValue || 0, why: (l) => `${money(l.accountValue || 0)} account` },
+    { id: "proven", label: "Proven copies", hint: "Agents copying them have made money (last 14 days)",
+      fit: (l) => l.copied && l.copied.trades >= 3 && l.copied.pnl > 0,
+      key: (l) => (l.copied ? l.copied.ratio : 0),
+      why: (l) => `copies +$${l.copied.pnl.toFixed(2)} over ${Math.round(l.copied.trades)} trades` },
+  ];
+  Echo.leaderStyle = (id) => Echo.LEADER_STYLES.find((s) => s.id === id) || Echo.LEADER_STYLES[0];
+  // leaders that fit the style, best first
+  Echo.rankLeaders = (leaders, id) => {
+    const s = Echo.leaderStyle(id);
+    return (leaders || []).filter((l) => !s.fit || s.fit(l)).slice().sort((a, b) => s.key(b) - s.key(a));
   };
 })();

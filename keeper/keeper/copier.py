@@ -22,6 +22,7 @@ from .controls import Controls, adjust_targets, agent_exit, effective_caps, exit
 from .db import DB
 from .feed import Feed
 from .hl import HL, direction, order_ok
+from .leader_perf import effective_leaders
 from .sizing import MIN_ORDER_USD, Book, daily_stop_hit, gate_targets, plan_orders, round_size, target_positions
 
 log = logging.getLogger("copier")
@@ -58,38 +59,37 @@ class Copier:
         self._stop_pending: set[int] = set()  # daily stop hit but a close failed; retrying
         # only enter on fresh leader trades: (agent, coin) -> sides ("B"/"A") leaders just traded
         self.fresh_only = True
+        self.on_owner_change = None  # (agent, old_owner, new_owner) -> None
+        self.owner_fresh_at: dict[int, float] = {}  # agent id -> when a signed request last read its holder
         self._fresh: dict[tuple[int, str], tuple[set[str], float]] = {}
+        self._copying: dict[int, tuple[str, ...]] = {}  # agent -> leaders it actually copies (last rewire)
+        self._wire_lock = threading.Lock()
 
     # ------------------------------------------------------------ agents + subscriptions
 
     def sync_agents(self) -> None:
+        started = time.time()
         agents = {a.id: a for a in self.chain.agents()}
         live = {i: a for i, a in agents.items() if a.status in ("Live", "Stopped")}
         prev = self.agents
+        # a signed request read the holder fresh while this (slower) list was loading: keep that newer answer
+        fresh = getattr(self, "owner_fresh_at", {})
+        for i, a in agents.items():
+            if i in prev and fresh.get(i, 0) > started:
+                a.deployer = prev[i].deployer
         self.agents = agents
+        # an agent changed hands (its NFT moved): the new holder starts with clean payment settings
+        for i, a in agents.items():
+            if i in prev and prev[i].deployer.lower() != a.deployer.lower() and self.on_owner_change:
+                try:
+                    self.on_owner_change(a, prev[i].deployer, a.deployer)
+                except Exception:  # noqa: BLE001
+                    log.exception("owner change for agent %s", i)
         # deployer swapped leaders on-chain (setLeaders): re-aim right away instead of waiting for a fill
         swapped = [a for i, a in live.items()
                    if i in prev and sorted(prev[i].leaders) != sorted(a.leaders)]
 
-        by_leader: dict[str, set[int]] = defaultdict(set)
-        by_vault: dict[str, int] = {}
-        for a in live.values():
-            for leader in a.leaders:
-                by_leader[leader].add(a.id)
-            if int(a.vault, 16):
-                by_vault[a.vault.lower()] = a.id
-        self.by_leader, self.by_vault = by_leader, by_vault
-
-        wanted = {(addr, "leader") for addr in by_leader} | {(v, "vault") for v in by_vault}
-        current = set(self.subs)
-        for key in current - {k for k, _ in wanted}:
-            self.hl.off_fills(key, self.subs.pop(key))
-        for addr, kind in wanted:
-            if addr in self.subs:
-                continue
-            cb = self._on_leader_fills if kind == "leader" else self._on_vault_fills
-            self.subs[addr] = self.hl.on_fills(addr, cb)
-            log.info("subscribed %s %s", kind, addr)
+        self.rewire()
         # retired agents: close whatever they still hold (once confirmed flat, stop checking)
         for a in agents.values():
             if a.status == "Retired" and a.id not in self._retired_flat and int(a.vault, 16):
@@ -99,6 +99,58 @@ class Copier:
             self._event(a, "leaders", leaders=a.leaders)
             if a.status == "Live":
                 self._enqueue(("all", a.id))
+
+    def leaders_for(self, a: Agent, unhealthy: set[str] | None = None,
+                    standins: dict[int, dict[str, str]] | None = None) -> list[str]:
+        """Who the agent actually copies: its healthy leaders, with a stand-in in any slot whose leader
+        is slipping or benched (unless the deployer turned stand-ins off)."""
+        unhealthy = self.db.slipping() if unhealthy is None else unhealthy
+        mine = (self.db.standins() if standins is None else standins).get(a.id, {})
+        on = bool(self.controls.get(a.id).get("standIns", True)) if mine else True
+        return effective_leaders(a.leaders, unhealthy, mine, on)
+
+    def followed(self) -> set[str]:
+        """Every leader any agent names, plus stand-ins: the scout re-scores all of them each run (a
+        leader missing from its results would otherwise read as healthy)."""
+        out = {l.lower() for a in self.agents.values() if a.status in ("Live", "Stopped") for l in a.leaders}
+        for m in self.db.standins().values():
+            out |= set(m.values())
+        return out
+
+    def rewire(self) -> None:
+        """Route leader fills to the agents copying them (stand-ins included) and keep websocket
+        subscriptions in step. Agents whose set of copied leaders changed re-aim right away."""
+        with self._wire_lock:
+            unhealthy, standins = self.db.slipping(), self.db.standins()
+            by_leader: dict[str, set[int]] = defaultdict(set)
+            by_vault: dict[str, int] = {}
+            copying: dict[int, tuple[str, ...]] = {}
+            for a in self.agents.values():
+                if a.status not in ("Live", "Stopped"):
+                    continue
+                eff = self.leaders_for(a, unhealthy, standins)
+                copying[a.id] = tuple(sorted(eff))
+                for leader in eff:
+                    by_leader[leader].add(a.id)
+                if int(a.vault, 16):
+                    by_vault[a.vault.lower()] = a.id
+            self.by_leader, self.by_vault = by_leader, by_vault
+            prev, self._copying = self._copying, copying
+
+            wanted = {(addr, "leader") for addr in by_leader} | {(v, "vault") for v in by_vault}
+            for key in set(self.subs) - {k for k, _ in wanted}:
+                self.hl.off_fills(key, self.subs.pop(key))
+            for addr, kind in wanted:
+                if addr in self.subs:
+                    continue
+                cb = self._on_leader_fills if kind == "leader" else self._on_vault_fills
+                self.subs[addr] = self.hl.on_fills(addr, cb)
+                log.info("subscribed %s %s", kind, addr)
+        for agent_id, eff in copying.items():
+            if agent_id in prev and prev[agent_id] != eff:
+                a = self.agents.get(agent_id)
+                if a and a.status == "Live":
+                    self._enqueue(("all", agent_id))
 
     # ------------------------------------------------------------ websocket callbacks (ws thread)
 
@@ -226,8 +278,7 @@ class Copier:
             return
         caps = effective_caps(a.caps, ctl)
 
-        slipping = self.db.slipping()
-        leaders = [self._leader_book(l) for l in a.leaders if l not in slipping]
+        leaders = [self._leader_book(l) for l in self.leaders_for(a)]
         mids = self.hl.mids()
         target = target_positions(equity, leaders, mids, caps, self.hl.coin_max_leverage())
         target, release = adjust_targets(target, ctl, self.controls.bench(agent_id))

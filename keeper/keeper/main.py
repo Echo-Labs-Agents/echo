@@ -19,6 +19,7 @@ from .x402 import Payer, X402Server
 from .base import BaseRail
 from .backrooms import Backrooms, Writer
 from .breakdown import Breakdowns
+from .locks import TransferLocks
 from .buyback import Buybacks, ElysiumBuyer
 from .pool_burn import PoolBurn
 from .payments import origin_of
@@ -28,6 +29,7 @@ from .feed import Feed, serve
 from .funding import Funder
 from .hl import HL
 from .jobs import Jobs
+from .leader_perf import LeaderPerf
 
 
 def main() -> None:
@@ -46,6 +48,12 @@ def main() -> None:
     modes = Modes(db)
     copier = Copier(hl, chain, db, feed, cfg.slippage, cfg.dry_run, controls)
     copier.fresh_only = cfg.copy_fresh_only
+    try:
+        chain.check_wiring()  # pool + splitter must belong to this registry
+    except Exception:
+        if chain.nft:
+            raise  # on v2 a mismatch means payouts or profit shares would follow the wrong agents: don't start
+        log.exception("contract wiring check failed (v1 registry: starting anyway)")
     copier.sync_agents()
     if not cfg.dry_run:
         copier.recheck_stopped()
@@ -92,6 +100,11 @@ def main() -> None:
 
     # agent payments (x402 on Hyperliquid): own-funds agents pay from their own account, within a signed policy
     payments = Payments(db)
+    # payment settings saved before agents were NFTs carry no owner: while still on v1 (no transfers
+    # possible) they belong to the deployer. On v2, settings whose owner isn't the holder are reset.
+    for aid, why in payments.reconcile_owners({a.id: a.deployer for a in copier.agents.values()},
+                                              backfill=not chain.nft):
+        log.warning("agent %s payment settings: %s", aid, why)
     pool_pay = {"enabled": cfg.pool_payments, "dailyUsd": cfg.pool_pay_daily_usd, "perPaymentUsd": cfg.pool_pay_per_usd,
                 "services": [{"origin": origin_of(s["origin"]), "payTo": str(s["payTo"]).lower()}
                              for s in (cfg.pool_pay_services or [])]}
@@ -141,14 +154,46 @@ def main() -> None:
         log.warning("POOL_BURN_BPS is set but there's no buyback wallet or funding key: pool burn off")
     jobs = Jobs(cfg, hl, chain, db, copier, funder, bridge, deposits, modes, onboarder, backrooms, buybacks,
                 pool_burn)
+    jobs.locks = TransferLocks(chain, hl, copier, modes)
+    threading.Thread(target=jobs.locks.loop, name="locks", daemon=True).start()
+    # copied-trade scorecard: benches leaders whose copies lose agents money, assigns stand-ins
+    leader_perf = LeaderPerf(hl, copier, db, feed)
+    jobs.leader_perf = leader_perf
+    threading.Thread(target=leader_perf.loop, name="leader-perf", daemon=True).start()
     if bridge and pool_burn.enabled:
         # leave what the burn is owed on Elysium, and bridge nothing while a payout's split isn't recorded yet
         bridge.reserve = lambda: (10**30 if getattr(jobs, "_pending_payout_tx", None) else pool_burn.owed())
     threading.Thread(target=copier.run_worker, name="copier", daemon=True).start()
     threading.Thread(target=jobs.loop, name="jobs", daemon=True).start()
 
+    def on_owner_change(a, old: str, new: str) -> None:
+        """An agent's NFT changed hands: the new holder controls it from now on."""
+        import time as _t
+        payments.reset_for_new_owner(a.id)
+        log.warning("agent %s changed hands: %s -> %s (payment settings reset)", a.id, old, new)
+        event = {"type": "transferred", "agentId": a.id, "name": a.name, "from": old.lower(), "to": new.lower(),
+                 "time": int(_t.time() * 1000)}
+        db.push_feed(event)
+        feed.broadcast(event)
+
+    copier.on_owner_change = on_owner_change
+
+    def leader_info(a, l: str, benches: dict, standins: dict, copied: dict) -> dict:
+        import time as _t
+        row = db.leader(l) or {}
+        b = benches.get(l.lower())
+        benched = bool(b and b["until"] > _t.time())
+        s = standins.get(a.id, {}).get(l.lower())
+        on = controls.get(a.id).get("standIns", True)
+        return {"address": l, "inactive": bool(row.get("inactive")), "slipping": bool(row.get("slipping")),
+                "lastFillMs": row.get("lastFillMs"),
+                "benched": {"until": b["until"] * 1000, "reason": b["reason"]} if benched else None,
+                "standIn": s if (s and on) else None,
+                "copied": copied.get(l.lower())}
+
     def agents_view():
         out = []
+        benches, standins, copied = db.bench_rows(), db.standins(), leader_perf.view()["leaders"]
         for a in copier.agents.values():
             st = db.agent(a.id)
             out.append({
@@ -163,11 +208,8 @@ def main() -> None:
                          "dailyStopBps": a.caps.daily_stop_bps},
                 "controls": controls.public(a.id),
                 "mode": modes.get(a.id),
-                "leaderInfo": [
-                    {"address": l, "inactive": bool((db.leader(l) or {}).get("inactive")),
-                     "slipping": bool((db.leader(l) or {}).get("slipping")),
-                     "lastFillMs": (db.leader(l) or {}).get("lastFillMs")}
-                    for l in a.leaders],
+                "leaderInfo": [leader_info(a, l, benches, standins, copied) for l in a.leaders],
+                "nft": chain.nft, "transferLocked": jobs.locks.state.get(a.id, True), "creator": chain.creator_of(a.id),
                 "modeLocked": modes.is_set(a.id) or modes.ever_pool_funded(a.id)
                               or (bool(int(a.vault, 16)) and a.vault.lower() not in withdrawer.keys
                                   and not (keys and keys.has_usable(a.id))),
@@ -222,9 +264,25 @@ def main() -> None:
         if abs(_t.time() * 1000 - t_ms) > 10 * 60 * 1000:
             raise ValueError("signature expired: try again")
         signer = _Acct.recover_message(encode_defunct(text=text_for(agent_id, t_ms)), signature=sig)
-        if signer.lower() != a.deployer.lower():
-            raise ValueError("only this agent's deployer can do that")
+        _require_holder(a, signer)
         return a, t_ms
+
+    def _require_holder(a, signer: str) -> str:
+        """Check against the chain right now, not the cached copy: with agents as NFTs, control moves
+        with the token, and a seller must not be able to act in the minutes before the next sync."""
+        import time as _t
+        try:
+            owner = chain.owner_of(a.id)
+        except Exception as e:  # noqa: BLE001 - fail closed
+            raise ValueError(f"couldn't check who controls this agent right now, try again ({e})") from e
+        copier.owner_fresh_at[a.id] = _t.time()
+        if owner.lower() != a.deployer.lower():
+            old = a.deployer
+            a.deployer = owner
+            on_owner_change(a, old, owner)
+        if signer.lower() != owner.lower():
+            raise ValueError("only this agent's holder can do that")
+        return owner
 
     def save_mode(body: dict):
         mode = str(body["mode"])
@@ -267,8 +325,7 @@ def main() -> None:
         if row and t_ms <= (row["signed_ms"] or 0):
             raise ValueError("already applied a newer change")
         signer = _Acct.recover_message(encode_defunct(text=controls_message(agent_id, payload, t_ms)), signature=sig)
-        if signer.lower() != a.deployer.lower():
-            raise ValueError("only this agent's deployer can change its settings")
+        _require_holder(a, signer)
         settings = validate_controls(_json.loads(payload), a.caps.max_leverage)
         equity = copier.equity.get(agent_id)
         if equity is None and int(a.vault, 16):
@@ -276,6 +333,8 @@ def main() -> None:
         controls.save(agent_id, settings, t_ms, equity)
         log.info("agent %s settings updated by deployer: %s", agent_id, settings)
         copier._enqueue(("all", agent_id))  # apply now
+        if (row and _json.loads(row["settings"] or "{}").get("standIns", True)) != settings["standIns"] or not row:
+            threading.Thread(target=leader_perf.refresh_standins, daemon=True).start()  # stand-ins on/off
         return {"ok": True, "controls": controls.public(agent_id)}
 
     def save_payments(body: dict):
@@ -290,6 +349,7 @@ def main() -> None:
             raise ValueError("already applied a newer change")
         policy = (validate_policy(_json.loads(payload), pool_pay["dailyUsd"], pool_pay["perPaymentUsd"], pool_pay["services"])
                   if is_pool else validate_policy(_json.loads(payload)))
+        policy["owner"] = a.deployer.lower()  # only good while this wallet holds the agent
         payments.save_policy(a.id, policy, t_ms)
         log.info("agent %s payment policy updated by deployer: on=%s daily=$%s per=$%s services=%d", a.id,
                  policy["enabled"], policy["dailyUsd"], policy["perPaymentUsd"], len(policy["services"]))
@@ -308,8 +368,8 @@ def main() -> None:
         if not now < expires <= now + SESSION_MAX_MS + 60_000:
             raise ValueError("session must end within 24 hours")
         signer = _Acct.recover_message(encode_defunct(text=session_message(agent_id, expires)), signature=sig)
-        if signer.lower() != a.deployer.lower():
-            raise ValueError("only this agent's deployer can do that")
+        if signer.lower() != chain.owner_of(agent_id).lower():
+            raise ValueError("only this agent's holder can do that")
         payments.add_session(agent_id, expires, sig)
         return {"ok": True}
 
@@ -318,8 +378,14 @@ def main() -> None:
         a = copier.agents.get(agent_id)
         if not a:
             raise ValueError("unknown agent")
-        if not payments.has_session(agent_id, sig):
+        expires = payments.session_expires(agent_id, sig)
+        if not expires:
             raise ValueError("sign in to your agent again (session expired)")
+        from eth_account import Account as _Acct
+        from eth_account.messages import encode_defunct
+        signer = _Acct.recover_message(encode_defunct(text=session_message(agent_id, expires)), signature=sig)
+        if signer.lower() != chain.owner_of(agent_id).lower():
+            raise ValueError("this agent has a new holder: sign in again")
         return {"ok": True, **payer.pay(a, url)}
 
     probe_times: list = []
@@ -362,7 +428,10 @@ def main() -> None:
         "/x402-summary": x402_summary,
         "/breakdown": breakdowns.all,
         "/feed": lambda: db.recent_feed(50),
-        "/leaders": lambda: db.top_leaders(100),
+        "/leaders": lambda: [{**l, "copied": leader_perf.view()["leaders"].get(l["address"])}
+                             for l in db.top_leaders(100)],
+        "/leader-scorecard": lambda: {**leader_perf.view(), "benched": {
+            a: {**b, "until": b["until"] * 1000, "since": b["since"] * 1000} for a, b in db.bench_rows().items()}},
         "/agents": agents_view,
         "/status": status_view,
         "/payments": lambda: payments.history(500),

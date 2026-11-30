@@ -31,6 +31,20 @@ CREATE TABLE IF NOT EXISTS leaders (
     body      TEXT,
     updated   INTEGER
 );
+CREATE TABLE IF NOT EXISTS leader_bench (    -- leaders whose copied trades lost agents money
+    address   TEXT PRIMARY KEY,
+    since     INTEGER,                         -- benched at (unix s)
+    until     INTEGER,                         -- benched until (unix s); past = over
+    reason    TEXT,
+    stats     TEXT                             -- the copy results that got it benched (json)
+);                                             -- after `until`, its results count fresh from then
+CREATE TABLE IF NOT EXISTS agent_standins (   -- who an agent copies in place of a benched/slipping leader
+    agent_id  INTEGER,
+    leader    TEXT,
+    standin   TEXT,
+    since     INTEGER,
+    PRIMARY KEY (agent_id, leader)
+);
 CREATE TABLE IF NOT EXISTS funding_plan (
     epoch     INTEGER,
     agent_id  INTEGER,
@@ -127,13 +141,55 @@ class DB:
         if rows:  # drop wallets that weren't in this run (fell off the leaderboard / out of the deep check)
             self.x("DELETE FROM leaders WHERE updated < ?", (now,))
 
-    def slipping(self) -> set[str]:
-        return {r["address"] for r in self.q("SELECT address FROM leaders WHERE slipping=1")}
+    def slipping(self, now: float | None = None) -> set[str]:
+        """Leaders agents shouldn't copy right now: failed the scout's checks, or benched for losing
+        agents money on their copied trades."""
+        return {r["address"] for r in self.q("SELECT address FROM leaders WHERE slipping=1")} | self.benched(now)
+
+    # ------------------------------------------------------------ bench + stand-ins
+
+    def benched(self, now: float | None = None) -> set[str]:
+        now = int(now or time.time())
+        return {r["address"] for r in self.q("SELECT address FROM leader_bench WHERE until > ?", (now,))}
+
+    def bench_rows(self) -> dict[str, dict]:
+        out = {}
+        for r in self.q("SELECT * FROM leader_bench"):
+            out[r["address"]] = {"since": r["since"], "until": r["until"], "reason": r["reason"],
+                                 "stats": json.loads(r["stats"] or "{}")}
+        return out
+
+    def bench_leader(self, address: str, until: int, reason: str, stats: dict, now: float | None = None) -> None:
+        now = int(now or time.time())
+        self.x("INSERT INTO leader_bench(address, since, until, reason, stats) VALUES (?,?,?,?,?) "
+               "ON CONFLICT(address) DO UPDATE SET since=excluded.since, until=excluded.until, reason=excluded.reason, "
+               "stats=excluded.stats", (address.lower(), now, int(until), reason, json.dumps(stats)))
+
+    def release_leader(self, address: str, now: float | None = None) -> None:
+        """End a bench early (admin)."""
+        now = int(now or time.time())
+        self.x("UPDATE leader_bench SET until=? WHERE address=? AND until > ?", (now, address.lower(), now))
+
+    def standins(self) -> dict[int, dict[str, str]]:
+        out: dict[int, dict[str, str]] = {}
+        for r in self.q("SELECT agent_id, leader, standin FROM agent_standins"):
+            out.setdefault(int(r["agent_id"]), {})[r["leader"]] = r["standin"]
+        return out
+
+    def set_standin(self, agent_id: int, leader: str, standin: str) -> None:
+        self.x("INSERT OR REPLACE INTO agent_standins(agent_id, leader, standin, since) VALUES (?,?,?,?)",
+               (agent_id, leader.lower(), standin.lower(), int(time.time())))
+
+    def clear_standin(self, agent_id: int, leader: str) -> None:
+        self.x("DELETE FROM agent_standins WHERE agent_id=? AND leader=?", (agent_id, leader.lower()))
 
     def top_leaders(self, n: int = 50, include_inactive: bool = False) -> list[dict]:
         """Best copyable wallets. Inactive ones (no recent trades) are left out unless asked for."""
         out = []
-        for r in self.q("SELECT body FROM leaders WHERE slipping=0 ORDER BY score DESC"):
+        benched = self.benched()
+        for r in self.q("SELECT address, body FROM leaders WHERE slipping=0 ORDER BY score DESC"):
+            if r["address"] in benched:
+                continue
             b = json.loads(r["body"])
             if include_inactive or not b.get("inactive"):
                 out.append(b)

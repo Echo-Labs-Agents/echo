@@ -28,6 +28,8 @@ class FakeFeed:
 
 class FakeDB:
     def push_feed(self, e): pass
+    def slipping(self): return set()
+    def standins(self): return {}
 
 
 def test_leader_swap_resubscribes_and_reaims():

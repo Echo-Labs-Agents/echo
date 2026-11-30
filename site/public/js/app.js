@@ -64,6 +64,7 @@
     } catch (_) {
       state.leaders = [];
     }
+    renderStyles();
     renderLeaders();
   }
 
@@ -78,10 +79,26 @@
     return `last trade ${when} ago` + (l.fills7d != null ? ` · ${l.fills7d} trades/7d` : "");
   }
 
+  function renderStyles() {
+    const st = Echo.leaderStyle(state.style);
+    $("leaderStyles").innerHTML = Echo.LEADER_STYLES.map((x) =>
+      `<button type="button" class="aldr-style" role="radio" aria-checked="${st.id === x.id}" data-style="${x.id}" title="${Echo.esc(x.hint)}">${Echo.esc(x.label)}</button>`).join("");
+    $("leaderStyleHint").textContent = st.hint + ". Suggested picks are marked ★.";
+    $("leaderStyles").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
+      state.style = b.dataset.style; state.leaderLimit = 24; renderStyles(); renderLeaders();
+    }));
+  }
+
   function renderLeaders() {
     const box = $("leaderCards");
     state.leaderLimit = state.leaderLimit || 24;
-    const shown = state.leaders.slice(0, state.leaderLimit);
+    const style = Echo.leaderStyle(state.style);
+    const ranked = Echo.rankLeaders(state.leaders, style.id);
+    const top = new Set(ranked.slice(0, 3).map((l) => l.address));
+    // the style's fits first (best first), then everyone else by score, so any leader can still be picked
+    const rest = state.leaders.filter((l) => !ranked.includes(l));
+    const ordered = [...ranked, ...rest];
+    const shown = ordered.slice(0, state.leaderLimit);
     const known = new Set(shown.map((l) => l.address));
     const extra = state.picked.filter((a) => !known.has(a)).map((a) =>
       state.leaders.find((l) => l.address === a) || { address: a, custom: true });
@@ -97,14 +114,15 @@
           ? `<span class="m">your pick · not scored yet</span>`
           : `<span class="big">${l.roi30d != null ? "+" + pct(l.roi30d) : "—"}</span>
              <span class="m">30D · max DD ${pct(l.maxDrawdown30d)} · score ${l.score} · ${Echo.usd(l.accountValue).replace(/\.\d+$/, "")}</span>
+             ${style.id !== "best" && ranked.includes(l) ? `<span class="m">${Echo.esc(style.why(l))}</span>` : ""}
              ${lastTrade(l) ? `<span class="m" style="color:var(--accent)">${lastTrade(l)}</span>` : ""}`;
         return `<button type="button" class="card" aria-pressed="${on}" data-addr="${l.address}">
-          <span class="t"><span>${Echo.short(l.address)}${l.name ? " · " + Echo.esc(l.name) : ""}</span><span style="color:var(--accent)">${on ? "● ECHOING" : ""}</span></span>
+          <span class="t"><span>${top.has(l.address) ? '<span style="color:var(--accent)" title="Suggested for this style">★</span> ' : ""}${Echo.short(l.address)}${l.name ? " · " + Echo.esc(l.name) : ""}</span><span style="color:var(--accent)">${on ? "● ECHOING" : ""}</span></span>
           ${body}</button>`;
       })
       .join("")
-      + (state.leaders.length > state.leaderLimit
-        ? `<button type="button" class="btn ghost" id="moreLeaders" style="flex:1 1 100%">Show more leaders (${state.leaders.length - state.leaderLimit} more)</button>` : "");
+      + (ordered.length > state.leaderLimit
+        ? `<button type="button" class="btn ghost" id="moreLeaders" style="flex:1 1 100%">Show more leaders (${ordered.length - state.leaderLimit} more)</button>` : "");
     box.querySelectorAll(".card").forEach((b) => b.addEventListener("click", () => toggleLeader(b.dataset.addr)));
     const more = document.getElementById("moreLeaders");
     if (more) more.addEventListener("click", () => { state.leaderLimit += 24; renderLeaders(); });
@@ -248,7 +266,7 @@
           <dt>Deploy tx</dt><dd><a href="${exp}/tx/${Echo.esc(d.hash)}" target="_blank" rel="noopener">${Echo.esc(Echo.short(d.hash))} ↗</a></dd>
         </dl>
         <div class="dmodal-ctas">
-          <a class="btn-blue" href="${d.id ? "/agent/" + d.id : "/app#agents"}">${d.id ? "Open trading terminal →" : "See my agents →"}</a>
+          <a class="btn-blue" href="${d.id ? "/agent/" + d.id + "?new" : "/app#agents"}">${d.id ? "Open trading terminal →" : "See my agents →"}</a>
           <button class="btn ghost dmodal-stay" type="button">Stay here</button>
         </div>
         <p class="dmodal-note muted">${d.id ? "Fund it, pause it, change leaders and watch every trade live from its terminal." : "Your agent's card will appear under Agents in a moment."}</p>

@@ -33,6 +33,7 @@ class Jobs:
         self.backrooms = backrooms
         self.buybacks = buybacks
         self.pool_burn = pool_burn
+        self.locks = None  # TransferLocks, when agents are NFTs
         self._last: dict[str, float] = {}
         self._distributed_day: str | None = None
         self._reset_day: str | None = None
@@ -143,8 +144,14 @@ class Jobs:
         self._scout_thread.start()
 
     def run_scout(self) -> None:
-        followed = set(self.copier.by_leader)
-        self.db.save_leaders(scout.refresh(self.hl, self.cfg.hl_testnet, followed))
+        followed = self.copier.followed()
+        perf = getattr(self, "leader_perf", None)
+        stats = perf.view()["leaders"] if perf else None
+        self.db.save_leaders(scout.refresh(self.hl, self.cfg.hl_testnet, followed, copy_stats=stats))
+        if perf:
+            self._run("standins", perf.refresh_standins)  # a leader may have started or stopped slipping
+        else:
+            self._run("rewire", self.copier.rewire)
 
     def maybe_daily(self) -> None:
         """Once per UTC day after DISTRIBUTE_HOUR_UTC: reset daily stops, top up the pool, pay out.
@@ -179,6 +186,10 @@ class Jobs:
         if self.chain.distributed_today():
             self._distributed_day = today
             return
+        if self._paid_by_other_pool():
+            log.info("today's payout already came from the previous pool (registry switch): next one tomorrow")
+            self._distributed_day = today
+            return
         active, bal = self.chain.pool_ready()
         if active == 0 or bal < active:
             log.info("daily pool holding %.4f HYPE: %d active agents; retrying in 30 min", bal / 1e18, active)
@@ -199,6 +210,17 @@ class Jobs:
             return
         self._distributed_day = today
         self._record_payout(tx, funded)
+
+    def _paid_by_other_pool(self) -> bool:
+        """Switching to the v2 registry happens right after a payout from the old pool. The new pool
+        then waits a day: today's funding and burn rows are keyed by epoch, so a second payout today
+        would collide with them. Its balance just rolls into tomorrow's payout."""
+        try:
+            epoch = self.chain.current_epoch()
+            return bool(self.db.q("SELECT 1 FROM funding_plan WHERE epoch=? LIMIT 1", (epoch,)))
+        except Exception as e:  # noqa: BLE001 - no table yet, or the read failed: nothing recorded today
+            log.debug("funding_plan check: %s", e)
+            return False
 
     def _record_payout(self, tx, funded) -> None:
         """Agents' funding rows (70% of each share) and the 30% owed to the buy-and-burn."""

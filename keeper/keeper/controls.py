@@ -48,6 +48,7 @@ DEFAULTS = {
     "sizePct": 100,         # 10..100 % of normal position sizes
     "coinMode": "all",      # all | only | skip
     "coins": [],
+    "standIns": True,       # copy a stand-in leader while one of the agent's leaders is slipping/benched
 }
 COIN_RE = re.compile(r"^[A-Z0-9]{1,12}$")
 SIGN_WINDOW_MS = 10 * 60 * 1000
@@ -71,6 +72,7 @@ def validate(raw: dict, tier_max_leverage: int) -> dict:
         raise ValueError("settings must be an object")
     s = dict(DEFAULTS)
     s["paused"] = bool(raw.get("paused", False))
+    s["standIns"] = raw.get("standIns", True) is not False
     s["slPct"] = _num(raw.get("slPct"), 0.5, 90, "stop loss")
     s["tpPct"] = _num(raw.get("tpPct"), 0.5, 1000, "take profit")
     s["maxDrawdownPct"] = _num(raw.get("maxDrawdownPct"), 1, 90, "agent stop")

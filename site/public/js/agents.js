@@ -142,10 +142,15 @@
     const leader = a.leaders[lane];
     const hot = a.packets.some((p) => p.lane === lane && now - p.t0 < p.dur);
     const li = (a.leaderInfo || []).find((x) => x.address === leader) || {};
-    let html = `<span class="${hot ? "accent" : li.inactive ? "rose" : "muted"}">${esc(Echo.short(leader))}</span> `;
+    const out = li.benched || li.slipping;
+    const shown = out && li.standIn ? li.standIn : leader;
+    let html = `<span class="${hot ? "accent" : li.inactive || (out && !li.standIn) ? "rose" : "muted"}">${esc(Echo.short(shown))}</span> `;
     html += cells.map((c) => `<span class="${c.c}">${c.ch}</span>`).join("");
     html += `<span class="${hot ? "accent" : "dim"}">▸</span>`;
     if (label) html += ` <span class="${label.c}">${esc(label.text)}</span>`;
+    else if (out && li.standIn) html += ` <span class="muted">stand-in for ${esc(Echo.short(leader))} (${li.benched ? "benched" : "slipping"})</span>`;
+    else if (li.benched) html += ` <span class="rose">benched: copies lost money</span>`;
+    else if (li.slipping) html += ` <span class="rose">slipping</span>`;
     else if (li.inactive) html += ` <span class="rose">idle ${idleFor(li.lastFillMs)}</span>`;
     return html;
   }
@@ -431,21 +436,21 @@
     const info = (addr) => (a.leaderInfo || []).find((x) => x.address === addr) || (a.scored || []).find((x) => x.address === addr) || {};
     const chip = (addr) => {
       const i = info(addr);
-      const note = i.inactive ? `<span class="rose">idle ${idleFor(i.lastFillMs)}</span>` : i.lastFillMs ? `<span class="muted">${lastTradeText(i.lastFillMs)}</span>` : "";
+      const note = i.benched ? `<span class="rose">benched${i.standIn ? `, ${esc(Echo.short(i.standIn))} standing in` : ""}</span>`
+        : i.inactive ? `<span class="rose">idle ${idleFor(i.lastFillMs)}</span>` : i.lastFillMs ? `<span class="muted">${lastTradeText(i.lastFillMs)}</span>` : "";
       return `<span class="aldr-chip">${esc(Echo.short(addr))} ${note}
         <button type="button" data-act="ldr-del" data-addr="${addr}" data-id="${a.id}" aria-label="Remove ${esc(addr)}">×</button></span>`;
     };
-    const picks = (a.scored || []).filter((l) => !draft.includes(l.address)).slice(0, 8);
     const changed = draft.slice().sort().join() !== a.leaders.slice().sort().join();
     el.innerHTML = `<div class="afund-panel">
       <label>Leaders it copies (1–3)</label>
       <div class="aldr-chips">${draft.length ? draft.map(chip).join("") : '<span class="muted">None picked yet.</span>'}</div>
-      ${draft.length < 3 ? `<label>Add an active leader</label>
-      <div class="aldr-picks">${a.scored == null ? '<span class="muted">Loading scored leaders…</span>'
-        : picks.length ? picks.map((l) => `<button type="button" class="aldr-pick" data-act="ldr-add" data-addr="${l.address}" data-id="${a.id}">
-            <b>${esc(Echo.short(l.address))}</b> <span class="accent">${l.roi30d >= 0 ? "+" : ""}${Math.round(l.roi30d * 100)}%</span>
-            <span class="muted">score ${l.score}${l.lastFillMs ? " · " + lastTradeText(l.lastFillMs) : ""}${l.fills7d != null ? " · " + l.fills7d + "/7d" : ""}</span></button>`).join("")
-        : '<span class="muted">No scored leaders right now.</span>'}</div>
+      ${draft.length < 3 ? `<label>Trading style</label>
+      <div class="aldr-styles" role="radiogroup" aria-label="Trading style">${Echo.LEADER_STYLES.map((st) =>
+        `<button type="button" class="aldr-style" role="radio" aria-checked="${(a.ldrStyle || "best") === st.id}" data-act="ldr-style" data-style="${st.id}" data-id="${a.id}" title="${esc(st.hint)}">${esc(st.label)}</button>`).join("")}</div>
+      <div class="muted aldr-hint">${esc(Echo.leaderStyle(a.ldrStyle).hint)}. Suggested picks are marked ★.</div>
+      <div class="afund-row"><input id="lq-${a.id}" data-ldr-q="${a.id}" type="search" placeholder="search all scored leaders by address" value="${esc(a.ldrQuery || "")}" spellcheck="false" autocomplete="off"></div>
+      <div class="aldr-picks" id="ldrl-${a.id}">${leaderPicks(a)}</div>
       <div class="afund-row">
         <input id="ladd-${a.id}" type="text" placeholder="or paste any Hyperliquid wallet 0x…" spellcheck="false" autocomplete="off">
         <button type="button" class="btn ghost" data-act="ldr-paste" data-id="${a.id}">Add</button>
@@ -464,9 +469,36 @@
     if (a.scored == null) scoredLeaders().then((list) => { a.scored = list; if (a.panel === "leaders") renderFund(a); });
   }
 
+  // the pick list: every scored leader that fits the chosen style (best first), filtered by the search box
+  function leaderPicks(a) {
+    if (a.scored == null) return '<span class="muted">Loading scored leaders…</span>';
+    const st = Echo.leaderStyle(a.ldrStyle);
+    const q = (a.ldrQuery || "").trim().toLowerCase();
+    const ranked = Echo.rankLeaders(a.scored, st.id);
+    const top = new Set(ranked.slice(0, 3).map((l) => l.address));
+    let list = q ? a.scored.filter((l) => l.address.includes(q) || String(l.name || "").toLowerCase().includes(q))
+      .sort((x, y) => (top.has(y.address) - top.has(x.address)) || y.score - x.score) : ranked;
+    list = list.filter((l) => !a.draft.includes(l.address));
+    if (!list.length) {
+      return `<span class="muted">${q ? "No scored leader matches that. You can still paste any wallet below."
+        : st.id === "proven" ? "No copy history yet: agents need a few closed trades with a leader first." : `No active leaders fit "${esc(st.label)}" right now.`}</span>`;
+    }
+    const total = list.length;
+    if (!a.ldrAll) list = list.slice(0, 8);
+    return list.map((l) => {
+      const star = top.has(l.address) && !q;
+      return `<button type="button" class="aldr-pick${star ? " sug" : ""}" data-act="ldr-add" data-addr="${l.address}" data-id="${a.id}">
+        <b>${star ? '<span class="accent" title="Suggested for this style">★</span> ' : ""}${esc(Echo.short(l.address))}</b> <span class="${l.roi30d >= 0 ? "accent" : "rose"}">${l.roi30d >= 0 ? "+" : ""}${Math.round(l.roi30d * 100)}%</span>
+        <span class="muted">${esc(st.why(l))}</span>
+        <span class="muted">${[st.id === "best" ? "" : "score " + l.score, l.lastFillMs ? "traded " + idleFor(l.lastFillMs) + " ago" : ""].filter(Boolean).join(" · ")}</span></button>`;
+    }).join("") + (total > 8 ? `<button type="button" class="btn ghost aldr-more" data-act="ldr-more" data-id="${a.id}">${a.ldrAll ? "Show fewer" : `Show all ${total}`}</button>` : "");
+  }
+
   function leaderEdit(a, act, b) {
     const say = (t) => { const m = document.querySelector(`#acard-${a.id} [data-k="fmsg"]`); if (m) { m.className = "afund-msg rose"; m.textContent = t; } };
-    if (act === "ldr-del") a.draft = a.draft.filter((x) => x !== b.dataset.addr);
+    if (act === "ldr-style") { a.ldrStyle = b.dataset.style; a.ldrAll = false; }
+    else if (act === "ldr-more") a.ldrAll = !a.ldrAll;
+    else if (act === "ldr-del") a.draft = a.draft.filter((x) => x !== b.dataset.addr);
     else if (act === "ldr-add" && a.draft.length < 3 && !a.draft.includes(b.dataset.addr)) a.draft.push(b.dataset.addr);
     else if (act === "ldr-paste") {
       const v = (document.getElementById("ladd-" + a.id).value || "").trim().toLowerCase();
@@ -708,6 +740,7 @@
     if (c.coinMode === "only") parts.push(`only ${c.coins.join(", ")}`);
     if (c.coinMode === "skip") parts.push(`skips ${c.coins.join(", ")}`);
     if (c.benched && c.benched.length) parts.push(`sitting out ${c.benched.join(", ")} until its leader's next move`);
+    if (c.standIns === false) parts.push("no stand-in leaders");
     return parts.length ? "Controls: " + parts.join(" · ") : "";
   }
 
@@ -735,6 +768,7 @@
         ${radio("all", "copy all")} ${radio("only", "only these")} ${radio("skip", "skip these")}
         <input name="coins" type="text" placeholder="e.g. BTC, ETH, SOL" value="${esc((c.coins || []).join(", "))}" aria-label="Coins">
       </fieldset>
+      <label class="actl-radio"><input name="standIns" type="checkbox"${c.standIns === false ? "" : " checked"}> Stand-in leaders: while one of its leaders is benched or slipping, copy the best-scored healthy leader in its place</label>
       <div class="afund-row">
         <button type="button" class="btn" data-act="save" data-id="${a.id}">Save (sign in wallet)</button>
         <button type="button" class="btn ghost" data-act="${c.paused ? "resume" : "pause"}" data-id="${a.id}">${c.paused ? "Resume agent" : "Pause agent"}</button>
@@ -744,6 +778,7 @@
         <li>Controls can only make the agent safer than its risk tier, and apply to everything in it.</li>
         <li>Stops are checked about every 10 seconds and close at market, so the fill can land past the exact %.</li>
         <li>After a stop loss or take profit, it sits that coin out until its leader closes or flips it.</li>
+        <li>A leader whose copied trades lose agents money is benched for 7 days. With stand-ins off, that slot sits flat instead.</li>
         <li>Pausing (by you or by the agent stop/target) closes its positions. A paused agent doesn't trade, so it stops qualifying for the daily pool.</li>
       </ul>
       <div class="afund-msg" data-k="fmsg" role="status"></div>
@@ -763,6 +798,7 @@
       sizePct: Number(f.elements.sizePct.value),
       coinMode: mode,
       coins: mode === "all" ? [] : f.elements.coins.value.split(/[\s,]+/).map((x) => x.trim().toUpperCase()).filter(Boolean),
+      standIns: f.elements.standIns ? f.elements.standIns.checked : c.standIns !== false,
     };
   }
 
@@ -771,7 +807,7 @@
     const msg = card.querySelector('[data-k="fmsg"]');
     const say = (text, cls) => { if (msg) { msg.className = "afund-msg " + cls; msg.textContent = text; } else if (cls === "rose") alert(text); };
     const s = { ...readControls(a), ...patch };
-    const keep = ["paused", "slPct", "tpPct", "maxDrawdownPct", "takeProfitPct", "maxLeverage", "sizePct", "coinMode", "coins"];
+    const keep = ["paused", "slPct", "tpPct", "maxDrawdownPct", "takeProfitPct", "maxLeverage", "sizePct", "coinMode", "coins", "standIns"];
     const payload = JSON.stringify(Object.fromEntries(keep.map((k) => [k, s[k] ?? null])));
     const time = Date.now();
     btn.disabled = true;
@@ -804,7 +840,7 @@
     const act = b.dataset.act;
     if (act === "open-fund" || act === "open-ctl" || act === "open-withdraw" || act === "open-leaders" || act === "open-pay") {
       a.panel = { "open-fund": "fund", "open-ctl": "ctl", "open-withdraw": "withdraw", "open-leaders": "leaders", "open-pay": "pay" }[act];
-      a.draft = null; a.payDraft = null; a.probe = null;
+      a.draft = null; a.payDraft = null; a.probe = null; a.ldrQuery = ""; a.ldrAll = false;
       renderFund(a);
     } else if (act === "pay-probe") {
       probeService(a, b);
@@ -834,7 +870,7 @@
       savePayments(a, b);
     } else if (act === "pay-fetch") {
       askAgent(a, b);
-    } else if (act === "ldr-del" || act === "ldr-add" || act === "ldr-paste") {
+    } else if (act === "ldr-del" || act === "ldr-add" || act === "ldr-paste" || act === "ldr-style" || act === "ldr-more") {
       leaderEdit(a, act, b);
     } else if (act === "ldr-save") {
       saveLeaders(a, b);
@@ -858,6 +894,16 @@
     }
   }
   document.addEventListener("echo:wallet", () => S.agents.forEach((a) => renderFund(a)));
+  // leader search: redraw just the list so the box keeps focus while typing
+  document.addEventListener("input", (ev) => {
+    const id = ev.target && ev.target.dataset && ev.target.dataset.ldrQ;
+    if (!id) return;
+    const a = S.agents.get(Number(id));
+    if (!a) return;
+    a.ldrQuery = ev.target.value;
+    const box = document.getElementById("ldrl-" + a.id);
+    if (box) box.innerHTML = leaderPicks(a);
+  });
 
   // ------------------------------------------------------------ public
   window.EchoAgents = {

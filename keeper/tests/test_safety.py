@@ -94,6 +94,8 @@ class FakeDB:
     def __init__(self): self.feed, self.state = [], {}
     def push_feed(self, e): self.feed.append(e)
     def set_agent(self, i, **kw): self.state.update(kw)
+    def slipping(self): return set()
+    def standins(self): return {}
 
 
 class FakeFeed:

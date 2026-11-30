@@ -288,6 +288,44 @@ class Payments:
                   (agent_id, expires_ms, signature))
         self.db.x("DELETE FROM payment_sessions WHERE expires_ms<?", (int(time.time() * 1000),))
 
+    def session_expires(self, agent_id: int, signature: str) -> int:
+        rows = self.db.q("SELECT expires_ms FROM payment_sessions WHERE agent_id=? AND signature=?", (agent_id, signature))
+        return int(rows[0]["expires_ms"]) if rows and rows[0]["expires_ms"] > time.time() * 1000 else 0
+
+    def reset_for_new_owner(self, agent_id: int) -> None:
+        """The agent changed hands: switch payments off, drop the approved services and every browser
+        session, so nothing the previous holder set up can spend the new holder's money."""
+        p = self.policy(agent_id)
+        p.update(enabled=False, services=[], owner="")
+        self.save_policy(agent_id, p, self.signed_ms(agent_id))
+        self.db.x("DELETE FROM payment_sessions WHERE agent_id=?", (agent_id,))
+
+    def reconcile_owners(self, holders: dict[int, str], backfill: bool) -> list[tuple[int, str]]:
+        """At startup. Settings saved before owners were recorded: stamp them with the current deployer
+        when `backfill` (still on the v1 registry, where agents can't change hands), otherwise reset them.
+        Settings recorded for someone who no longer holds the agent (it moved while the keeper was down):
+        reset. Returns [(agent_id, what happened)]."""
+        out = []
+        for r in self.db.q("SELECT agent_id FROM agent_payment_policy"):
+            aid = int(r["agent_id"])
+            holder = (holders.get(aid) or "").lower()
+            if not holder:
+                continue
+            p = self.policy(aid)
+            owner = (p.get("owner") or "").lower()
+            if owner == holder:
+                continue
+            if not owner and not p.get("enabled") and not p.get("services"):
+                continue  # nothing set up: nothing to protect
+            if not owner and backfill:
+                p["owner"] = holder
+                self.save_policy(aid, p, self.signed_ms(aid))
+                out.append((aid, "recorded the deployer as their owner"))
+            else:
+                self.reset_for_new_owner(aid)
+                out.append((aid, "made by a previous holder: switched off"))
+        return out
+
     def has_session(self, agent_id: int, signature: str) -> bool:
         rows = self.db.q("SELECT expires_ms FROM payment_sessions WHERE agent_id=? AND signature=?", (agent_id, signature))
         return bool(rows) and rows[0]["expires_ms"] > time.time() * 1000

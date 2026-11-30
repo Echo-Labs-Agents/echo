@@ -40,6 +40,7 @@
     <a href="#deploy">Deploy</a>
     <a href="#leaders">Leaders</a>
     <a href="/backrooms">Backrooms</a>
+    <a href="/burn">Buy &amp; burn</a>
     <a href="/docs">Docs</a>
     <a href="/">Home</a>
   </nav>
@@ -69,7 +70,9 @@
       </div>
 
       <div style="display:flex;flex-direction:column;gap:10px" id="leaders">
-        <span class="steplabel">1 · LEADERS TO ECHO (PICK UP TO 3) · TOP WALLETS BY SCORE</span>
+        <span class="steplabel">1 · LEADERS TO ECHO (PICK UP TO 3) · PICK A TRADING STYLE FOR SUGGESTIONS</span>
+        <div class="aldr-styles" id="leaderStyles" role="radiogroup" aria-label="Trading style"></div>
+        <span class="muted aldr-hint" id="leaderStyleHint"></span>
         <div class="pick" id="leaderCards"><span class="muted">Loading leaders…</span></div>
         <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
           <label class="field" style="flex:1 1 360px">OR PASTE ANY HYPERLIQUID WALLET

@@ -41,6 +41,7 @@
     return Math.floor(s / 86400) + "d ago";
   }
   const when = (ms) => new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const who = () => (S.agent && S.agent.nft ? "holder" : "deployer");
   const mine = () => !!(S.agent && window.EchoWallet && EchoWallet.account && S.agent.deployer === EchoWallet.account.toLowerCase());
 
   const pxChart = EchoChart.candles($("pxChart"));
@@ -54,7 +55,7 @@
       return;
     }
     const a = list.find((x) => x.id === id);
-    if (!a) return notFound();
+    if (!a) { if (await initializing()) return; return notFound(); }
     a.deployer = (a.deployer || "").toLowerCase();
     a.account = a.account && !/^0x0{40}$/i.test(a.account) ? a.account : null;
     const first = !S.agent;
@@ -75,7 +76,66 @@
     }
   }
 
+  // ------------------------------------------------------------ a brand-new agent the keeper hasn't picked up yet
+  // Just deployed (the deploy pop-up links here with ?new) or already on-chain but not synced: show an
+  // "initializing" screen and check every few seconds, then open the terminal as soon as it's there.
+  const INIT_MAX_MS = 6 * 60 * 1000;
+  const isNew = new URLSearchParams(location.search).has("new");
+  const INIT = { start: 0, timer: null, onChain: false, on: false };
+  async function initializing() {
+    let st = null;
+    try { st = await Echo.api("/status"); } catch (_) {}
+    INIT.onChain = !!(st && id <= Number(st.agentCount || 0));
+    if (!isNew && !INIT.onChain) return false;
+    if (!INIT.start) INIT.start = Date.now();
+    if (Date.now() - INIT.start > INIT_MAX_MS) { INIT.on = false; return false; }
+    showInitializing();
+    clearTimeout(INIT.timer);
+    INIT.timer = setTimeout(async () => {
+      try {
+        const list = await Echo.api("/agents");
+        if (list.some((x) => x.id === id)) { location.replace(`/agent/${id}`); return; }
+      } catch (_) {}
+      if (!(await initializing())) notFound();
+    }, 4000);
+    return true;
+  }
+
+  function showInitializing() {
+    document.querySelectorAll(".stats, .ap-charts, .ap-grid, .ap-side, .ap-viewtabs").forEach((el) => (el.style.display = "none"));
+    $("apEyebrow").textContent = `AGENT #${id}`;
+    $("apChips").innerHTML = `<span class="ap-chip muted">○ INITIALIZING</span>`;
+    if (!INIT.on) {
+      INIT.on = true;
+      $("apName").textContent = "Initializing agent…";
+      document.title = `Initializing agent #${id} — Echo Labs`;
+    }
+    paintInit();
+  }
+
+  const SPIN = ["|", "/", "-", "\\"];
+  function paintInit() {
+    if (!INIT.on) return;
+    const secs = Math.floor((Date.now() - INIT.start) / 1000);
+    const spin = SPIN[Math.floor(Echo.tick / 2) % 4];
+    const steps = [
+      [INIT.onChain || secs > 20, "Deployed on Elysium"],
+      [false, "The keeper is picking it up"],
+      [false, "Creating its Hyperliquid account"],
+      [false, "Opening its trading terminal"],
+    ];
+    let cur = steps.findIndex((x) => !x[0]);
+    $("apMeta").innerHTML = `<div class="ap-init">${steps.map(([done, label], i) =>
+      `<span class="${done ? "accent" : i === cur ? "" : "muted"}">[${done ? "✓" : i === cur ? spin : " "}] ${label}</span>`).join("")}
+      <span class="muted">This usually takes under a minute (${secs}s so far). The page opens the terminal by itself.</span></div>`;
+    const face = $("apFace");
+    if (face) face.textContent = Echo.avatar(id, Echo.tick % 20 < 10);
+  }
+  document.addEventListener("echo:tick", () => { if (INIT.on && Echo.tick % 2 === 0) paintInit(); });
+
   function notFound() {
+    INIT.on = false;
+    $("apChips").innerHTML = "";
     $("apName").textContent = `Agent #${id || "?"} not found`;
     $("apMeta").innerHTML = `It may not be deployed yet. <a href="/app#agents">See all agents</a>.`;
     document.querySelectorAll(".stats, .ap-charts, .ap-grid, .ap-face, .ap-side, .ap-viewtabs").forEach((el) => (el.style.display = "none"));
@@ -91,16 +151,21 @@
       `<span class="ap-chip ${paused ? "muted" : st[1]}">${paused ? "‖ PAUSED" : st[0]}</span>`,
       `<span class="ap-chip">${a.mode === "own" ? "OWN FUNDS" : "DAILY POOL"}</span>`,
       `<span class="ap-chip">${esc((RISK[a.risk] || "").toUpperCase())}${a.caps ? ` · ${a.caps.maxLeverage}x MAX` : ""}</span>`,
+      a.nft ? (a.transferLocked || a.status === "Retired"
+        ? `<span class="ap-chip muted" title="${a.status === "Retired" ? "Retired agents can't change hands." : "Own-funds agents holding money can't be transferred: withdraw everything to make it tradeable. New agents unlock within a minute or two."}">NFT · LOCKED</span>`
+        : `<span class="ap-chip accent" title="Whoever holds this NFT controls the agent.">NFT · TRADEABLE</span>`) : "",
     ].join("");
     const since = a.createdAt ? `live since ${new Date(a.createdAt * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })} · ${Math.max(0, Math.floor((Date.now() / 1000 - a.createdAt) / 86400))}d` : "";
     $("apMeta").innerHTML = [
       a.account ? `Hyperliquid account ${ext(`${HL_EXP}/address/${a.account}`, Echo.short(a.account))}` : "Hyperliquid account: setting up",
-      `deployed by ${ext(`${EXP}/address/${a.deployer}`, Echo.short(a.deployer))}`,
+      a.nft ? `held by ${ext(`${EXP}/address/${a.deployer}`, Echo.short(a.deployer))}` : `deployed by ${ext(`${EXP}/address/${a.deployer}`, Echo.short(a.deployer))}`,
+      a.nft && a.creator && a.creator !== a.deployer ? `created by ${ext(`${EXP}/address/${a.creator}`, Echo.short(a.creator))}` : "",
+      a.nft && Echo.status && Echo.status.registry ? ext(`${EXP}/token/${Echo.status.registry}/instance/${a.id}`, "view NFT") : "",
       since,
     ].filter(Boolean).join(" · ");
     $("apOwner").innerHTML = mine()
       ? `<b class="accent">This is your agent.</b> <span class="muted">Fund, withdraw, pause, change leaders and set payments in the control room below.</span>`
-      : `<span class="muted">Watching live. Only its deployer can change it${window.EchoWallet && EchoWallet.account ? "" : " (connect the deployer wallet to see controls)"}.</span>
+      : `<span class="muted">Watching live. Only its ${who()} can change it${window.EchoWallet && EchoWallet.account ? "" : ` (connect the ${who()} wallet to see controls)`}.</span>
          <button type="button" class="btn ghost ap-share" id="apShare">Copy link</button>`;
     const share = $("apShare");
     if (share) share.onclick = () => navigator.clipboard && navigator.clipboard.writeText(location.href).then(() => (share.textContent = "Copied"));
@@ -110,8 +175,12 @@
       a.leaders.map((addr) => {
         const s = scored(addr.toLowerCase()), i = infoOf(addr.toLowerCase());
         const bits = [s.roi30d != null ? `<span class="${cls(s.roi30d)}">${s.roi30d >= 0 ? "+" : ""}${Math.round(s.roi30d * 100)}% 30d</span>` : "",
-          s.score != null ? `score ${s.score}` : "", i.inactive ? `<span class="rose">idle</span>` : i.lastFillMs ? `traded ${ago(i.lastFillMs)}` : ""].filter(Boolean).join(" · ");
-        return `<div>${ext(`${HL_EXP}/address/${addr}`, Echo.short(addr))} <span class="muted">${bits}</span></div>`;
+          s.score != null ? `score ${s.score}` : "", i.inactive ? `<span class="rose">idle</span>` : i.lastFillMs ? `traded ${ago(i.lastFillMs)}` : "",
+          i.copied && i.copied.trades >= 1 ? `<span class="${cls(i.copied.pnl)}">copies ${i.copied.pnl >= 0 ? "+" : "−"}$${Math.abs(i.copied.pnl).toFixed(2)} over ${Math.round(i.copied.trades)} trade${Math.round(i.copied.trades) === 1 ? "" : "s"} (14d)</span>` : ""].filter(Boolean).join(" · ");
+        const out = i.benched ? `<span class="rose">benched until ${new Date(i.benched.until).toLocaleDateString()}: ${esc(i.benched.reason || "copies lost money")}</span>`
+          : i.slipping ? `<span class="rose">slipping</span>` : "";
+        const sub = (out || i.standIn) ? `<div class="muted">↳ ${out}${i.standIn ? `${out ? " · " : ""}copying ${ext(`${HL_EXP}/address/${i.standIn}`, Echo.short(i.standIn))} in its place` : out ? " · this slot sits flat" : ""}</div>` : "";
+        return `<div>${ext(`${HL_EXP}/address/${addr}`, Echo.short(addr))} <span class="muted">${bits}</span>${sub}</div>`;
       }).join("");
   }
 
@@ -459,7 +528,7 @@
     document.querySelectorAll(".ap-viewtabs a").forEach((x) => (x.href = `/agent/${id}${x.dataset.view === "payments" ? "/payments" : ""}`));
     if (push) history.replaceState(null, "", `/agent/${id}${v === "payments" ? "/payments" : ""}`);
     $("ctlNote").textContent = v === "payments"
-      ? (mine() ? "Set its budget, approve services, and ask it to fetch a paid URL." : "Only its deployer can change how it pays.")
+      ? (mine() ? "Set its budget, approve services, and ask it to fetch a paid URL." : `Only its ${who()} can change how it pays.`)
       : "Live: wires light up when its leaders trade, the face lights up when it echoes.";
     if (v === "payments") { openPayPanel(); renderPayments(); }
   }

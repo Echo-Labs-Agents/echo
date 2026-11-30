@@ -50,25 +50,39 @@ MAX_ROI_30D = 5.0  # >500% in 30 days is almost always a small base or a deposit
 MIN_HISTORY_POINTS = 10
 
 
-def max_drawdown(hl: HL, address: str) -> float | None:
-    """30-day max drawdown from the account's PnL history (ignores deposits/withdrawals).
-    None when the history is too sparse to trust."""
+def curve_stats(pnl: list[float], av: list[float]) -> dict:
+    """Pure: from a month of PnL history (ignores deposits/withdrawals):
+      maxDrawdown  worst fall from a peak, as a share of the account at the time
+      steadiness   share of steps where PnL rose (of the steps where it moved): a smooth climb scores
+                   high, one lucky spike after weeks of bleeding scores low
+    Both None when the history is too sparse to trust."""
+    if len(pnl) < MIN_HISTORY_POINTS or not av:
+        return {"maxDrawdown": None, "steadiness": None}
+    base = max(av[0], 1.0)
+    peak, worst = pnl[0], 0.0
+    for p in pnl:
+        peak = max(peak, p)
+        worst = max(worst, (peak - p) / (base + max(peak, 0.0)))
+    steps = [b - a for a, b in zip(pnl, pnl[1:]) if abs(b - a) > 1e-9]
+    steady = sum(1 for d in steps if d > 0) / len(steps) if steps else None
+    return {"maxDrawdown": worst, "steadiness": steady}
+
+
+def portfolio(hl: HL, address: str) -> dict:
     try:
         periods = dict(hl.info.post("/info", {"type": "portfolio", "user": address}))
         month = periods.get("month") or {}
         pnl = [float(v) for _, v in month.get("pnlHistory", [])]
         av = [float(v) for _, v in month.get("accountValueHistory", [])]
-        if len(pnl) < MIN_HISTORY_POINTS or not av:
-            return None
-        base = max(av[0], 1.0)
-        peak, worst = pnl[0], 0.0
-        for p in pnl:
-            peak = max(peak, p)
-            worst = max(worst, (peak - p) / (base + max(peak, 0.0)))
-        return worst
+        return curve_stats(pnl, av)
     except Exception as e:  # noqa: BLE001
         log.warning("portfolio %s: %s", address, e)
-        return None
+        return {"maxDrawdown": None, "steadiness": None}
+
+
+def max_drawdown(hl: HL, address: str) -> float | None:
+    """30-day max drawdown (see curve_stats)."""
+    return portfolio(hl, address)["maxDrawdown"]
 
 
 def activity(hl: HL, address: str, now_ms: int | None = None) -> dict:
@@ -81,8 +95,36 @@ def activity(hl: HL, address: str, now_ms: int | None = None) -> dict:
         log.warning("fills %s: %s", address, e)
         return {"lastFillMs": None, "fills7d": None, "activeDays7d": None, "checked": False}
     times = [int(f["time"]) for f in fills if f.get("time")]
+    opens = sorted(float(f["px"]) * float(f["sz"]) for f in fills
+                   if str(f.get("dir", "")).startswith("Open") and f.get("px") and f.get("sz"))
     return {"lastFillMs": max(times) if times else None, "fills7d": len(times),
-            "activeDays7d": len({t // 86_400_000 for t in times}), "checked": True}
+            "activeDays7d": len({t // 86_400_000 for t in times}), "checked": True,
+            "opens7d": len(opens), "medianOpenUsd": opens[len(opens) // 2] if opens else None}
+
+
+COPYABLE_FRACTION = 0.10  # a leader whose typical entry is >=10% of its account maps to real orders on small sleeves
+
+
+def copyability_term(median_open_usd: float | None, account_value: float) -> float:
+    """0..1: how big the leader's typical entry is next to its account. An agent's sleeve copies that
+    fraction, so a leader nibbling 0.5% at a time turns into orders under Hyperliquid's $10 minimum
+    (skipped) on agent-sized sleeves, while one entering with 10%+ copies cleanly."""
+    if not median_open_usd or account_value <= 0:
+        return 0.4  # unknown: neutral-ish
+    return min(median_open_usd / account_value / COPYABLE_FRACTION, 1.0)
+
+
+def copy_term(stats: dict | None) -> float:
+    """0..1 from what copying this leader actually made agents (leader_perf). 0.5 = no data / break-even;
+    +/-1% of copied volume moves it to the ends."""
+    if not stats or stats.get("trades", 0) < 3:
+        return 0.5
+    return min(max(0.5 + stats.get("ratio", 0) / 0.02, 0.0), 1.0)
+
+
+def turnover_factor(turnover: float) -> float:
+    """1 below 150x monthly turnover, falling to 0.7 at the HFT cutoff: fast churn is the hardest to copy with lag."""
+    return 1 - 0.3 * min(max(turnover - 150, 0) / (MAX_MONTH_TURNOVER - 150), 1.0)
 
 
 def activity_term(act: dict | None, now_ms: int) -> float:
@@ -98,7 +140,8 @@ def activity_term(act: dict | None, now_ms: int) -> float:
     return 0.6 * days + 0.4 * recency
 
 
-def metrics(row: dict, dd: float | None, act: dict | None = None, now_ms: int | None = None) -> dict:
+def metrics(row: dict, dd: float | None, act: dict | None = None, now_ms: int | None = None,
+            steadiness: float | None = None, copy: dict | None = None) -> dict:
     w = _windows(row)
     av = float(row.get("accountValue", 0))
     month, week, day, all_time = (w.get(k, {}) for k in ("month", "week", "day", "allTime"))
@@ -137,14 +180,24 @@ def metrics(row: dict, dd: float | None, act: dict | None = None, now_ms: int | 
         "maxDrawdown30d": dd,
         "turnover30d": turnover,
         "consistency": sum(1 for p in (day, week, month, all_time) if p.get("pnl", 0) > 0) / 4,
+        "steadiness": steadiness,
+        "opens7d": (act or {}).get("opens7d"),
+        "copyability": round(copyability_term((act or {}).get("medianOpenUsd"), av), 3),
+        "copied": copy,
         "slipping": bool(reasons),
         "reasons": reasons,
     }
 
 
+WEIGHTS = {"roi": 0.20, "drawdown": 0.20, "activity": 0.15, "consistency": 0.10, "steadiness": 0.10,
+           "copyability": 0.10, "copied": 0.10, "size": 0.05}
+
+
 def finalize(infos: list[dict]) -> list[dict]:
-    """Score 0-100. Return counts as a percentile among healthy candidates (so a few huge
-    numbers can't saturate the scale); drawdown, consistency and account size do the rest."""
+    """Score 0-100. Return counts as a percentile among healthy candidates (so a few huge numbers can't
+    saturate the scale). The rest is about whether copying it works: shallow drawdowns, a steady climb,
+    trading often, entries big enough to copy, and how agents' copies of it actually did. Very high
+    turnover is marked down."""
     healthy = sorted(i["roi30d"] for i in infos if not i["slipping"])
     n = len(healthy)
     for i in infos:
@@ -155,14 +208,22 @@ def finalize(infos: list[dict]) -> list[dict]:
         dd = i["maxDrawdown30d"]
         dd_term = 1 - min(dd / MAX_DRAWDOWN, 1.0) if dd is not None else 0.3
         size_term = min(max(math.log10(max(i["accountValue"], 1) / MIN_ACCOUNT_USD) / 2, 0.0), 1.0)
-        act = i.get("activity", 0.3)
-        i["score"] = round(100 * (0.25 * roi_pct + 0.25 * dd_term + 0.25 * act + 0.15 * i["consistency"]
-                                  + 0.10 * size_term), 1)
+        steady = i.get("steadiness")
+        terms = {
+            "roi": roi_pct, "drawdown": dd_term, "activity": i.get("activity", 0.3),
+            "consistency": i["consistency"], "steadiness": 0.4 if steady is None else steady,
+            "copyability": i.get("copyability", 0.4), "copied": copy_term(i.get("copied")), "size": size_term,
+        }
+        raw = sum(WEIGHTS[k] * v for k, v in terms.items()) * turnover_factor(i.get("turnover30d", 0))
+        i["score"] = round(100 * raw, 1)
     return infos
 
 
-def refresh(hl: HL, testnet: bool, also_check: set[str] | None = None) -> list[dict]:
-    """Score the leaderboard. `also_check` = leaders agents already follow, always re-scored."""
+def refresh(hl: HL, testnet: bool, also_check: set[str] | None = None,
+            copy_stats: dict[str, dict] | None = None) -> list[dict]:
+    """Score the leaderboard. `also_check` = leaders agents already follow, always re-scored.
+    `copy_stats` = leader -> how agents' copies of it did (leader_perf), folded into the score."""
+    copy_stats = copy_stats or {}
     rows = fetch_leaderboard(testnet)
     by_addr = {r["ethAddress"].lower(): r for r in rows}
 
@@ -185,13 +246,13 @@ def refresh(hl: HL, testnet: bool, also_check: set[str] | None = None) -> list[d
     for addr, r in deep.items():
         act = activity(hl, addr, now_ms)
         time.sleep(CALL_GAP_SECS)
-        m = metrics(r, None, act, now_ms)
+        m = metrics(r, None, act, now_ms, copy=copy_stats.get(addr))
         if m["inactive"] and addr not in (also_check or set()):
             infos.append(m)  # inactive: skip the drawdown call, it won't be offered anyway
             continue
-        dd = max_drawdown(hl, addr)
+        curve = portfolio(hl, addr)
         time.sleep(CALL_GAP_SECS)
-        infos.append(metrics(r, dd, act, now_ms))
+        infos.append(metrics(r, curve["maxDrawdown"], act, now_ms, curve["steadiness"], copy_stats.get(addr)))
     out = finalize(infos)
 
     # followed leaders that fell off the leaderboard entirely are slipping

@@ -54,9 +54,17 @@ REGISTRY_ABI = [
     _fn("activate", [{"name": "id", "type": "uint256"}, {"name": "vault", "type": "address"}]),
     _fn("setStatus", [{"name": "id", "type": "uint256"}, {"name": "status", "type": "uint8"}]),
     _fn("recordActivity", [{"name": "ids", "type": "uint256[]"}, {"name": "timestamps", "type": "uint64[]"}]),
+    # v1 and v2: who controls the agent (v2: the current holder of its NFT)
+    _fn("deployerOf", [{"name": "id", "type": "uint256"}], [{"name": "", "type": "address"}], "view"),
+    # v2 only (agents as NFTs)
+    _fn("supportsInterface", [{"name": "id", "type": "bytes4"}], [{"name": "", "type": "bool"}], "view"),
+    _fn("transferLocked", [{"name": "id", "type": "uint256"}], [{"name": "", "type": "bool"}], "view"),
+    _fn("creatorOf", [{"name": "id", "type": "uint256"}], [{"name": "", "type": "address"}], "view"),
+    _fn("setTransferLock", [{"name": "id", "type": "uint256"}, {"name": "isLocked", "type": "bool"}]),
 ]
 POOL_ABI = [
     _fn("distribute"),
+    _fn("registry", outputs=[{"name": "", "type": "address"}], mut="view"),
     _fn("paused", outputs=[{"name": "", "type": "bool"}], mut="view"),
     _fn("currentEpoch", outputs=[{"name": "", "type": "uint256"}], mut="view"),
     _fn("distributed", [{"name": "", "type": "uint256"}], [{"name": "", "type": "bool"}], "view"),
@@ -69,6 +77,7 @@ POOL_ABI = [
 ]
 ROUTER_ABI = [_fn("route")]
 SPLITTER_ABI = [
+    _fn("registry", outputs=[{"name": "", "type": "address"}], mut="view"),
     _fn("settle", [{"name": "agentId", "type": "uint256"}, {"name": "profit", "type": "uint256"}], mut="payable"),
     _fn("payLeaderCut", [{"name": "agentId", "type": "uint256"}], mut="payable"),
     _fn("outAmount", [{"name": "profit", "type": "uint256"}], [{"name": "", "type": "uint256"}], "pure"),
@@ -103,6 +112,42 @@ class Chain:
         self.splitter = self.w3.eth.contract(address=cs(splitter), abi=SPLITTER_ABI)
 
     # ------------------------------------------------------------ reads
+
+    @property
+    def nft(self) -> bool:
+        """True when the registry is AgentRegistryV2 (each agent is an ERC-721, holder = controller)."""
+        if not hasattr(self, "_nft"):
+            try:
+                self._nft = bool(self.registry.functions.supportsInterface(bytes.fromhex("80ac58cd")).call())
+            except Exception as e:  # noqa: BLE001
+                if type(e).__name__ in ("ContractLogicError", "BadFunctionCallOutput", "ContractCustomError"):
+                    self._nft = False  # v1 has no supportsInterface: the call reverts
+                else:
+                    log.warning("couldn't read the registry version (%s): asking again next time", e)
+                    return False  # an RPC hiccup: don't remember it (tokens stay locked until we know)
+        return self._nft
+
+    def owner_of(self, agent_id: int) -> str:
+        """Who controls the agent right now, read fresh from the chain (v2: whoever holds its NFT)."""
+        return self.registry.functions.deployerOf(agent_id).call()
+
+    def creator_of(self, agent_id: int) -> str | None:
+        """The wallet that first deployed the agent (v2 only; never changes, so it's cached)."""
+        if not self.nft:
+            return None
+        cache = self.__dict__.setdefault("_creators", {})
+        if agent_id not in cache:
+            try:
+                cache[agent_id] = self.registry.functions.creatorOf(agent_id).call().lower()
+            except Exception:  # noqa: BLE001 - shown on the site only, so a failed read just leaves it blank
+                return None
+        return cache[agent_id]
+
+    def transfer_locked(self, agent_id: int) -> bool:
+        return bool(self.registry.functions.transferLocked(agent_id).call()) if self.nft else False
+
+    def set_transfer_lock(self, agent_id: int, locked: bool) -> str | None:
+        return self._send(self.registry.functions.setTransferLock(agent_id, locked))
 
     def agents(self) -> list[Agent]:
         n = self.registry.functions.agentCount().call()
@@ -250,6 +295,19 @@ class Chain:
         if got > 0:
             log.info("claimed %.4f HYPE of creator fees from Montra into the feeder", got / 1e18)
         return max(got, 0)
+
+    def current_epoch(self) -> int:
+        return int(self.pool.functions.currentEpoch().call())
+
+    def check_wiring(self) -> None:
+        """The pool and the splitter must point at the registry we use, or payouts and profit shares
+        would follow a different list of agents (for example the old v1 registry after the NFT switch)."""
+        reg = self.registry.address.lower()
+        for label, c in (("DailyPool", self.pool), ("ProfitSplitter", self.splitter)):
+            got = str(c.functions.registry().call()).lower()
+            if got != reg:
+                raise RuntimeError(f"{label} {c.address} points at registry {got}, not {reg}: fix POOL_ADDRESS / "
+                                   "SPLITTER_ADDRESS / REGISTRY_ADDRESS so they're from the same deploy")
 
     def distributed_today(self) -> bool:
         return bool(self.pool.functions.distributed(self.pool.functions.currentEpoch().call()).call())

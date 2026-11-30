@@ -112,7 +112,11 @@ class Breakdowns:
         leader = []
         first = min((int(f["time"]) for f in mine), default=None)
         last = max((int(f["time"]) for f in mine), default=None)
-        for addr in a.leaders if first else []:
+        try:
+            standins = set(self.copier.db.standins().get(a.id, {}).values())
+        except Exception:  # noqa: BLE001
+            standins = set()
+        for addr in sorted({l.lower() for l in a.leaders} | standins) if first else []:
             try:
                 got = self._fills(addr, first - MATCH_WINDOW_MS, last)
                 leader += [f for f in got if f["coin"] in coins]

@@ -11,7 +11,14 @@ import pytest
 from keeper.controls import Controls
 from keeper.db import DB
 from keeper.modes import Modes
-from keeper.payments import Payments, validate
+from keeper.payments import Payments
+from keeper.payments import validate as _validate
+
+HOLDER = "0x" + "ab" * 20  # the wallet that holds agent 4 and signed its payment settings
+
+
+def validate(raw, *a, **k):
+    return {**_validate(raw, *a, **k), "owner": HOLDER}
 from keeper import x402 as X
 
 BUYBACK = "0x" + "bb" * 20
@@ -93,7 +100,7 @@ def setup(tmp_path, free=60.0, policy=None, settle_ok=True):
                                                 "services": [{"origin": "https://keeper.test", "payTo": BUYBACK}]}), 1)
     payer = X.Payer(hl, db, feed, payments, controls, modes, lambda agent: AGENT_ACCT if agent.vault == AGENT_ACCT else None,
                     False, False, get=get, sign=fake_sign)
-    agent = SimpleNamespace(id=4, name="cat01", vault=AGENT_ACCT)
+    agent = SimpleNamespace(id=4, name="cat01", vault=AGENT_ACCT, deployer=HOLDER)
     return SimpleNamespace(db=db, hl=hl, feed=feed, server=server, get=get, payer=payer, payments=payments,
                            agent=agent, settled=settled)
 
@@ -150,10 +157,10 @@ def test_keep_for_trading_floor(tmp_path):
 def test_pool_agent_or_missing_key_cannot_pay(tmp_path):
     t = setup(tmp_path)
     with pytest.raises(ValueError, match="pool agents can't pay"):
-        t.payer.pay(SimpleNamespace(id=1, name="mew", vault="0x" + "99" * 20), "https://keeper.test/x402/ping")
+        t.payer.pay(SimpleNamespace(id=1, name="mew", vault="0x" + "99" * 20, deployer=HOLDER), "https://keeper.test/x402/ping")
     t.payer.modes.set_once(5, "own", 1)
     with pytest.raises(ValueError, match="switched on"):
-        t.payer.pay(SimpleNamespace(id=5, name="x", vault="0x" + "98" * 20), "https://keeper.test/x402/ping")
+        t.payer.pay(SimpleNamespace(id=5, name="x", vault="0x" + "98" * 20, deployer=HOLDER), "https://keeper.test/x402/ping")
 
 
 def _payment(t, action_overrides=None, now_ms=None):

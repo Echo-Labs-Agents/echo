@@ -26,7 +26,9 @@ CONFIG = {
 CONFIG_JS = ("window.ECHO_CONFIG = " + json.dumps(CONFIG) + ";\n").encode()
 
 ROUTES = {"/app": "/app.html", "/app/": "/app.html", "/docs": "/docs.html", "/docs/": "/docs.html",
-          "/backrooms": "/backrooms.html", "/backrooms/": "/backrooms.html"}
+          "/backrooms": "/backrooms.html", "/backrooms/": "/backrooms.html",
+          "/burn": "/burn.html", "/burn/": "/burn.html", "/blog": "/blog.html", "/blog/": "/blog.html"}
+BLOG_POST = re.compile(r"^/blog/([a-z0-9-]{1,80})/?$")  # /blog/x402-agent-economy -> blog/x402-agent-economy.html
 AGENT_PAGE = re.compile(r"^/agent/\d{1,9}(/payments)?/?$")  # /agent/4, /agent/4/payments -> agent.html
 
 
@@ -51,6 +53,8 @@ class Handler(SimpleHTTPRequestHandler):
             self.path = ROUTES[path]
         elif AGENT_PAGE.match(path):
             self.path = "/agent.html"
+        elif BLOG_POST.match(path) and os.path.isfile(os.path.join(ROOT, "blog", BLOG_POST.match(path).group(1) + ".html")):
+            self.path = "/blog/" + BLOG_POST.match(path).group(1) + ".html"
         return super().do_GET()
 
     def end_headers(self):

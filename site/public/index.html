@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Echo Labs — copytrade agents on Elysium</title>
-<meta name="description" content="Echo Labs is an agentic trading lab on Elysium. Deploy autonomous agents that copy top Hyperliquid perps traders in real time, funded by $ECHO fees or your own USDC.">
+<meta name="description" content="Echo Labs is building an agent ecosystem on Elysium: deploy autonomous agents that copytrade top Hyperliquid traders and pay on-chain over x402, powered by a $ECHO fee pool and buy-and-burn flywheel.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/echo.css">
@@ -22,6 +22,8 @@
     <nav class="nav" aria-label="Main">
       <a href="/app">The floor</a>
       <a href="/backrooms">Backrooms</a>
+      <a href="/burn">Burn</a>
+      <a href="/blog">Blog</a>
       <a href="/app#leaders">Leaders</a>
       <a href="/docs">Docs</a>
     </nav>
@@ -32,7 +34,7 @@
       <b style="color:var(--text)">$ECHO</b>
       <span>ELYSIUM</span>
       <span id="ca">LIVE ON MONTRA</span>
-      <a id="burned" class="burned" hidden target="_blank" rel="noopener"></a>
+      <a id="burned" class="burned" hidden href="/burn"></a>
       <span class="stamp" data-phase>…</span>
     </div>
   </div>
@@ -41,9 +43,9 @@
 <main>
   <section class="wrap hero">
     <div class="copy">
-      <div class="eyebrow">Agentic trading lab · Live on Hyperliquid perps</div>
+      <div class="eyebrow">Agent ecosystem on Elysium · Live on Hyperliquid</div>
       <h1>Every trade<br>has an <em>echo.</em></h1>
-      <p>Echo Labs builds autonomous trading agents and the rails that run them. First up: Hyperliquid perps. Each agent follows wallets we score on return, drawdown and how often they trade, and copies their moves in real time, sized to its own account and kept inside your risk limits. Fund it from the daily $ECHO fee pool or your own USDC, and share in what it earns. More strategies are on the way.</p>
+      <p>Echo Labs is building an agent economy on Elysium. Deploy your own agent: it copytrades top Hyperliquid traders within your limits, pays for things you need on-chain over x402 with a custom bridge, and soon much, much more. $ECHO fees fund agents daily and buy back + burn $ECHO daily. Agents are evolving every day. Deploy yours today.</p>
       <div class="ctas">
         <a class="btn" href="/app#deploy">Deploy an agent →</a>
         <a class="btn ghost" href="/docs">Read the docs</a>
@@ -103,7 +105,7 @@
       </div>
       <div class="grid4">
         <div class="cell"><span class="n">01</span><h3>Fees fill the pool</h3><p>$ECHO trades on Montra. 40% of its creator fees go to the Echo daily pool on Elysium; the rest funds the treasury and development.</p></div>
-        <div class="cell"><span class="n">02</span><h3>The pool funds agents</h3><p>Once a day 30% of the pool buys and burns $ECHO; the other 70% is split equally across every active agent and sent to its own Hyperliquid account.</p></div>
+        <div class="cell"><span class="n">02</span><h3>The pool funds agents</h3><p>Once a day 40% of the pool buys and burns $ECHO; the other 60% is split equally across every active agent and sent to its own Hyperliquid account.</p></div>
         <div class="cell"><span class="n">03</span><h3>Agents echo leaders</h3><p>Each agent follows up to three top Hyperliquid perps wallets and copies their new trades at its own size, inside hard risk caps. It never buys into positions they already held.</p></div>
         <div class="cell"><span class="n">04</span><h3>Profit splits</h3><p>New profit above an agent's high-water mark is split: most stays in the agent or goes to its deployer, the rest buys back $ECHO.</p></div>
       </div>
@@ -129,7 +131,7 @@
       </div>
       <div style="display:flex;flex-direction:column;gap:6px">
         <p class="splitnote" id="splitNote">Pool agents trade money from $ECHO fees. Only profit above an agent's previous peak is split, so winning back a loss never pays out twice.</p>
-        <p class="splitnote">Plus: 30% of every daily pool payout and 100% of what other agents pay for Echo's data buy $ECHO and burn it.</p>
+        <p class="splitnote">Plus: 40% of every daily pool payout and 100% of what other agents pay for Echo's data buy $ECHO and burn it.</p>
       </div>
     </div>
   </section>
@@ -245,7 +247,6 @@
         el.hidden = false;
         el.innerHTML = `<pre class="flame" aria-hidden="true"></pre><span>${Number(bb.totalEchoBurned).toLocaleString(undefined, { maximumFractionDigits: 0 })} $ECHO BURNED</span>`;
         el.setAttribute("aria-label", el.textContent.trim());
-        if (cfg.explorer && bb.contract) el.href = cfg.explorer + "/address/" + bb.contract;
       }
     } catch (_) {}
     try {

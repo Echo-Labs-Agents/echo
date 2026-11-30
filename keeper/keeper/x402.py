@@ -242,6 +242,8 @@ class Payer:
         # (otherwise "Ask your agent" would be a free proxy to any URL, and refusals would hide after a fetch)
         if not policy.get("enabled"):
             raise ValueError("payments are off for this agent")
+        if (policy.get("owner") or "").lower() != str(agent.deployer).lower():
+            raise ValueError("this agent's payment settings were made by a previous holder; set them again")
         if not self.payments.service(agent.id, origin):
             raise ValueError("that service isn't approved in this agent's payment policy")
         lock = self._locks.setdefault(agent.id, threading.Lock())

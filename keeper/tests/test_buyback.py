@@ -147,3 +147,19 @@ def test_totals_come_from_the_contract_when_it_counts_more(tmp_path):
     bb = B.Buybacks(DB(str(tmp_path / "t.db")), NS(broadcast=lambda e: None), buyer)
     pub = bb.public()
     assert pub["totalHype"] == 1.5 and pub["totalEchoBurned"] == 3_000_000
+
+
+def test_buys_stay_between_the_min_and_max_size(tmp_path):
+    # 12.68 HYPE arriving right after the daily payout, buys sized 0.5..1 HYPE
+    bb, b, clock, _ = make(tmp_path, int(12.68 * WEI), min_hype=0.5, max_hype=1.0)
+    tick_through(bb, clock, 24 * H)
+    assert len(b.sent) == 8 and all(v == WEI for v in b.sent)          # 12.68 / 8 windows > 1: capped at 1
+    tick_through(bb, clock, 24 * H)                                      # next day: 4.68 left
+    day2 = b.sent[8:]
+    assert all(0.5 * WEI <= v <= WEI for v in day2[:-1])
+    assert sum(b.sent) <= int(12.68 * WEI)
+    assert b.bal < 0.5 * WEI                                             # only dust below the minimum is left
+    # under the minimum: it waits for more instead of buying dust
+    bb2, b2, clock2, _ = make(tmp_path / "x", int(0.4 * WEI), min_hype=0.5, max_hype=1.0)
+    tick_through(bb2, clock2, 24 * H)
+    assert b2.sent == []

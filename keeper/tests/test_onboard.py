@@ -7,9 +7,12 @@ from keeper.db import DB
 from keeper.keystore import KeyStore, dec, enc, seal, unseal
 from keeper.modes import Modes
 from keeper import onboard as ob
+from Crypto.PublicKey import RSA
 
-PUB = "-----BEGIN PUBLIC KEY-----x-----END PUBLIC KEY-----"
-PRIV = "-----BEGIN RSA PRIVATE KEY-----x-----END RSA PRIVATE KEY-----"
+# a throwaway RSA key made fresh for each test run, so no key material ever sits in the repo
+_RSA = RSA.generate(2048)
+PUB = _RSA.publickey().export_key().decode()
+PRIV = _RSA.export_key().decode()
 SECRET = "11" * 32
 KEY = "0x" + "ab" * 32
 

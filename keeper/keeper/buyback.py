@@ -156,8 +156,11 @@ class Buybacks:
             cap = min(cap, self.buyer.max_per_buy())
         except Exception as e:  # noqa: BLE001 - older buyer without the read: the keeper cap still applies
             log.debug("maxPerBuy: %s", e)
-        amount = min(cap, max(0, bal - keep) // max(1, windows_left))
-        if amount < self.min_wei:
+        avail = max(0, bal - keep)
+        # spread what's there over the windows left today, but never below the minimum buy size (so a buy
+        # is always worth its gas) and never above the cap: e.g. min 0.5 / max 1 HYPE -> every buy 0.5..1
+        amount = min(cap, avail, max(self.min_wei, avail // max(1, windows_left)))
+        if avail < self.min_wei or amount <= 0:
             log.info("buyback skipped this window: %.4f HYPE in the wallet, %d window(s) left today",
                      bal / WEI, windows_left)
             return None
