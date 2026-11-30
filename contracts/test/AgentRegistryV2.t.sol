@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 import {AgentRegistryV2} from "../src/AgentRegistryV2.sol";
+import {AgentArt} from "../src/AgentArt.sol";
 import {Owned} from "../src/Owned.sol";
 import {DailyPool} from "../src/DailyPool.sol";
 import {ProfitSplitter} from "../src/ProfitSplitter.sol";
@@ -62,6 +63,9 @@ contract AgentRegistryV2Test is Test {
     function setUp() public {
         vm.warp(1_780_000_000);
         reg = new RegistryHarness(dev, keeper, dev, FEE, buyback, 500);
+        address artV1 = address(new AgentArt());
+        vm.prank(dev);
+        reg.setArt(artV1);
         pool = new DailyPool(dev, keeper, address(reg), funding);
         splitter = new ProfitSplitter(dev, keeper, address(reg), buyback, dev);
         vm.deal(alice, 100 ether);
@@ -628,6 +632,24 @@ contract AgentRegistryV2Test is Test {
         assertTrue(_has(reg.svg(id), 'font-size="32"'), "32 characters fit");
         assertTrue(_has(reg.svg(id), unicode">CONSERVATIVE · 2x MAX<"));
         assertTrue(_has(reg.svg(1), unicode">DEGEN · 10x MAX<"));
+    }
+
+    function test_only_the_owner_sets_the_art_and_every_token_refreshes() public {
+        _seal();
+        _deploy(alice);
+        vm.prank(alice);
+        vm.expectRevert(Owned.NotOwner.selector);
+        reg.setArt(alice);
+        address next = address(new AgentArt());
+        vm.expectEmit(address(reg));
+        emit BatchMetadataUpdate(1, 1);
+        vm.prank(dev);
+        reg.setArt(next);
+        assertEq(reg.art(), next);
+        // with no art set the metadata still works, just without an image
+        vm.prank(dev);
+        reg.setArt(address(0));
+        assertEq(vm.parseJsonString(reg.json(1), ".image"), "data:image/svg+xml;base64,");
     }
 
     /// Writes a few cards to contracts/nft-preview/ (gitignored) so the art can be checked by eye.

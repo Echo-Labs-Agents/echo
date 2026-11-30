@@ -86,7 +86,7 @@ cmd_v2_deploy() {
       echo "  With --execute its addresses are kept as *_V2_STALE_ADDRESS in $ENV and a fresh v2 is deployed."
     else
       setvar REGISTRY_V2_STALE_ADDRESS "$REGISTRY_V2_ADDRESS"; setvar POOL_V2_STALE_ADDRESS "${POOL_V2_ADDRESS:-}"; setvar SPLITTER_V2_STALE_ADDRESS "${SPLITTER_V2_ADDRESS:-}"
-      setvar REGISTRY_V2_ADDRESS ""; setvar POOL_V2_ADDRESS ""; setvar SPLITTER_V2_ADDRESS ""
+      setvar REGISTRY_V2_ADDRESS ""; setvar POOL_V2_ADDRESS ""; setvar SPLITTER_V2_ADDRESS ""; setvar ART_V2_ADDRESS ""
     fi
     if [ -n "${POOL_V2_ADDRESS:-}" ]; then
       local stale_bal; stale_bal=$(cast balance "$POOL_V2_ADDRESS" --rpc-url "$ELYSIUM_RPC_URL" 2>/dev/null || echo 0)
@@ -126,7 +126,7 @@ cmd_v2_deploy() {
   [ -f "$run" ] || die "no $run: nothing was broadcast"
   eval "$(python3 - "$run" <<'PY'
 import json, sys
-names = {"AgentRegistryV2": "REGISTRY_V2_ADDRESS", "DailyPool": "POOL_V2_ADDRESS", "ProfitSplitter": "SPLITTER_V2_ADDRESS"}
+names = {"AgentRegistryV2": "REGISTRY_V2_ADDRESS", "DailyPool": "POOL_V2_ADDRESS", "ProfitSplitter": "SPLITTER_V2_ADDRESS", "AgentArt": "ART_V2_ADDRESS"}
 for tx in json.load(open(sys.argv[1]))["transactions"]:
     if tx.get("transactionType") == "CREATE" and tx.get("contractName") in names:
         print(f'{names[tx["contractName"]]}={tx["contractAddress"]}')
@@ -173,6 +173,8 @@ cmd_v2_verify() {
     --constructor-args "$(cast abi-encode 'c(address,address,address,address)' "$DEV_WALLET" "$OPERATOR" "$REGISTRY_V2_ADDRESS" "$FUNDING_WALLET")"
   forge verify-contract "$SPLITTER_V2_ADDRESS" src/ProfitSplitter.sol:ProfitSplitter "${V[@]}" \
     --constructor-args "$(cast abi-encode 'c(address,address,address,address,address)' "$dep" "$OPERATOR" "$REGISTRY_V2_ADDRESS" "$BUYBACK_WALLET" "$DEV_WALLET")"
+  local art_addr; art_addr=$(cast call "$REGISTRY_V2_ADDRESS" "art()(address)" --rpc-url "$ELYSIUM_RPC_URL")
+  forge verify-contract "$art_addr" src/AgentArt.sol:AgentArt "${V[@]}"
 }
 
 cmd_v2_switch() {

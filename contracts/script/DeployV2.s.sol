@@ -4,10 +4,11 @@ pragma solidity ^0.8.24;
 import {Script, console2} from "forge-std/Script.sol";
 import {AgentRegistry} from "../src/AgentRegistry.sol";
 import {AgentRegistryV2} from "../src/AgentRegistryV2.sol";
+import {AgentArt} from "../src/AgentArt.sol";
 import {DailyPool} from "../src/DailyPool.sol";
 import {ProfitSplitter} from "../src/ProfitSplitter.sol";
 
-/// Agents as NFTs: deploys AgentRegistryV2 (+ a DailyPool and ProfitSplitter that read it), copies every
+/// Agents as NFTs: deploys AgentRegistryV2 with its AgentArt (+ a DailyPool and ProfitSplitter that read it), copies every
 /// v1 agent across with the same id and holder, then hands ownership to the dev wallet.
 ///
 ///   forge script script/DeployV2.s.sol --rpc-url elysium --broadcast
@@ -36,6 +37,7 @@ contract DeployV2 is Script {
         vm.startBroadcast(pk);
         AgentRegistryV2 reg = new AgentRegistryV2(me, operator, old.feeRecipient(), old.deployFee(), buyback, royaltyBps);
         reg.setPaused(true);
+        reg.setArt(address(new AgentArt()));
 
         // same caps and active window as v1
         for (uint8 r; r < 3; ++r) {
@@ -80,6 +82,7 @@ contract DeployV2 is Script {
 
         console2.log("Imported agents ", n);
         console2.log("AgentRegistryV2 ", address(reg));
+        console2.log("AgentArt        ", reg.art());
         console2.log("DailyPool v2    ", address(pool));
         console2.log("ProfitSplitter2 ", address(splitter));
         console2.log("v2 is paused. Next: ./echo.sh v2-switch after the next daily payout");
