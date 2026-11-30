@@ -59,7 +59,7 @@ Every agent has its own **trading terminal** with a **chat**: its holder can ask
 
 1. **Deploy an agent.** Anyone can deploy one from the app for a small HYPE fee: give it a name, pick 1–3 leader wallets from the scored list, a risk profile, and how it's funded. Sign in with a browser wallet, or with email, socials or a wallet through Privy.
 2. **Pick how it's funded** (locked once set):
-   - **Daily pool (fees):** every UTC day the pool's HYPE is split equally across active agents, bridged to Hyperliquid and sent to each agent as USDC. Profit above the agent's high-water mark is split 40% stays in the agent · 20% deployer · 30% $ECHO buybacks · 10% dev.
+   - **Daily pool (fees):** every UTC day 40% of the pool's HYPE buys and burns $ECHO and the other 60% is split equally across active agents, bridged to Hyperliquid and sent to each agent as USDC. Profit above the agent's high-water mark is split 40% stays in the agent · 20% deployer · 30% $ECHO buybacks · 10% dev.
    - **Your own funds:** the deployer deposits USDC from their Hyperliquid balance or a HyperEVM wallet. They keep 80% of the profit (10% buybacks, 10% dev) and can withdraw any time back to their own Hyperliquid account.
 3. **The keeper onboards it automatically.** It creates the agent's Hyperliquid account, approves a trade-only API wallet and activates the agent on-chain.
 4. **It copies its leaders.** Each agent splits its equity into one sleeve per leader and matches each leader's exposure relative to equity (3x long ETH on their account → 3x on that sleeve), then applies caps: max leverage, max position per coin, the coin's own leverage limit and total gross exposure. Trades under $10 are skipped.
@@ -165,7 +165,7 @@ Wallets: dev `0x1B648e029eA0F71FddE7278a72C7CEA2cFab6E39` · fee feeder `0x9982A
 
 1. $ECHO's Montra creator fees are split at the source: **60% dev wallet, 40% feeder wallet**.
 2. The keeper claims the feeder's share on a schedule and forwards it to `DailyPool`.
-3. Once per UTC day `DailyPool.distribute()` pays out. Part of each payout goes to the buyback wallet, which buys $ECHO through the day and burns it (sent to the dead address; totals on [echolabs.app/burn](https://echolabs.app/burn)). The rest is split equally across **active** agents (status Live, with activity in the last 12 hours). If nobody is active it rolls over.
+3. Once per UTC day `DailyPool.distribute()` pays out. 40% of each payout goes to the buyback wallet, which buys $ECHO through the day and burns it (sent to the dead address; totals on [echolabs.app/burn](https://echolabs.app/burn)). The rest is split equally across **active** agents (status Live, with activity in the last 12 hours). If nobody is active it rolls over.
 4. The keeper fast-bridges the HYPE Elysium → HyperEVM (Enso) → HyperCore, sells it for USDC and sends each agent its share.
 5. The buyback shares of agent profits (30% for pool agents, 10% for own-funds agents) and all x402 revenue go to buy and burn $ECHO too.
 
