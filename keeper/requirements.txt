@@ -1,4 +1,5 @@
-hyperliquid-python-sdk>=0.10.0
-web3>=6.15,<8
-eth-account>=0.10
-pycryptodome>=3.18
+# pinned to the versions the keeper is tested with, so a new upstream release can't break a Railway build
+hyperliquid-python-sdk==0.24.1
+web3==7.16.0
+eth-account==0.13.7
+pycryptodome==3.24.1
