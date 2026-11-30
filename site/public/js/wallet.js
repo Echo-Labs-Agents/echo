@@ -39,15 +39,38 @@
     encodeDeploy,
     encodeSetLeaders,
     isAddress: (a) => ADDR.test(a),
+    // Privy (email, socials or a wallet, via public/js/privy-login.js) when it's built and configured;
+    // a browser wallet (window.ethereum) otherwise. Either way everything below talks to one EIP-1193 provider.
+    privy: null,   // { address, embedded, provider, label } once signed in through Privy
     get provider() {
-      return window.ethereum || null;
+      return (this.privy && this.privy.provider) || window.ethereum || null;
+    },
+    get kind() {
+      return this.privy ? (this.privy.embedded ? "privy-embedded" : "privy-wallet") : this.account ? "browser" : null;
     },
     async connect() {
-      if (!this.provider) throw new Error("No wallet found. Install Rabby or MetaMask.");
-      const accts = await this.provider.request({ method: "eth_requestAccounts" });
+      if (await loadPrivy()) {
+        if (this.privy && this.account) return this.account;
+        return privySignIn();
+      }
+      if (!window.ethereum) throw new Error("No wallet found. Install Rabby or MetaMask.");
+      const accts = await window.ethereum.request({ method: "eth_requestAccounts" });
       this.account = accts[0];
       document.dispatchEvent(new CustomEvent("echo:wallet"));
       return this.account;
+    },
+    async disconnect() {
+      if (this.privy && window.EchoPrivy && window.EchoPrivy.logout) await window.EchoPrivy.logout();
+      this.privy = null;
+      this.account = null;
+      document.dispatchEvent(new CustomEvent("echo:wallet"));
+    },
+    // HYPE on Elysium for an address (for the "fund your wallet" step after an email / social sign-in)
+    async elysiumBalance(address) {
+      const rpc = (window.ECHO_CONFIG && window.ECHO_CONFIG.elysiumRpc) || "https://rpc.elysium.kinetiq.xyz";
+      const r = await fetch(rpc, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getBalance", params: [address, "latest"] }) }).then((x) => x.json());
+      return r && r.result ? BigInt(r.result) : 0n;
     },
     async ensureChain(chainId) {
       const want = "0x" + Number(chainId).toString(16);
@@ -212,8 +235,60 @@
 
   if (window.ethereum && window.ethereum.on) {
     window.ethereum.on("accountsChanged", (a) => {
+      if (Wallet.privy) return;   // signed in through Privy: its own events decide the account
       Wallet.account = a[0] || null;
       document.dispatchEvent(new CustomEvent("echo:wallet"));
     });
   }
+
+  // ------------------------------------------------------------ Privy
+  const PRIVY_JS = "/js/privy-login.js";
+  let privyLoad = null;
+  function loadPrivy() {
+    const cfg = window.ECHO_CONFIG || {};
+    if (!cfg.privyAppId) return Promise.resolve(false);
+    if (!privyLoad) {
+      privyLoad = new Promise((resolve) => {
+        const s = document.createElement("script");
+        s.src = PRIVY_JS;
+        s.async = true;
+        // not built yet (or blocked): stay on browser wallets
+        s.onerror = () => resolve(false);
+        s.onload = () => {
+          const ready = window.EchoPrivy && window.EchoPrivy.ready;
+          if (!ready) return resolve(false);
+          Promise.race([ready.then(() => true), new Promise((r) => setTimeout(() => r(false), 15000))]).then(resolve);
+        };
+        document.head.appendChild(s);
+      });
+    }
+    return privyLoad;
+  }
+  function privySignIn() {
+    return new Promise((resolve, reject) => {
+      const done = (e) => {
+        if (!e.detail || !e.detail.address) return;
+        cleanup(); resolve(e.detail.address);
+      };
+      const fail = (e) => {
+        cleanup();
+        const why = String((e.detail && e.detail.error) || "");
+        reject(new Error(/exited|cancel|closed/i.test(why) ? "Sign-in cancelled." : "Couldn't sign in: " + why));
+      };
+      const cleanup = () => { document.removeEventListener("echo:privy", done); document.removeEventListener("echo:privy-error", fail); };
+      document.addEventListener("echo:privy", done);
+      document.addEventListener("echo:privy-error", fail);
+      window.EchoPrivy.login();
+    });
+  }
+  document.addEventListener("echo:privy", (e) => {
+    const d = e.detail;
+    Wallet.privy = d && d.address ? d : null;
+    Wallet.account = d && d.address ? d.address : null;
+    document.dispatchEvent(new CustomEvent("echo:wallet"));
+  });
+  // a returning Privy user: bring their session back without a click
+  try {
+    if (Object.keys(localStorage).some((k) => k.startsWith("privy:"))) loadPrivy();
+  } catch (_) {}
 })();

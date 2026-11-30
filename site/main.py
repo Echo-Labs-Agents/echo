@@ -22,6 +22,10 @@ CONFIG = {
     "chainId": int(os.environ.get("ELYSIUM_CHAIN_ID", "99901")),
     "explorer": os.environ.get("EXPLORER_URL", "https://elysium.kinetiq.xyz").rstrip("/"),
     "tokenAddress": os.environ.get("TOKEN_ADDRESS", ""),
+    # Privy sign-in (email, socials, wallets): public app id, safe to ship to the browser; "" turns it off
+    "privyAppId": os.environ.get("PRIVY_APP_ID", "cmx35aap203400hkzetewsigu"),
+    # Kinetiq's public Elysium RPC, for the browser only (balances, Privy's embedded wallets)
+    "elysiumRpc": os.environ.get("ELYSIUM_PUBLIC_RPC", "https://rpc.elysium.kinetiq.xyz"),
 }
 CONFIG_JS = ("window.ECHO_CONFIG = " + json.dumps(CONFIG) + ";\n").encode()
 

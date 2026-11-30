@@ -804,12 +804,14 @@
     return `<fieldset class="actl-coins actl-pos"><legend>Open positions · ${ps.length}</legend>
       <div class="apos-list">${ps.map(row).join("")}</div>
       ${ps.length > 1 ? `<button type="button" class="btn ghost apos-all" data-act="pos-close-all" data-id="${a.id}">Close all ${ps.length} positions</button>` : ""}
+      <div class="afund-msg apos-msg" data-k="posmsg" role="status" aria-live="polite"></div>
       <p class="apos-note">Closes at market right away (sign in your wallet). The agent then stays out of that coin until its leader closes or flips it.</p>
     </fieldset>`;
   }
 
   async function closePositions(a, btn, coins) {
-    const say = (t, c) => { const msg = document.querySelector(`#acard-${a.id} [data-k="fmsg"]`); if (msg) { msg.className = "afund-msg " + (c || ""); msg.textContent = t; } };
+    // status shows right under the positions, where the button was pressed
+    const say = (t, c) => { const msg = document.querySelector(`#acard-${a.id} [data-k="posmsg"]`) || document.querySelector(`#acard-${a.id} [data-k="fmsg"]`); if (msg) { msg.className = "afund-msg apos-msg " + (c || ""); msg.textContent = t; } };
     const payload = JSON.stringify(coins ? { coins } : { all: true });
     const time = Date.now();
     btn.disabled = true;
@@ -822,6 +824,7 @@
         body: JSON.stringify({ agentId: a.id, payload, time, signature }),
       });
       const j = await r.json().catch(() => ({}));
+      if (r.status === 404) throw new Error("The keeper hasn't been updated with position closing yet. Try again after the next keeper deploy.");
       if (!r.ok || !j.closed) throw new Error(j.error || "The keeper rejected the request");
       const done = j.closed.filter((x) => x.ok).map((x) => x.coin), stuck = j.closed.filter((x) => !x.ok).map((x) => x.coin);
       await new Promise((res) => setTimeout(res, 1200));   // let Hyperliquid settle before re-reading the book

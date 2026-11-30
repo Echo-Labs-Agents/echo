@@ -134,7 +134,32 @@
   }
 
   Echo.mountTicker = function (el, idleNames) {
+    // swipe / drag through the chips; the right edge fades while there's more to see
+    const more = () => el.classList.toggle("more", el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+    el.addEventListener("scroll", more, { passive: true });
+    window.addEventListener("resize", more);
+    let drag = null;
+    el.addEventListener("pointerdown", (e) => {
+      if (e.pointerType !== "mouse" || e.button !== 0) return;
+      drag = { x: e.clientX, sl: el.scrollLeft, moved: false };
+    });
+    window.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x;
+      if (Math.abs(dx) > 4) { drag.moved = true; el.classList.add("dragging"); }
+      if (drag.moved) el.scrollLeft = drag.sl - dx;
+    });
+    window.addEventListener("pointerup", () => {
+      if (drag && drag.moved) el.addEventListener("click", (ev) => ev.preventDefault(), { capture: true, once: true });
+      drag = null; el.classList.remove("dragging");
+    });
     function render() {
+      const sl = el.scrollLeft;   // a new echo shouldn't throw the reader back to the start
+      paint();
+      el.scrollLeft = sl;
+      more();
+    }
+    function paint() {
       if (!Echo.feed.length) {
         const names = idleNames && idleNames.length ? idleNames : ["ECHO-01", "ECHO-02", "ECHO-03"];
         el.innerHTML = names
@@ -175,6 +200,80 @@
       });
     });
   };
+
+  // ------------------------------------------------------------ pop-ups for agent actions
+  // Every status line under an agent's controls (.afund-msg) is mirrored into a pop-up pinned to the bottom of
+  // the screen, so you see whether a close, pause, save, sell or withdrawal worked wherever you're scrolled.
+  // One pop-up per agent card: "Sign in your wallet…" turns into "Closing…" and then the result.
+  (function () {
+    let host = null;
+    const live = new Map();
+    const ICON = { ok: "[ ✓ ]", err: "[ × ]", warn: "[ ! ]", info: "[ i ]" };
+    const SPIN = ["[ | ]", "[ / ]", "[ - ]", "[ \\ ]"];
+    const TITLE = { ok: "Done", err: "Didn't work", warn: "Heads up", busy: "Working", info: "Note" };
+    const box = () => {
+      if (!host) { host = document.createElement("div"); host.className = "toasts"; host.setAttribute("aria-live", "polite"); document.body.appendChild(host); }
+      return host;
+    };
+    function drop(key) {
+      const t = live.get(key); if (!t) return;
+      clearTimeout(t.timer); clearInterval(t.spin); live.delete(key);
+      t.el.classList.remove("in"); setTimeout(() => t.el.remove(), 300);
+    }
+    Echo.toast = function (text, kind, key, label) {
+      kind = kind || "info"; key = key || "t" + Date.now() + Math.random();
+      let t = live.get(key);
+      if (!t) {
+        const el = document.createElement("div");
+        el.className = "toast"; el.setAttribute("role", kind === "err" ? "alert" : "status");
+        el.innerHTML = '<pre class="ti" aria-hidden="true"></pre><div class="tb"><b class="tt"></b><span class="tx"></span></div><button type="button" class="tc" aria-label="Dismiss">×</button>';
+        el.querySelector(".tc").addEventListener("click", () => drop(key));
+        box().appendChild(el);
+        t = { el }; live.set(key, t);
+        requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add("in")));
+      }
+      const el = t.el;
+      el.dataset.kind = kind;
+      el.querySelector(".tt").textContent = (label ? label + " · " : "") + TITLE[kind];
+      el.querySelector(".tx").textContent = text;
+      const icon = el.querySelector(".ti");
+      icon.textContent = kind === "busy" ? SPIN[0] : ICON[kind];
+      clearTimeout(t.timer); clearInterval(t.spin);
+      if (kind === "busy") { let i = 0; t.spin = setInterval(() => (icon.textContent = SPIN[++i % SPIN.length]), 130); t.timer = setTimeout(() => drop(key), 120000); }
+      else t.timer = setTimeout(() => drop(key), kind === "err" ? 20000 : kind === "warn" ? 12000 : 7000);
+    };
+    const kindOf = (cls, text) => /\brose\b/.test(cls) ? "err" : /\baccent\b/.test(cls) ? "ok" : /\bwarn\b/.test(cls) ? "warn"
+      : /(…|\.\.\.)$/.test(text) || /\bmuted\b/.test(cls) ? "busy" : "info";
+    const shown = new WeakMap();
+    function mirror(m) {
+      const text = (m.textContent || "").trim(), sig = text + "|" + m.className;
+      if (!text || shown.get(m) === sig) return;
+      shown.set(m, sig);
+      const card = m.closest('[id^="acard-"]');
+      const nameEl = card && card.querySelector("header b");
+      const label = nameEl ? [...nameEl.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join("").trim() || nameEl.textContent.trim() : "";
+      Echo.toast(text, kindOf(m.className, text), card ? card.id : "page", label);
+    }
+    function watch(root) {
+      document.body.classList.add("has-toasts");
+      new MutationObserver((muts) => {
+        const hit = new Set();
+        for (const mu of muts) {
+          const n = mu.target.nodeType === 3 ? mu.target.parentElement : mu.target;
+          const m = n && n.closest && n.closest(".afund-msg");
+          if (m) hit.add(m);
+          if (mu.type === "childList") mu.addedNodes.forEach((x) => {
+            if (x.nodeType !== 1) return;
+            if (x.matches(".afund-msg")) hit.add(x);
+            x.querySelectorAll(".afund-msg").forEach((y) => hit.add(y));
+          });
+        }
+        hit.forEach(mirror);
+      }).observe(root, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class"] });
+    }
+    const start = () => document.querySelectorAll(".agentgrid").forEach(watch);
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
+  })();
 
   // ------------------------------------------------------------ status pill
   Echo.loadStatus = async function () {

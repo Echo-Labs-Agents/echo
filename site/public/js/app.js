@@ -219,7 +219,7 @@
   async function connect() {
     try {
       const a = await EchoWallet.connect();
-      $("connect").textContent = Echo.short(a);
+      $("connect").textContent = Echo.short(a) + (EchoWallet.privy ? " ▾" : "");
       updateButton();
       return a;
     } catch (e) {
@@ -227,10 +227,57 @@
       return null;
     }
   }
-  $("connect").addEventListener("click", connect);
+  // signed in through Privy: the button opens a small menu (copy address, sign out) instead of reconnecting
+  function walletMenu() {
+    let m = document.getElementById("walletMenu");
+    if (m) { m.remove(); return; }
+    const p = EchoWallet.privy || {};
+    m = document.createElement("div");
+    m.id = "walletMenu"; m.className = "walletmenu"; m.setAttribute("role", "menu");
+    m.innerHTML = `<div class="wm-who">${Echo.esc(p.label || (p.embedded ? "Echo wallet" : "Wallet"))}<span>${Echo.esc(EchoWallet.account || "")}</span></div>
+      <button type="button" role="menuitem" data-wm="copy">Copy address</button>
+      <button type="button" role="menuitem" data-wm="out">Sign out</button>`;
+    $("connect").after(m);
+    m.addEventListener("click", async (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      if (b.dataset.wm === "copy") { try { await navigator.clipboard.writeText(EchoWallet.account); b.textContent = "Copied"; } catch (_) {} return; }
+      if (b.dataset.wm === "out") { m.remove(); await EchoWallet.disconnect(); }
+    });
+    setTimeout(() => document.addEventListener("click", function off(ev) {
+      if (!m.contains(ev.target) && ev.target !== $("connect")) { m.remove(); document.removeEventListener("click", off); }
+    }), 0);
+  }
+  $("connect").addEventListener("click", () => (EchoWallet.privy && EchoWallet.account ? walletMenu() : connect()));
+
+  // email / social sign-in makes a fresh, empty wallet: show where to send HYPE before it can deploy
+  let fundTimer = 0;
+  async function renderFundHint() {
+    const el = $("fundHint");
+    clearInterval(fundTimer);
+    if (EchoWallet.kind !== "privy-embedded" || !EchoWallet.account) { el.hidden = true; return; }
+    const addr = EchoWallet.account;
+    const fee = BigInt((state.status && state.status.deployFeeWei) || 0);
+    const draw = async () => {
+      let bal = null;
+      try { bal = await EchoWallet.elysiumBalance(addr); } catch (_) {}
+      const enough = bal != null && bal > fee;
+      el.hidden = false;
+      el.className = "fundhint" + (enough ? " ok" : "");
+      el.innerHTML = `<div class="fh-top"><b>${enough ? "Your wallet is funded" : "Fund your wallet to deploy"}</b>
+          <span>${bal == null ? "balance unavailable" : Echo.hype(bal.toString(), 4) + " HYPE on Elysium"}</span></div>
+        <div class="fh-addr"><code>${Echo.esc(addr)}</code><button type="button" class="btn ghost" data-fh="copy">Copy</button></div>
+        <p>${enough ? "You have enough for the deploy fee and gas." : `Deploying costs ${Echo.hype(fee.toString(), 4)} HYPE plus a little gas. Send HYPE on <b>Elysium</b> to this address, or bridge it over from HyperEVM at <a href="https://elysium.kinetiq.xyz" target="_blank" rel="noopener">elysium.kinetiq.xyz</a>.`}</p>`;
+      const c = el.querySelector('[data-fh="copy"]');
+      c.addEventListener("click", async () => { try { await navigator.clipboard.writeText(addr); c.textContent = "Copied"; } catch (_) {} });
+    };
+    await draw();
+    fundTimer = setInterval(draw, 20000);
+  }
+
   document.addEventListener("echo:wallet", () => {
-    $("connect").textContent = EchoWallet.account ? Echo.short(EchoWallet.account) : "Connect wallet";
+    $("connect").textContent = EchoWallet.account ? Echo.short(EchoWallet.account) + (EchoWallet.privy ? " ▾" : "") : "Connect wallet";
     updateButton();
+    renderFundHint();
   });
 
   // Pop-up after a successful deploy: the new agent's details and a way into its trading terminal.
