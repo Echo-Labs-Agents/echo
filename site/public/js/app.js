@@ -114,6 +114,7 @@
           ? `<span class="m">your pick · not scored yet</span>`
           : `<span class="big">${l.roi30d != null ? "+" + pct(l.roi30d) : "—"}</span>
              <span class="m">30D · max DD ${pct(l.maxDrawdown30d)} · score ${l.score} · ${Echo.usd(l.accountValue).replace(/\.\d+$/, "")}</span>
+             ${Echo.marketTags(l)}
              ${style.id !== "best" && ranked.includes(l) ? `<span class="m">${Echo.esc(style.why(l))}</span>` : ""}
              ${lastTrade(l) ? `<span class="m" style="color:var(--accent)">${lastTrade(l)}</span>` : ""}`;
         return `<button type="button" class="card" aria-pressed="${on}" data-addr="${l.address}">

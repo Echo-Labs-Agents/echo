@@ -1,3 +1,4 @@
+import pytest
 import json
 from types import SimpleNamespace
 
@@ -73,3 +74,19 @@ def test_picker_hides_inactive_and_stale_rows_are_dropped(tmp_path):
     assert [l["address"] for l in db.top_leaders()] == ["0xa"]
     assert [l["address"] for l in db.top_leaders(include_inactive=True)] == ["0xb", "0xa"]
     assert db.leader("0xold") is None and db.leader("0xb")["inactive"]
+
+
+def test_market_profile_kinds_and_copyable_share():
+    from keeper.scout import market_kind, market_profile
+    assert [market_kind(c) for c in ("BTC", "HYPE", "kPEPE", "FARTCOIN", "ZEC", "xyz:TSLA", "io:PRL", "@107", "PURR/USDC")] == \
+        ["majors", "hype", "memes", "memes", "alts", "hip3", "hip3", "spot", "spot"]
+    fills = [{"coin": "BTC", "px": "60000", "sz": "0.5"},       # 30k
+             {"coin": "io:PRL", "px": "1.7", "sz": "10000"},    # 17k
+             {"coin": "kPEPE", "px": "0.01", "sz": "100000"},   # 1k
+             {"coin": "@272", "px": "750", "sz": "2"},          # 1.5k spot
+             {"coin": "HYPE", "px": "64", "sz": "10"}]          # 0.64k
+    m = market_profile(fills)
+    assert m["top"] == ["BTC", "io:PRL", "kPEPE", "HYPE"]          # spot left out of the coin list
+    assert m["kinds"]["majors"] == pytest.approx(0.597, abs=0.002) and m["kinds"]["hip3"] == pytest.approx(0.338, abs=0.002)
+    assert m["copyable"] == pytest.approx(1 - 0.338 - 0.030, abs=0.003)
+    assert market_profile([]) is None and market_profile([{"coin": "BTC", "px": "x", "sz": "1"}]) is None

@@ -85,6 +85,51 @@ def max_drawdown(hl: HL, address: str) -> float | None:
     return portfolio(hl, address)["maxDrawdown"]
 
 
+# What a leader trades, by volume. Agents copy Hyperliquid's main perp markets only:
+# HIP-3 markets ("xyz:TSLA", "io:PRL") and spot ("@107", "PURR/USDC") are never copied.
+MAJORS = {"BTC", "ETH", "SOL"}
+MEMES = {"DOGE", "PEPE", "WIF", "BONK", "FARTCOIN", "PENGU", "POPCAT", "MEW", "TRUMP", "SPX", "PUMP", "PURR", "BRETT",
+         "MOODENG", "GOAT", "PNUT", "SHIB", "FLOKI", "NEIRO", "NEIROETH", "MOG", "TURBO", "CHILLGUY", "VINE", "JELLY",
+         "MELANIA", "FWOG", "BOME", "MEME", "DOOD", "LAUNCHCOIN", "USELESS", "FARTBOY"}
+KINDS = ("majors", "hype", "memes", "alts", "hip3", "spot")
+
+
+def market_kind(coin: str) -> str:
+    c = str(coin or "")
+    if c.startswith("@") or "/" in c:
+        return "spot"
+    if ":" in c:
+        return "hip3"
+    base = c[1:] if len(c) > 1 and c[0] == "k" and c[1:].isupper() else c   # kPEPE, kBONK…
+    if base in MAJORS:
+        return "majors"
+    if base == "HYPE":
+        return "hype"
+    if base in MEMES:
+        return "memes"
+    return "alts"
+
+
+def market_profile(fills: list[dict]) -> dict | None:
+    """Share of volume by kind of market, plus the most-traded coins (spot left out of the coin list)."""
+    by_coin: dict[str, float] = {}
+    for f in fills:
+        try:
+            usd = float(f["px"]) * float(f["sz"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        by_coin[f.get("coin")] = by_coin.get(f.get("coin"), 0.0) + usd
+    total = sum(by_coin.values())
+    if total <= 0:
+        return None
+    kinds = dict.fromkeys(KINDS, 0.0)
+    for c, v in by_coin.items():
+        kinds[market_kind(c)] += v / total
+    top = [c for c, _ in sorted(by_coin.items(), key=lambda kv: -kv[1]) if market_kind(c) != "spot"][:4]
+    return {"kinds": {k: round(v, 3) for k, v in kinds.items() if v >= 0.005}, "top": top,
+            "copyable": round(1 - kinds["hip3"] - kinds["spot"], 3)}
+
+
 def activity(hl: HL, address: str, now_ms: int | None = None) -> dict:
     """Last 7 days of fills: when it last traded, how many fills, on how many distinct days."""
     now_ms = now_ms or int(time.time() * 1000)
@@ -99,7 +144,8 @@ def activity(hl: HL, address: str, now_ms: int | None = None) -> dict:
                    if str(f.get("dir", "")).startswith("Open") and f.get("px") and f.get("sz"))
     return {"lastFillMs": max(times) if times else None, "fills7d": len(times),
             "activeDays7d": len({t // 86_400_000 for t in times}), "checked": True,
-            "opens7d": len(opens), "medianOpenUsd": opens[len(opens) // 2] if opens else None}
+            "opens7d": len(opens), "medianOpenUsd": opens[len(opens) // 2] if opens else None,
+            "markets": market_profile(fills)}
 
 
 COPYABLE_FRACTION = 0.10  # a leader whose typical entry is >=10% of its account maps to real orders on small sleeves
@@ -182,6 +228,7 @@ def metrics(row: dict, dd: float | None, act: dict | None = None, now_ms: int | 
         "consistency": sum(1 for p in (day, week, month, all_time) if p.get("pnl", 0) > 0) / 4,
         "steadiness": steadiness,
         "opens7d": (act or {}).get("opens7d"),
+        "markets": (act or {}).get("markets"),
         "copyability": round(copyability_term((act or {}).get("medianOpenUsd"), av), 3),
         "copied": copy,
         "slipping": bool(reasons),

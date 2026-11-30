@@ -332,6 +332,21 @@
       key: (l) => (l.copied ? l.copied.ratio : 0),
       why: (l) => `copies +$${l.copied.pnl.toFixed(2)} over ${Math.round(l.copied.trades)} trades` },
   ];
+  // What a leader trades (last 7 days of volume), as small labels. Agents copy main perp markets only.
+  const MKT = { majors: "Majors", hype: "HYPE", memes: "Memes", alts: "Alts", hip3: "HIP-3", spot: "Spot" };
+  Echo.marketTags = (l, compact) => {
+    const m = l && l.markets;
+    if (!m || !m.kinds) return "";
+    const kinds = Object.entries(m.kinds).filter(([k, v]) => v >= 0.15 && MKT[k]).sort((x, y) => y[1] - x[1]).slice(0, compact ? 2 : 3);
+    const chips = kinds.map(([k, v]) => `<i class="mk-${k}" title="${Math.round(v * 100)}% of its trading volume in the last 7 days">${MKT[k]} ${Math.round(v * 100)}%</i>`).join("");
+    let warn = "";
+    if (m.copyable != null && m.copyable < 0.5) {
+      const what = (m.kinds.hip3 || 0) >= (m.kinds.spot || 0) ? "HIP-3" : "spot";
+      warn = `<i class="mk-warn" title="Agents only copy Hyperliquid's main perp markets, so most of this wallet's trades won't be copied">${compact ? "mostly not copyable" : `mostly ${what} · agents can't copy it`}</i>`;
+    }
+    const coins = !compact && m.top && m.top.length ? `<span class="mkt-coins">${m.top.map((c) => Echo.esc(c)).join(" · ")}</span>` : "";
+    return `<span class="mkt">${chips}${warn}${coins}</span>`;
+  };
   Echo.leaderStyle = (id) => Echo.LEADER_STYLES.find((s) => s.id === id) || Echo.LEADER_STYLES[0];
   // leaders that fit the style, best first
   Echo.rankLeaders = (leaders, id) => {

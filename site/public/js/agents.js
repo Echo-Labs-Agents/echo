@@ -438,7 +438,8 @@
       const i = info(addr);
       const note = i.benched ? `<span class="rose">benched${i.standIn ? `, ${esc(Echo.short(i.standIn))} standing in` : ""}</span>`
         : i.inactive ? `<span class="rose">idle ${idleFor(i.lastFillMs)}</span>` : i.lastFillMs ? `<span class="muted">${lastTradeText(i.lastFillMs)}</span>` : "";
-      return `<span class="aldr-chip">${esc(Echo.short(addr))} ${note}
+      const sc = (a.scored || []).find((x) => x.address === addr);
+      return `<span class="aldr-chip">${esc(Echo.short(addr))} ${note}${sc ? Echo.marketTags(sc, true) : ""}
         <button type="button" data-act="ldr-del" data-addr="${addr}" data-id="${a.id}" aria-label="Remove ${esc(addr)}">×</button></span>`;
     };
     const changed = draft.slice().sort().join() !== a.leaders.slice().sort().join();
@@ -490,7 +491,8 @@
       return `<button type="button" class="aldr-pick${star ? " sug" : ""}" data-act="ldr-add" data-addr="${l.address}" data-id="${a.id}">
         <b>${star ? '<span class="accent" title="Suggested for this style">★</span> ' : ""}${esc(Echo.short(l.address))}</b> <span class="${l.roi30d >= 0 ? "accent" : "rose"}">${l.roi30d >= 0 ? "+" : ""}${Math.round(l.roi30d * 100)}%</span>
         <span class="muted">${esc(st.why(l))}</span>
-        <span class="muted">${[st.id === "best" ? "" : "score " + l.score, l.lastFillMs ? "traded " + idleFor(l.lastFillMs) + " ago" : ""].filter(Boolean).join(" · ")}</span></button>`;
+        <span class="muted">${[st.id === "best" ? "" : "score " + l.score, l.lastFillMs ? "traded " + idleFor(l.lastFillMs) + " ago" : ""].filter(Boolean).join(" · ")}</span>
+        ${Echo.marketTags(l)}</button>`;
     }).join("") + (total > 8 ? `<button type="button" class="btn ghost aldr-more" data-act="ldr-more" data-id="${a.id}">${a.ldrAll ? "Show fewer" : `Show all ${total}`}</button>` : "");
   }
 

@@ -679,3 +679,15 @@ body.has-toasts .afund-msg { display: none !important; }
 .fundhint code { font-size: 12.5px; overflow-wrap: anywhere; color: var(--text); }
 .fundhint .btn { min-height: 36px; padding: 0 14px; font-size: 12px; }
 .fundhint p { margin: 0; color: var(--muted); }
+
+/* what a leader trades: small labels in the leader pickers */
+.mkt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; flex-basis: 100%; margin-top: 4px; }
+.aldr-chip .mkt { display: inline-flex; flex-basis: auto; margin: 0 0 0 6px; }
+.mkt i { font-style: normal; font-size: 10.5px; letter-spacing: .03em; line-height: 1.5; padding: 0 6px; border: 1px solid var(--line2); color: var(--muted); white-space: nowrap; }
+.mkt .mk-majors { color: #c9dcff; border-color: rgba(170, 196, 255, .35); }
+.mkt .mk-hype { color: var(--accent); border-color: rgba(143, 240, 212, .4); }
+.mkt .mk-memes { color: #f0d48f; border-color: rgba(240, 212, 143, .35); }
+.mkt .mk-alts { color: #d2c4ff; border-color: rgba(200, 180, 255, .3); }
+.mkt .mk-hip3, .mkt .mk-spot { color: #8d918b; }
+.mkt .mk-warn { color: var(--rose); border-color: rgba(232, 163, 160, .5); }
+.mkt-coins { font-size: 10.5px; color: var(--dim); white-space: nowrap; }

@@ -230,8 +230,11 @@ class ChatTools:
             rows.append({"address": a, "score": l.get("score"), "return30dPct": _pct(l.get("roi30d")),
                          "maxDrawdown30dPct": _pct(l.get("maxDrawdown30d")), "fills7d": l.get("fills7d"),
                          "activeDays7d": l.get("activeDays7d"), "accountValueUsd": l.get("accountValue"),
-                         "slipping": l.get("slipping"), "inactive": l.get("inactive"), "agentsCopyResult": copied.get(a)})
-        return {"leaders": rows, "note": "score 0-100 from Echo's scout: return, drawdown, activity, consistency and copyability"}
+                         "slipping": l.get("slipping"), "inactive": l.get("inactive"), "agentsCopyResult": copied.get(a),
+                         "markets7d": l.get("markets")})
+        return {"leaders": rows, "note": "score 0-100 from Echo's scout: return, drawdown, activity, consistency and copyability. markets7d = share of the "
+                "leader's last-7-day volume by kind (majors BTC/ETH/SOL, hype, memes, alts, hip3, spot) and its top coins; agents only copy "
+                "Hyperliquid's main perp markets, so hip3 and spot volume is never copied (markets7d.copyable = the share that can be)"}
 
     def get_leader(self, agent_id: int, address: str) -> dict:
         address = str(address or "").strip()
@@ -243,7 +246,7 @@ class ChatTools:
     def _leader(self, address: str) -> dict:
         now_ms = int(self.now() * 1000)
         row = self.db.leader(address) or {}
-        out = {"address": address, "echoScore": row.get("score"), "return30dPct": _pct(row.get("roi30d")),
+        out = {"address": address, "echoScore": row.get("score"), "markets7d": row.get("markets"), "return30dPct": _pct(row.get("roi30d")),
                "maxDrawdown30dPct": _pct(row.get("maxDrawdown30d")), "accountValueUsd": row.get("accountValue"),
                "scoredByEcho": bool(row)}
         if self.leader_perf:
