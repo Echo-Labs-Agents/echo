@@ -74,7 +74,26 @@ owner_tx() {
 cmd_v2_deploy() {
   need forge "install Foundry"; need cast "install Foundry"; load
   [ -n "${REGISTRY_ADDRESS:-}" ] || die "REGISTRY_ADDRESS (v1) isn't set in $ENV"
-  [ -z "${REGISTRY_V2_ADDRESS:-}" ] || die "v2 is already deployed ($REGISTRY_V2_ADDRESS). Next: ./echo.sh v2-switch after the daily payout"
+  if [ -n "${REGISTRY_V2_ADDRESS:-}" ]; then
+    # a v2 that was deployed but never switched to, and has fallen behind v1 (v1 was unpaused and got new
+    # agents), can't take them: imports are sealed. It stays paused forever; deploy a fresh one.
+    local v1n v2n
+    v1n=$(ccall "$REGISTRY_ADDRESS" "agentCount()(uint256)"); v2n=$(ccall "$REGISTRY_V2_ADDRESS" "agentCount()(uint256)")
+    [ "$v1n" != "$v2n" ] || die "v2 is already deployed ($REGISTRY_V2_ADDRESS) with all $v1n agents. Next: ./echo.sh v2-switch after the daily payout"
+    say "The v2 deployed earlier ($REGISTRY_V2_ADDRESS) has $v2n agents; v1 now has $v1n"
+    echo "  It was never switched to and can't take the new agents, so it gets replaced. It stays paused and unused."
+    if [ "${1:-}" != "--execute" ]; then
+      echo "  With --execute its addresses are kept as *_V2_STALE_ADDRESS in $ENV and a fresh v2 is deployed."
+    else
+      setvar REGISTRY_V2_STALE_ADDRESS "$REGISTRY_V2_ADDRESS"; setvar POOL_V2_STALE_ADDRESS "${POOL_V2_ADDRESS:-}"; setvar SPLITTER_V2_STALE_ADDRESS "${SPLITTER_V2_ADDRESS:-}"
+      setvar REGISTRY_V2_ADDRESS ""; setvar POOL_V2_ADDRESS ""; setvar SPLITTER_V2_ADDRESS ""
+    fi
+    if [ -n "${POOL_V2_ADDRESS:-}" ]; then
+      local stale_bal; stale_bal=$(cast balance "$POOL_V2_ADDRESS" --rpc-url "$ELYSIUM_RPC_URL" 2>/dev/null || echo 0)
+      [ "$stale_bal" = "0" ] || echo "  ! the old v2 pool ($POOL_V2_ADDRESS) holds $(cast from-wei "$stale_bal") HYPE: the operator can call distribute() on it, which sends it to the funding wallet"
+    fi
+    unset REGISTRY_V2_ADDRESS POOL_V2_ADDRESS SPLITTER_V2_ADDRESS
+  fi
   cd "$ROOT/contracts"
   say "Contract tests first"
   if ! forge test >/dev/null 2>&1; then forge test -vv | tail -60; die "tests fail: not deploying"; fi
@@ -89,6 +108,10 @@ cmd_v2_deploy() {
     echo "  1. pause the v1 registry: no new agents or leader changes until v2-switch (copying, payouts, funding carry on)"
     echo "  2. deploy v2 paused, import all $(ccall "$REGISTRY_ADDRESS" "agentCount()(uint256)") agents, every token locked"
     echo "  3. point the FeeRouter at the new pool (the old pool still pays what it holds at 00:00 UTC)"
+    echo
+    echo "v1 stays paused (no new agents or leader changes) until ./echo.sh v2-switch --execute, which needs"
+    echo "today's payout to be done. Run this shortly before 00:00 UTC and the switch right after it, so the pause"
+    echo "is short. Don't unpause v1 in between: new v1 agents can't be added to v2 afterwards."
     return
   fi
 
@@ -131,6 +154,7 @@ PY
   owner_tx "$ROUTER_ADDRESS" "setConfig(address,address,uint256)" "$POOL_V2_ADDRESS" "$router_dev" "$pool_bps"
   say "Deployed. Live copying, funding and today's payout carry on as normal."
   echo "Next: after the next daily payout (00:00 UTC), run ./echo.sh v2-switch --execute"
+  echo "Keep v1 paused until then: new v1 agents can't be added to v2 afterwards."
   echo "Optional now: ./echo.sh v2-verify"
 }
 
