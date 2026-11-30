@@ -181,7 +181,23 @@
           : i.slipping ? `<span class="rose">slipping</span>` : "";
         const sub = (out || i.standIn) ? `<div class="muted">↳ ${out}${i.standIn ? `${out ? " · " : ""}copying ${ext(`${HL_EXP}/address/${i.standIn}`, Echo.short(i.standIn))} in its place` : out ? " · this slot sits flat" : ""}</div>` : "";
         return `<div>${ext(`${HL_EXP}/address/${addr}`, Echo.short(addr))} <span class="muted">${bits}</span>${sub}</div>`;
-      }).join("");
+      }).join("") + dipBag(a);
+  }
+
+  // dip buys: what the agent holds in HYPE/KNTQ from its pool-funding bucket (kept apart from trading)
+  function dipBag(a) {
+    const d = a.dip || {}, c = (a.controls && a.controls.dip) || {};
+    const held = Object.entries(d.holdings || {});
+    if (!c.on && !held.length && !(d.bucket > 0)) return "";
+    const rows = held.map(([asset, h]) => {
+      const bits = [h.qty ? `${Number(h.qty).toLocaleString(undefined, { maximumFractionDigits: 4 })} ${esc(asset)}` : "",
+        h.qty ? `worth ${money(h.value)}` : "", h.qty ? `<span class="${cls(h.pnl)}">${h.pnl >= 0 ? "+" : ""}${money(h.pnl)}</span> on ${money(h.cost)}` : "",
+        h.realized ? `<span class="${cls(h.realized)}">${h.realized >= 0 ? "+" : ""}${money(h.realized)} taken</span>` : ""].filter(Boolean).join(" · ");
+      return `<div>${esc(asset)} <span class="muted">${bits || "all sold"}</span></div>`;
+    }).join("");
+    const rule = c.on ? `${c.pct}% of pool funding · buys ${(c.assets || []).join(" + ")} ${c.trigger}% under the 7-day high · ${c.mode === "hold" ? "holds" : `sells at +${c.target}%`}` : "dip buys off";
+    return `<span class="steplabel" style="margin-top:14px">DIP BUYS</span>
+      <div class="muted">${rule}</div>${rows}<div class="muted">${money(d.bucket || 0)} waiting for the next dip</div>`;
   }
 
   // ------------------------------------------------------------ Hyperliquid data

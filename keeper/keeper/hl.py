@@ -132,10 +132,11 @@ class HL:
 
     def day_pnl(self, address: str) -> tuple[float, float] | None:
         """(pnl over the last 24h, account value 24h ago). Transfers in and out don't count
-        as PnL, so funding an agent can't distort its daily stop."""
+        as PnL, so funding an agent can't distort its daily stop. Perps only ("perpDay"): coins the
+        agent holds in spot from dip buys must never trip its trading stop."""
         try:
             periods = dict(self.info.post("/info", {"type": "portfolio", "user": address}))
-            day = periods.get("day") or {}
+            day = periods.get("perpDay") or periods.get("day") or {}
             pnl = [float(v) for _, v in day.get("pnlHistory", [])]
             av = [float(v) for _, v in day.get("accountValueHistory", [])]
             if not pnl or not av:

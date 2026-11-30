@@ -182,6 +182,8 @@ class Copier:
             return
         a = self.agents.get(agent_id)
         for f in data.get("fills") or []:
+            if str(f.get("coin", "")).startswith("@") or "/" in str(f.get("coin", "")):
+                continue  # spot (dip buys): not copied trades, and not trading activity for the pool
             px, sz = float(f["px"]), float(f["sz"])
             notional = px * sz
             ts = int(f["time"])

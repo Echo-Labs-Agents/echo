@@ -45,6 +45,25 @@ CREATE TABLE IF NOT EXISTS agent_standins (   -- who an agent copies in place of
     since     INTEGER,
     PRIMARY KEY (agent_id, leader)
 );
+CREATE TABLE IF NOT EXISTS dip_bucket (        -- an agent's dip-buy money: pool funding sent to its SPOT balance
+    agent_id  INTEGER PRIMARY KEY,
+    usd       REAL DEFAULT 0,                  -- USDC available for dip buys
+    received  REAL DEFAULT 0,                  -- total ever sent in from pool funding
+    updated   INTEGER
+);
+CREATE TABLE IF NOT EXISTS dip_lots (          -- each dip buy; target mode sells a lot once it's up enough
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent_id  INTEGER,
+    asset     TEXT,                            -- HYPE | KNTQ
+    qty       REAL,
+    px        REAL,                            -- average fill price in USD
+    usd       REAL,                            -- USDC spent
+    bought    INTEGER,                         -- unix s
+    sold      INTEGER DEFAULT 0,               -- unix s, 0 = still held
+    sold_px   REAL,
+    sold_usd  REAL
+);
+CREATE INDEX IF NOT EXISTS dip_lots_agent ON dip_lots(agent_id, asset, sold);
 CREATE TABLE IF NOT EXISTS funding_plan (
     epoch     INTEGER,
     agent_id  INTEGER,
@@ -147,6 +166,20 @@ class DB:
         return {r["address"] for r in self.q("SELECT address FROM leaders WHERE slipping=1")} | self.benched(now)
 
     # ------------------------------------------------------------ bench + stand-ins
+
+    # ------------------------------------------------------------ dip buys
+
+    def dip_credit(self, agent_id: int, usd: float, received: bool = False) -> None:
+        """Add (or, negative, take) USDC to an agent's dip bucket. `received`: it came from pool funding."""
+        now = int(time.time())
+        self.x("INSERT INTO dip_bucket(agent_id, usd, received, updated) VALUES (?,?,?,?) "
+               "ON CONFLICT(agent_id) DO UPDATE SET usd=MAX(0, usd + excluded.usd), "
+               "received=received + excluded.received, updated=excluded.updated",
+               (agent_id, round(usd, 6), round(usd, 6) if received else 0.0, now))
+
+    def dip_bucket(self, agent_id: int) -> dict:
+        r = self.q("SELECT usd, received FROM dip_bucket WHERE agent_id=?", (agent_id,))
+        return {"usd": float(r[0]["usd"] or 0), "received": float(r[0]["received"] or 0)} if r else {"usd": 0.0, "received": 0.0}
 
     def benched(self, now: float | None = None) -> set[str]:
         now = int(now or time.time())

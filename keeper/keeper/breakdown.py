@@ -100,7 +100,7 @@ class Breakdowns:
     def _trading_pnl(self, user: str) -> float | None:
         try:
             periods = dict(self.hl.info.post("/info", {"type": "portfolio", "user": user}))
-            h = (periods.get("allTime") or {}).get("pnlHistory") or []
+            h = (periods.get("perpAllTime") or periods.get("allTime") or {}).get("pnlHistory") or []  # perps only
             return float(h[-1][1]) - float(h[0][1]) if h else None
         except Exception as e:  # noqa: BLE001
             log.debug("portfolio %s: %s", user, e)

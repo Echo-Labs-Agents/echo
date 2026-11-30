@@ -7,6 +7,9 @@ records every active agent's share (AgentFunded events -> funding_plan table).
     HyperEVM --(send to HYPE system address, automatic if AUTO_CORE_DEPOSIT)--> HyperCore spot
     HyperCore spot: sell HYPE -> USDC, move USDC to perps          (automatic)
     usdSend each agent its share, proportional to its HYPE amount  (automatic)
+    ...except the dip-buy % its deployer set aside: that part goes to the agent's SPOT balance
+    (spotSend), where dipbuy.py spends it on HYPE/KNTQ dips. Spot USDC isn't trading equity on the
+    classic accounts agents use, so it never feeds the copier, the high-water mark or the daily stop.
 
 The funding wallet uses the same key on all three chains, so it's one address everywhere.
 It only ever holds about one day's pool.
@@ -31,6 +34,7 @@ log = logging.getLogger("funding")
 HYPE_SYSTEM_ADDRESS = "0x2222222222222222222222222222222222222222"  # HyperEVM -> HyperCore HYPE
 EVM_GAS_RESERVE_HYPE = 0.01
 MIN_SEND_USD = 1.0
+MIN_DIP_USD = 1.0  # smaller dip shares just go to trading
 SPOT_PAIR = "HYPE/USDC"
 ARRIVED_RATIO = 0.95  # bridge fee + gas mean slightly less than the pool lands on HyperCore
 
@@ -91,11 +95,54 @@ class Funder:
     def _ensure_cols(self) -> None:
         if getattr(self, "_cols_ok", False):
             return
-        try:
-            self.db.x("ALTER TABLE funding_plan ADD COLUMN usd REAL")
-        except Exception:  # noqa: BLE001 - already there
-            pass
+        for col in ("usd REAL", "dip_usd REAL DEFAULT 0", "dip_status TEXT DEFAULT ''"):
+            try:
+                self.db.x(f"ALTER TABLE funding_plan ADD COLUMN {col}")
+            except Exception:  # noqa: BLE001 - already there
+                pass
         self._cols_ok = True
+
+    def _dip_share(self, agent_id: int, account: str | None, usd: float) -> float:
+        """How much of this payout goes to the agent's dip bucket (fixed when the row is priced, so retries
+        send exactly the same split). Only classic accounts: on unified ones spot USDC IS trading equity."""
+        if not self.controls or not account:
+            return 0.0
+        d = (self.controls.get(agent_id) or {}).get("dip") or {}
+        if not d.get("on") or not d.get("pct"):
+            return 0.0
+        dip = floor_to(usd * min(float(d["pct"]), 50.0) / 100, 2)
+        if dip < MIN_DIP_USD:
+            return 0.0
+        try:
+            if self.hl.abstraction(account) != "disabled":
+                log.info("agent %s: unified account, dip share stays in trading", agent_id)
+                return 0.0
+        except Exception:  # noqa: BLE001 - can't tell: play safe
+            return 0.0
+        return dip
+
+    def _usdc_token(self) -> str:
+        if not getattr(self, "_usdc", None):
+            tok = next(t for t in self.hl.info.spot_meta()["tokens"] if t["name"] == "USDC")
+            self._usdc = f"USDC:{tok['tokenId']}"
+        return self._usdc
+
+    def _send_dip(self, agent_id: int, account: str, dip: float) -> bool:
+        """USDC from the funding wallet to the agent's spot balance. Safe to retry: it only moves what
+        spot is short of from perps, so a retry after a half-done attempt never moves it twice."""
+        have = self.hl.spot_balance(self.address, "USDC")
+        if have < dip:
+            need = math.ceil((dip - have) * 100) / 100
+            r = self.ex.usd_class_transfer(need, False)
+            if not action_ok(r):
+                log.error("agent %s dip share: perps -> spot refused: %s", agent_id, r)
+                return False
+            time.sleep(1)
+        r = self.ex.spot_transfer(dip, account, self._usdc_token())
+        if not action_ok(r):
+            log.error("agent %s dip share: spot send failed (retrying next check): %s", agent_id, r)
+            return False
+        return True
 
     def run(self, accounts: dict[int, str], retired: set[int] | None = None) -> None:
         """accounts: agent_id -> agent's Hyperliquid account address. retired: agents retired since the
@@ -163,34 +210,49 @@ class Funder:
             else:
                 status = "sold"
                 paying += usd
-            self.db.x("UPDATE funding_plan SET status=?, usd=? WHERE epoch=? AND agent_id=?",
-                      (status, usd, r["epoch"], agent_id))
+            dip = self._dip_share(agent_id, accounts.get(agent_id), usd) if status == "sold" else 0.0
+            self.db.x("UPDATE funding_plan SET status=?, usd=?, dip_usd=?, dip_status='' WHERE epoch=? AND agent_id=?",
+                      (status, usd, dip, r["epoch"], agent_id))
         if self.modes:
             # whatever isn't paid out today stays in the funding wallet for pool agents next time
             self.modes.set_carry(usdc + carried_in - paying)
         self._send_sold(accounts, retired)
 
     def _send_sold(self, accounts: dict[int, str], retired: set[int]) -> None:
+        self._ensure_cols()
         for r in self.db.q("SELECT * FROM funding_plan WHERE status='sold' ORDER BY epoch, agent_id"):
             agent_id, usd = r["agent_id"], float(r["usd"] or 0)
+            dip = float(r["dip_usd"] or 0)
+            dip_sent = (r["dip_status"] or "") == "sent"
             account = accounts.get(agent_id)
             if agent_id in retired or not account:
-                # retired after its share was priced: hand the USDC back to the carry
+                # retired after its share was priced: hand what it hasn't received back to the carry
                 self.db.x("UPDATE funding_plan SET status='carried' WHERE epoch=? AND agent_id=?", (r["epoch"], agent_id))
                 if self.modes:
-                    self.modes.set_carry(self.modes.carry() + usd)
+                    self.modes.set_carry(self.modes.carry() + usd - (dip if dip_sent else 0.0))
                 continue
             if self.dry_run:
                 continue
-            resp = self.ex.usd_transfer(usd, account)
-            if not action_ok(resp):
-                log.error("send to agent %s failed (retrying next check): %s", agent_id, resp)
-                continue
+            if dip > 0 and not dip_sent:
+                if not self._send_dip(agent_id, account, dip):
+                    continue
+                self.db.x("UPDATE funding_plan SET dip_status='sent' WHERE epoch=? AND agent_id=?", (r["epoch"], agent_id))
+                self.db.dip_credit(agent_id, dip, received=True)
+                log.info("agent %s: $%.2f of its pool share to its dip bucket", agent_id, dip)
+            trade = round(usd - dip, 2)
+            if trade >= 0.01:
+                resp = self.ex.usd_transfer(trade, account)
+                if not action_ok(resp):
+                    log.error("send to agent %s failed (retrying next check): %s", agent_id, resp)
+                    continue
             self.db.x("UPDATE funding_plan SET status='funded' WHERE epoch=? AND agent_id=?", (r["epoch"], agent_id))
-            self.db.add_hwm(agent_id, usd)
+            # only the trading part is trading equity: the dip part sits in spot, outside the profit split
+            self.db.add_hwm(agent_id, trade)
             if self.controls:
-                self.controls.flow(agent_id, usd)
+                self.controls.flow(agent_id, trade)
             event = {"type": "funded", "agentId": agent_id, "usd": usd, "time": int(time.time() * 1000)}
+            if dip > 0:
+                event["dipUsd"] = dip
             self.db.push_feed(event)
             self.feed.broadcast(event)
             log.info("funded agent %s with $%.2f", agent_id, usd)

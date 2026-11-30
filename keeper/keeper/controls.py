@@ -49,7 +49,16 @@ DEFAULTS = {
     "coinMode": "all",      # all | only | skip
     "coins": [],
     "standIns": True,       # copy a stand-in leader while one of the agent's leaders is slipping/benched
+    "dip": dict(DIP_DEFAULTS := {   # buy HYPE/KNTQ on dips with part of each pool payout (dipbuy.py)
+        "on": False,
+        "pct": 10,              # % of each daily pool payout set aside (5..50)
+        "assets": ["HYPE", "KNTQ"],
+        "trigger": 10,          # buy when price is this % below its 7-day high (3..50)
+        "mode": "target",       # "target": sell each buy at +target% | "hold": keep for the long term
+        "target": 30,           # % gain to sell at, target mode (5..300)
+    }),
 }
+DIP_ASSETS = ("HYPE", "KNTQ")
 COIN_RE = re.compile(r"^[A-Z0-9]{1,12}$")
 SIGN_WINDOW_MS = 10 * 60 * 1000
 
@@ -73,6 +82,7 @@ def validate(raw: dict, tier_max_leverage: int) -> dict:
     s = dict(DEFAULTS)
     s["paused"] = bool(raw.get("paused", False))
     s["standIns"] = raw.get("standIns", True) is not False
+    s["dip"] = validate_dip(raw.get("dip"))
     s["slPct"] = _num(raw.get("slPct"), 0.5, 90, "stop loss")
     s["tpPct"] = _num(raw.get("tpPct"), 0.5, 1000, "take profit")
     s["maxDrawdownPct"] = _num(raw.get("maxDrawdownPct"), 1, 90, "agent stop")
@@ -108,6 +118,42 @@ def validate(raw: dict, tier_max_leverage: int) -> dict:
         raise ValueError("pick at least one coin to trade only")
     s["coinMode"], s["coins"] = (mode, coins) if mode != "all" else ("all", [])
     return s
+
+
+def validate_dip(raw) -> dict:
+    """Dip-buy settings, cleaned. Missing = off with the defaults."""
+    d = dict(DIP_DEFAULTS)
+    if raw in (None, ""):
+        return d
+    if not isinstance(raw, dict):
+        raise ValueError("dip buys must be an object")
+
+    def whole(name, lo, hi, label):
+        v = raw.get(name, d[name])
+        try:
+            v = int(float(v))
+        except (TypeError, ValueError):
+            raise ValueError(f"{label} must be a whole number") from None
+        if not lo <= v <= hi:
+            raise ValueError(f"{label} must be {lo} to {hi}%")
+        return v
+
+    d["on"] = bool(raw.get("on", False))
+    d["pct"] = whole("pct", 5, 50, "dip-buy share of pool funding")
+    d["trigger"] = whole("trigger", 3, 50, "dip trigger")
+    d["target"] = whole("target", 5, 300, "take-profit target")
+    mode = raw.get("mode", "target")
+    if mode not in ("target", "hold"):
+        raise ValueError("dip-buy mode must be target or hold")
+    d["mode"] = mode
+    assets = raw.get("assets", d["assets"])
+    if not isinstance(assets, list):
+        raise ValueError("dip-buy assets must be a list")
+    assets = [a for a in DIP_ASSETS if a in {str(x).upper() for x in assets}]
+    if d["on"] and not assets:
+        raise ValueError("pick HYPE, KNTQ or both to buy on dips")
+    d["assets"] = assets
+    return d
 
 
 def message(agent_id: int, payload: str, t_ms: int) -> str:

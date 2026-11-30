@@ -119,6 +119,8 @@
     if (ev.type === "retired") return { title: "RETIRED", color: "var(--muted)", detail: `${ev.name}: all positions closed`, via: "deployer's choice" };
     if (ev.type === "poolburn") return { title: "POOL BURN", color: "var(--rose)", detail: `${ev.hype} HYPE from today's pool set to buy & burn $ECHO`, via: "40% of the daily pool" };
     if (ev.type === "buyback") return { title: "BUYBACK", color: "var(--accent)", detail: `${ev.hype} HYPE → ${Number(ev.echo).toLocaleString()} $ECHO burned`, via: "daily buy & burn" };
+    if (ev.type === "dipbuy") return { title: "DIP BUY", color: "var(--accent)", detail: `${ev.name || "#" + ev.agentId} bought $${Number(ev.usd).toFixed(2)} of ${ev.asset}`, via: "on a dip, from pool funding" };
+    if (ev.type === "dipsell") return { title: "DIP SOLD", color: ev.gain >= 0 ? "var(--accent)" : "var(--rose)", detail: `${ev.name || "#" + ev.agentId} sold ${ev.asset} for $${Number(ev.usd).toFixed(2)} (${ev.gain >= 0 ? "+" : "−"}$${Math.abs(ev.gain).toFixed(2)})`, via: "hit its target" };
     if (ev.type === "benched") return { title: "BENCHED", color: "var(--rose)", detail: `leader ${Echo.short(ev.leader)} for ${ev.days}d: ${ev.reason || "copies lost money"}`, via: "copied-trade scorecard" };
     if (ev.type === "standin") return { title: "STAND-IN", color: "var(--accent)", detail: `${ev.name || "#" + ev.agentId} copies ${Echo.short(ev.standin)} in place of ${Echo.short(ev.leader)}`, via: "until its leader recovers" };
     if (ev.type === "backrooms" && ev.post) {

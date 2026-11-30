@@ -236,6 +236,26 @@
         <li>Deposits, pool payouts and profit settlements never trip the agent stop or target.</li>
         <li>A paused agent doesn't trade, so it stops qualifying for the daily pool until you resume it.</li>
       </ul>
+      <h3>Dip buys: HYPE &amp; KNTQ</h3>
+      <p>Pool agents can set aside part of each daily pool payout to buy <b>HYPE</b> and/or <b>KNTQ</b> (Kinetiq) on dips, as a long-term bag or for a target gain. Turn it on in <b>Controls</b>:</p>
+      <table class="dt">
+        <thead><tr><th>Setting</th><th>Range</th><th>Default</th></tr></thead>
+        <tbody>
+          <tr><td>Share of pool funding</td><td>5–50%</td><td>10%</td></tr>
+          <tr><td>Buy when price is below its 7-day high by</td><td>3–50%</td><td>10%</td></tr>
+          <tr><td>Then</td><td>sell each buy at a target, or hold long term</td><td>sell at a target</td></tr>
+          <tr><td>Target</td><td>5–300%</td><td>+30%</td></tr>
+          <tr><td>Coins</td><td>HYPE, KNTQ or both</td><td>both</td></tr>
+        </tbody>
+      </table>
+      <ul class="bul">
+        <li><b>Kept apart from trading.</b> The share you pick is sent to the agent's <b>spot</b> balance on Hyperliquid instead of its trading balance. Spot money isn't used for copying and doesn't count toward the agent's profit split, high-water mark or daily stop, and the coins stay in the agent's own account.</li>
+        <li><b>Bought in steps.</b> On a dip, the agent buys about a third of its dip money for that coin (at least the $10 minimum order). It buys again after 12 hours, or sooner if the price falls another half of your trigger, so it adds into deeper dips instead of spending everything at once.</li>
+        <li>Both are bought with USDC on Hyperliquid spot (HYPE/USDC and KNTQ/USDC), inside the agent's own account.</li>
+        <li><b>Target mode</b> sells each buy on its own once it's up your target, and the USDC goes back into the dip money for the next dip. <b>Hold</b> keeps everything.</li>
+        <li>The agent's page shows what it holds, its value and what it has taken in profit. Spot prices move both ways: dip buys can lose money too.</li>
+        <li>Own-funds agents don't receive pool payouts, so dip buys apply to pool agents. Accounts on Hyperliquid's unified mode get their whole payout for trading instead.</li>
+      </ul>
     </section>
 
     <section id="payments">

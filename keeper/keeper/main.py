@@ -30,6 +30,7 @@ from .funding import Funder
 from .hl import HL
 from .jobs import Jobs
 from .leader_perf import LeaderPerf
+from .dipbuy import DipBuyer
 
 
 def main() -> None:
@@ -160,6 +161,9 @@ def main() -> None:
     leader_perf = LeaderPerf(hl, copier, db, feed)
     jobs.leader_perf = leader_perf
     threading.Thread(target=leader_perf.loop, name="leader-perf", daemon=True).start()
+    # dip buys: HYPE/KNTQ bought on dips with the slice of pool funding each deployer sets aside
+    dips = DipBuyer(hl, db, copier, feed, dry_run=cfg.dry_run)
+    threading.Thread(target=dips.loop, name="dip-buys", daemon=True).start()
     if bridge and pool_burn.enabled:
         # leave what the burn is owed on Elysium, and bridge nothing while a payout's split isn't recorded yet
         bridge.reserve = lambda: (10**30 if getattr(jobs, "_pending_payout_tx", None) else pool_burn.owed())
@@ -208,6 +212,7 @@ def main() -> None:
                          "dailyStopBps": a.caps.daily_stop_bps},
                 "controls": controls.public(a.id),
                 "mode": modes.get(a.id),
+                "dip": dips.view(a.id),
                 "leaderInfo": [leader_info(a, l, benches, standins, copied) for l in a.leaders],
                 "nft": chain.nft, "transferLocked": jobs.locks.state.get(a.id, True), "creator": chain.creator_of(a.id),
                 "modeLocked": modes.is_set(a.id) or modes.ever_pool_funded(a.id)

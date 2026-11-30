@@ -741,6 +741,7 @@
     if (c.coinMode === "skip") parts.push(`skips ${c.coins.join(", ")}`);
     if (c.benched && c.benched.length) parts.push(`sitting out ${c.benched.join(", ")} until its leader's next move`);
     if (c.standIns === false) parts.push("no stand-in leaders");
+    if (c.dip && c.dip.on) parts.push(`dip buys ${c.dip.pct}% → ${(c.dip.assets || []).join("+")}${c.dip.mode === "hold" ? " (hold)" : ` (sell +${c.dip.target}%)`}`);
     return parts.length ? "Controls: " + parts.join(" · ") : "";
   }
 
@@ -769,6 +770,7 @@
         <input name="coins" type="text" placeholder="e.g. BTC, ETH, SOL" value="${esc((c.coins || []).join(", "))}" aria-label="Coins">
       </fieldset>
       <label class="actl-radio"><input name="standIns" type="checkbox"${c.standIns === false ? "" : " checked"}> Stand-in leaders: while one of its leaders is benched or slipping, copy the best-scored healthy leader in its place</label>
+      ${dipFields(a)}
       <div class="afund-row">
         <button type="button" class="btn" data-act="save" data-id="${a.id}">Save (sign in wallet)</button>
         <button type="button" class="btn ghost" data-act="${c.paused ? "resume" : "pause"}" data-id="${a.id}">${c.paused ? "Resume agent" : "Pause agent"}</button>
@@ -779,10 +781,29 @@
         <li>Stops are checked about every 10 seconds and close at market, so the fill can land past the exact %.</li>
         <li>After a stop loss or take profit, it sits that coin out until its leader closes or flips it.</li>
         <li>A leader whose copied trades lose agents money is benched for 7 days. With stand-ins off, that slot sits flat instead.</li>
+        <li>Dip buys: the share you pick of each pool payout goes to the agent's spot balance, outside its trading money and profit split. It buys about a third at a time when HYPE or KNTQ dips, then sells each buy at your target or holds it. Spot prices move: this can lose money too.</li>
         <li>Pausing (by you or by the agent stop/target) closes its positions. A paused agent doesn't trade, so it stops qualifying for the daily pool.</li>
       </ul>
       <div class="afund-msg" data-k="fmsg" role="status"></div>
     </form>`;
+  }
+
+  function dipFields(a) {
+    const d = (a.controls && a.controls.dip) || { on: false, pct: 10, assets: ["HYPE", "KNTQ"], trigger: 10, mode: "target", target: 30 };
+    const own = a.mode === "own";
+    const has = (x) => (d.assets || []).includes(x);
+    return `<fieldset class="actl-coins actl-dip"><legend>Dip buys · HYPE &amp; KNTQ</legend>
+      <label class="actl-radio"><input name="dipOn" type="checkbox"${d.on ? " checked" : ""}${own ? " disabled" : ""}> Set aside part of each daily pool payout and buy on dips</label>
+      ${own ? '<span class="muted">Dip buys are funded from pool payouts, so they apply to pool agents.</span>' : ""}
+      <div class="actl-grid">
+        <label>Share of pool funding <i>goes to dip buys, not trading</i><span class="actl-in"><input name="dipPct" type="number" min="5" max="50" step="1" value="${d.pct}">%</span></label>
+        <label>Buy when price is <i>below its 7-day high</i><span class="actl-in"><input name="dipTrigger" type="number" min="3" max="50" step="1" value="${d.trigger}">%</span></label>
+        <label>Then<select name="dipMode"><option value="target"${d.mode === "target" ? " selected" : ""}>sell at target</option><option value="hold"${d.mode === "hold" ? " selected" : ""}>hold long term</option></select></label>
+        <label>Target <i>sell once up</i><span class="actl-in"><input name="dipTarget" type="number" min="5" max="300" step="1" value="${d.target}">%</span></label>
+      </div>
+      <div><label class="actl-radio"><input name="dipHYPE" type="checkbox"${has("HYPE") ? " checked" : ""}> HYPE</label>
+        <label class="actl-radio"><input name="dipKNTQ" type="checkbox"${has("KNTQ") ? " checked" : ""}> KNTQ (Kinetiq)</label></div>
+    </fieldset>`;
   }
 
   function readControls(a) {
@@ -799,6 +820,12 @@
       coinMode: mode,
       coins: mode === "all" ? [] : f.elements.coins.value.split(/[\s,]+/).map((x) => x.trim().toUpperCase()).filter(Boolean),
       standIns: f.elements.standIns ? f.elements.standIns.checked : c.standIns !== false,
+      dip: f.elements.dipPct ? {
+        on: !!(f.elements.dipOn && f.elements.dipOn.checked && !f.elements.dipOn.disabled),
+        pct: Number(f.elements.dipPct.value), trigger: Number(f.elements.dipTrigger.value),
+        mode: f.elements.dipMode.value, target: Number(f.elements.dipTarget.value),
+        assets: ["HYPE", "KNTQ"].filter((x) => f.elements["dip" + x].checked),
+      } : (c.dip || null),
     };
   }
 
@@ -807,7 +834,7 @@
     const msg = card.querySelector('[data-k="fmsg"]');
     const say = (text, cls) => { if (msg) { msg.className = "afund-msg " + cls; msg.textContent = text; } else if (cls === "rose") alert(text); };
     const s = { ...readControls(a), ...patch };
-    const keep = ["paused", "slPct", "tpPct", "maxDrawdownPct", "takeProfitPct", "maxLeverage", "sizePct", "coinMode", "coins", "standIns"];
+    const keep = ["paused", "slPct", "tpPct", "maxDrawdownPct", "takeProfitPct", "maxLeverage", "sizePct", "coinMode", "coins", "standIns", "dip"];
     const payload = JSON.stringify(Object.fromEntries(keep.map((k) => [k, s[k] ?? null])));
     const time = Date.now();
     btn.disabled = true;
