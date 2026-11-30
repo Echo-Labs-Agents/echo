@@ -6,10 +6,11 @@ classic accounts agents use, spot balances aren't trading equity, so the bucket 
 stay out of the copier's sizing, the high-water mark / profit split and the daily stop.
 
 Every few minutes, for each Live agent with dip buys on:
-  - a dip is the spot price at least `trigger`% below its 7-day high (hourly candles);
-  - on a dip the agent buys one tranche (a third of its bucket, at least the $10 minimum order),
-    then waits: the next buy of that asset needs 12 hours to pass or the price to fall another
-    half-trigger below its last buy, so it ladders into deeper dips instead of spending it all at once;
+  - a dip is the spot price at least `trigger`% below its 7-day high (hourly candles); each coin has its
+    own trigger (defaults: HYPE 10%, KNTQ 15%, since KNTQ swings much more);
+  - on a dip the agent buys one tranche (a third of its bucket for that coin, at least the $10 minimum),
+    then waits for a FRESH dip: at least 24 hours AND the price must have bounced back to within half the
+    trigger of its 7-day high since that buy. A long slide is one dip, not a buy every few hours;
   - both trade against USDC on Hyperliquid spot (HYPE/USDC, KNTQ/USDC; the KNTQ/USDH book is empty);
   - "target" mode sells each buy (lot) once it's up `target`% (default 30%) and puts the USDC back in
     the bucket; "hold" mode keeps everything for the long term.
@@ -31,7 +32,7 @@ log = logging.getLogger("dipbuy")
 
 MIN_ORDER_USD = 11.0          # Hyperliquid's spot minimum is $10; a little headroom for slippage
 TRANCHES = 3                  # each dip buy spends about a third of the bucket
-COOLDOWN_SECS = 12 * 3600
+COOLDOWN_SECS = 24 * 3600
 LOOKBACK_SECS = 7 * 86400
 SPOT_SLIPPAGE = 0.02
 RUN_EVERY_SECS = 300
@@ -49,13 +50,21 @@ def is_dip(mid: float, high: float, trigger_pct: float) -> bool:
     return high > 0 and mid > 0 and mid <= high * (1 - trigger_pct / 100)
 
 
-def can_buy_again(now: float, last: dict | None, mid: float, trigger_pct: float) -> bool:
-    """Pure: after a buy, wait COOLDOWN_SECS, unless the price has fallen another half-trigger below it."""
+def can_buy_again(now: float, last: dict | None, high_7d: float, high_since_last: float, trigger_pct: float) -> bool:
+    """Pure: a fresh dip. After a buy, the next one needs COOLDOWN_SECS to pass AND the price to have
+    bounced back to within half the trigger of its 7-day high at some point since that buy."""
     if not last:
         return True
-    if now - last["bought"] >= COOLDOWN_SECS:
-        return True
-    return mid <= last["px"] * (1 - trigger_pct / 200)
+    if now - last["bought"] < COOLDOWN_SECS:
+        return False
+    return high_since_last >= high_7d * (1 - trigger_pct / 200)
+
+
+def trigger_for(d: dict, asset: str) -> float:
+    """The dip trigger for one coin (KNTQ has its own, default 15%)."""
+    if asset == "KNTQ":
+        return float(d.get("triggerKntq", 15))
+    return float(d.get("trigger", 10))
 
 
 def tranche(bucket_usd: float, free_usdc: float, n_assets: int) -> float:
@@ -71,6 +80,31 @@ def tranche(bucket_usd: float, free_usdc: float, n_assets: int) -> float:
 def lots_to_sell(lots: list[dict], mid: float, target_pct: float) -> list[dict]:
     """Pure: open lots that are up at least target%."""
     return [l for l in lots if not l.get("sold") and l["px"] > 0 and mid >= l["px"] * (1 + target_pct / 100)]
+
+
+def sell_message(agent_id: int, payload: str, t_ms: int) -> str:
+    """The exact text the holder signs to sell an agent's dip buys (and optionally claim the cash)."""
+    return f"Echo Labs: sell dip buys for agent #{agent_id}\n\n{payload}\n\nTime: {t_ms}"
+
+
+def validate_sell(raw) -> dict:
+    """{"assets": [...], "claim": bool}. assets may be empty only when just claiming the cash."""
+    if not isinstance(raw, dict):
+        raise ValueError("bad request")
+    assets = raw.get("assets") or []
+    if not isinstance(assets, list):
+        raise ValueError("assets must be a list")
+    assets = [a for a in ROUTES if a in {str(x).upper() for x in assets}]
+    claim = bool(raw.get("claim"))
+    if not assets and not claim:
+        raise ValueError("pick something to sell, or claim the cash")
+    return {"assets": assets, "claim": claim}
+
+
+def split_proceeds(lots: list[dict], total_usd: float) -> list[float]:
+    """Pure: share one sale's proceeds across the lots it sold, by quantity."""
+    qty = sum(l["qty"] for l in lots)
+    return [total_usd * l["qty"] / qty if qty else 0.0 for l in lots]
 
 
 def bag_summary(lots: list[dict], mids: dict[str, float]) -> dict:
@@ -99,7 +133,7 @@ class DipBuyer:
         self.slippage, self.dry_run = slippage, dry_run
         self.now, self.sleep = now, sleep
         self._mids: dict[str, float] = {}       # asset -> USD price, from the last run
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
 
     # ------------------------------------------------------------ market data
 
@@ -123,10 +157,11 @@ class DipBuyer:
             out[asset] = mids.get(p["coin"], 0.0) if p else 0.0
         return out
 
-    def high_7d(self, meta: dict, asset: str) -> float:
+    def history(self, meta: dict, asset: str) -> list[tuple[int, float]]:
+        """Hourly (start ms, high) for the last 7 days."""
         end = int(self.now() * 1000)
         candles = self.hl.info.candles_snapshot(ROUTES[asset][-1], "1h", end - LOOKBACK_SECS * 1000, end) or []
-        return max((float(c["h"]) for c in candles), default=0.0)
+        return [(int(c.get("t", 0)), float(c["h"])) for c in candles]
 
     # ------------------------------------------------------------ orders
 
@@ -215,7 +250,7 @@ class DipBuyer:
         meta = self._meta()
         prices = self.prices(meta)
         self._mids = prices
-        highs: dict[str, float] = {}
+        highs: dict[str, list] = {}
         now = self.now()
         for a, d in agents:
             try:
@@ -243,12 +278,15 @@ class DipBuyer:
         for asset in assets:
             mid = prices.get(asset, 0.0)
             if asset not in highs:
-                highs[asset] = self.high_7d(meta, asset)
-            trigger = float(d.get("trigger", 10))
-            if not is_dip(mid, highs[asset], trigger):
+                highs[asset] = self.history(meta, asset)
+            hist = highs[asset]
+            high = max((h for _, h in hist), default=0.0)
+            trigger = trigger_for(d, asset)
+            if not is_dip(mid, high, trigger):
                 continue
             last = next((l for l in reversed(self._lots(a.id, open_only=False)) if l["asset"] == asset), None)
-            if not can_buy_again(now, last, mid, trigger):
+            since = max((h for t, h in hist if last and t >= last["bought"] * 1000), default=0.0)
+            if not can_buy_again(now, last, high, since, trigger):
                 continue
             free = self.hl.spot_balance(a.vault, STABLE)
             usd = tranche(self.db.dip_bucket(a.id)["usd"], free, len(assets))
@@ -256,9 +294,74 @@ class DipBuyer:
                 return
             if self.dry_run:
                 log.info("DRY_RUN agent %s would dip-buy $%.2f of %s (%.4f vs 7d high %.4f)", a.id, usd, asset,
-                         mid, highs[asset])
+                         mid, high)
                 continue
             self.buy(a, meta, asset, usd, prices)
+
+    # ------------------------------------------------------------ the holder's sell / claim
+
+    def sell_now(self, a, assets: list[str], claim: bool, recipient: str) -> dict:
+        """Sell every open lot of `assets` at market (one order per coin, so small lots still clear the
+        $10 minimum together); the USDC goes back to the bucket. With `claim`, the whole bucket is then set
+        aside for the holder and paid to `recipient` by the Mac's settle-auto run (the keeper can trade for an
+        agent but can't send its money out)."""
+        with self._lock:
+            out = {"sold": {}, "skipped": {}, "claimed": 0.0}
+            if assets:
+                meta = self._meta()
+                prices = self.prices(meta)
+                self._mids = prices
+                for asset in assets:
+                    lots = [l for l in self._lots(a.id) if l["asset"] == asset]
+                    if not lots:
+                        continue
+                    held = self.hl.spot_balance(a.vault, asset)
+                    qty = min(sum(l["qty"] for l in lots), held)
+                    if qty * prices.get(asset, 0.0) < MIN_ORDER_USD - 1:
+                        out["skipped"][asset] = "worth less than Hyperliquid's $10 minimum order"
+                        continue
+                    if self.dry_run:
+                        out["skipped"][asset] = "dry run"
+                        continue
+                    usd = self._spot_sell(a.vault, meta, ROUTES[asset][-1], qty)
+                    if usd <= 0:
+                        out["skipped"][asset] = "sell didn't fill"
+                        continue
+                    for lot, part in zip(lots, split_proceeds(lots, usd)):
+                        self.db.x("UPDATE dip_lots SET sold=?, sold_px=?, sold_usd=? WHERE id=?",
+                                  (int(self.now()), part / lot["qty"] if lot["qty"] else 0, part, lot["id"]))
+                    self.db.dip_credit(a.id, usd)
+                    cost = sum(l["usd"] for l in lots)
+                    out["sold"][asset] = {"usd": round(usd, 2), "gain": round(usd - cost, 2)}
+                    self._event(a, "dipsell", asset=asset, usd=round(usd, 2), gain=round(usd - cost, 2), manual=True)
+            if claim:
+                amount = floor_to(min(self.db.dip_bucket(a.id)["usd"], self.hl.spot_balance(a.vault, STABLE)), 2)
+                if amount >= 1.0:
+                    self.db.dip_credit(a.id, -amount)
+                    self.db.x("INSERT INTO dip_claims(agent_id, recipient, usd, created) VALUES (?,?,?,?)",
+                              (a.id, recipient.lower(), amount, int(self.now())))
+                    out["claimed"] = amount
+                    self._event(a, "dipclaim", usd=amount)
+                    log.info("agent %s: holder claimed $%.2f of dip money to %s", a.id, amount, recipient)
+            return out
+
+    def claims(self, status: str = "pending") -> list[dict]:
+        return [dict(r) for r in self.db.q("SELECT * FROM dip_claims WHERE status=? ORDER BY id", (status,))]
+
+    def settle_claim(self, claim_id: int, paid: bool, note: str = "") -> dict:
+        """The Mac reports a claim paid, or failed (then the money goes back to the agent's bucket)."""
+        with self._lock:
+            rows = self.db.q("SELECT * FROM dip_claims WHERE id=?", (claim_id,))
+            if not rows:
+                raise ValueError("unknown claim")
+            c = rows[0]
+            if c["status"] != "pending":
+                return {"ok": True, "status": c["status"], "duplicate": True}
+            status = "paid" if paid else "failed"
+            self.db.x("UPDATE dip_claims SET status=?, done_at=?, note=? WHERE id=?", (status, int(self.now()), note[:300], claim_id))
+            if not paid:
+                self.db.dip_credit(c["agent_id"], float(c["usd"]))
+            return {"ok": True, "status": status}
 
     def _event(self, a, kind: str, **fields) -> None:
         event = {"type": kind, "agentId": a.id, "name": a.name, "time": int(self.now() * 1000), **fields}
@@ -273,7 +376,10 @@ class DipBuyer:
         """For the site: bucket, holdings and results. Prices from the last run (no extra API calls)."""
         lots = self._lots(agent_id, open_only=False)
         b = self.db.dip_bucket(agent_id)
+        pending = self.db.q("SELECT COALESCE(SUM(usd),0) AS s FROM dip_claims WHERE agent_id=? AND status='pending'", (agent_id,))
+        claimed = self.db.q("SELECT COALESCE(SUM(usd),0) AS s FROM dip_claims WHERE agent_id=? AND status='paid'", (agent_id,))
         return {"bucket": round(b["usd"], 2), "received": round(b["received"], 2),
+                "claimPending": round(float(pending[0]["s"]), 2), "claimed": round(float(claimed[0]["s"]), 2),
                 "holdings": bag_summary(lots, self._mids), "prices": dict(self._mids)}
 
     def loop(self, every: float = RUN_EVERY_SECS) -> None:

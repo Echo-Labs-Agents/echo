@@ -64,6 +64,20 @@ CREATE TABLE IF NOT EXISTS dip_lots (          -- each dip buy; target mode sell
     sold_usd  REAL
 );
 CREATE INDEX IF NOT EXISTS dip_lots_agent ON dip_lots(agent_id, asset, sold);
+CREATE TABLE IF NOT EXISTS dip_claims (         -- dip money a deployer chose to take out; paid by the Mac's settle-auto
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent_id  INTEGER,
+    recipient TEXT,                            -- the agent's holder when they asked
+    usd       REAL,
+    created   INTEGER,
+    status    TEXT DEFAULT 'pending',          -- pending | paid | failed (failed goes back to the bucket)
+    done_at   INTEGER,
+    note      TEXT
+);
+CREATE TABLE IF NOT EXISTS dip_requests (       -- signed sell requests already used (replay guard)
+    sig       TEXT PRIMARY KEY,
+    at        INTEGER
+);
 CREATE TABLE IF NOT EXISTS funding_plan (
     epoch     INTEGER,
     agent_id  INTEGER,

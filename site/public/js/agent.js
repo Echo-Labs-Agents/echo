@@ -195,7 +195,7 @@
         h.realized ? `<span class="${cls(h.realized)}">${h.realized >= 0 ? "+" : ""}${money(h.realized)} taken</span>` : ""].filter(Boolean).join(" · ");
       return `<div>${esc(asset)} <span class="muted">${bits || "all sold"}</span></div>`;
     }).join("");
-    const rule = c.on ? `${c.pct}% of pool funding · buys ${(c.assets || []).join(" + ")} ${c.trigger}% under the 7-day high · ${c.mode === "hold" ? "holds" : `sells at +${c.target}%`}` : "dip buys off";
+    const rule = c.on ? `${c.pct}% of pool funding · buys ${(c.assets || []).map((x) => `${x} ${x === "KNTQ" ? (c.triggerKntq ?? 15) : c.trigger}%`).join(" + ")} under the 7-day high · ${c.mode === "hold" ? "holds" : `sells at +${c.target}%`}` : "dip buys off";
     return `<span class="steplabel" style="margin-top:14px">DIP BUYS</span>
       <div class="muted">${rule}</div>${rows}<div class="muted">${money(d.bucket || 0)} waiting for the next dip</div>`;
   }

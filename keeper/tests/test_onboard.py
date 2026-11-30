@@ -20,7 +20,7 @@ KEY = "0x" + "ab" * 32
 def test_seal_and_enc_roundtrip():
     s = seal(PUB, KEY)
     assert KEY not in s and unseal(PRIV, s) == KEY
-    with pytest.raises(ValueError):
+    with pytest.raises((ValueError, TypeError)):   # pycryptodome: TypeError "This is not a private key"
         unseal(PUB, s)                       # the server's public key can't open it
     assert dec(SECRET, enc(SECRET, KEY)) == KEY
 

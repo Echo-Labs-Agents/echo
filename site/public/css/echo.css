@@ -629,3 +629,4 @@ body.has-bgfx { background: transparent; }  /* html keeps the page colour; the c
 .aldr-more { grid-column: 1 / -1; }
 .actl-dip { flex-direction: column; align-items: stretch; }
 .actl-dip .actl-grid { margin-top: 4px; }
+.dipbag { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }

@@ -14,13 +14,14 @@ ACCT = "0x" + "a" * 40
 
 # ------------------------------------------------------------ pure rules
 
-def test_dip_and_ladder_rules():
+def test_dip_and_fresh_dip_rules():
     assert dp.is_dip(90, 100, 10) and not dp.is_dip(91, 100, 10)
     last = {"bought": T, "px": 90.0}
-    assert not dp.can_buy_again(T + 3600, last, 89, 10)          # too soon, not much lower
-    assert dp.can_buy_again(T + 3600, last, 85.5, 10)            # another half-trigger lower
-    assert dp.can_buy_again(T + 13 * 3600, last, 89, 10)         # cooldown over
-    assert dp.can_buy_again(T, None, 50, 10)
+    assert not dp.can_buy_again(T + 3600, last, 100, 99, 10)        # bounced, but within 24h
+    assert not dp.can_buy_again(T + 30 * 3600, last, 100, 92, 10)   # 30h later but still sliding: one dip
+    assert dp.can_buy_again(T + 30 * 3600, last, 100, 95.5, 10)     # bounced to within half-trigger: fresh dip
+    assert dp.can_buy_again(T, None, 100, 0, 10)
+    assert dp.trigger_for({"trigger": 10}, "KNTQ") == 15 and dp.trigger_for({"trigger": 8}, "HYPE") == 8
 
 
 def test_tranche_sizes():
@@ -43,7 +44,7 @@ def test_target_lots_and_summary():
 def test_controls_validate_dip():
     assert ctl.validate({}, 3)["dip"]["on"] is False
     d = ctl.validate({"dip": {"on": True, "pct": 20, "assets": ["kntq"], "mode": "hold"}}, 3)["dip"]
-    assert d == {"on": True, "pct": 20, "assets": ["KNTQ"], "trigger": 10, "mode": "hold", "target": 30}
+    assert d == {"on": True, "pct": 20, "assets": ["KNTQ"], "trigger": 10, "triggerKntq": 15, "mode": "hold", "target": 30}
     for bad in ({"on": True, "pct": 80}, {"on": True, "assets": []}, {"mode": "yolo"}, {"target": 1}):
         with pytest.raises(ValueError):
             ctl.validate({"dip": bad}, 3)
@@ -66,7 +67,7 @@ class Spot:
         self.bal = {"USDC": usdc, "HYPE": 0.0, "USDH": 0.0, "KNTQ": 0.0}
         self.orders, self.high = [], high
         self.info = SimpleNamespace(spot_meta=lambda: self.META, all_mids=lambda: {k: str(v) for k, v in self.MIDS.items()},
-                                    candles_snapshot=lambda name, *a: [{"h": str(self.high if name == "HYPE/USDC" else 0.4)}])
+                                    candles_snapshot=lambda name, *a: [{"t": 0, "h": str(self.high if name == "HYPE/USDC" else 0.4)}])
 
     def has_key(self, _): return True
     def spot_balance(self, _a, coin): return self.bal[coin]
@@ -104,7 +105,7 @@ def test_buys_hype_on_a_dip_and_debits_the_bucket(tmp_path):
     assert hl.bal["HYPE"] > 0 and hl.orders[0][0] == "HYPE/USDC"
     spent = 60.0 - hl.bal["USDC"]
     assert 19 < spent <= 20 and abs(db.dip_bucket(1)["usd"] - (60 - spent)) < 1e-6
-    b.run()                                                      # same price, same hour: waits
+    b.run()                                                      # same dip, same hour: waits for a fresh one
     assert len(hl.orders) == 1
 
 
@@ -235,3 +236,79 @@ def test_spot_fills_are_not_copied_trades(tmp_path):
     fill = {"px": "40", "sz": "1", "time": 1, "side": "B", "dir": "Buy"}
     c._on_vault_fills({"data": {"user": ACCT, "fills": [{**fill, "coin": "@107"}, {**fill, "coin": "BTC", "dir": "Open Long"}]}})
     assert pushed == ["activity", "BTC"]
+
+
+# ------------------------------------------------------------ the holder's sell / claim
+
+def test_validate_sell_and_split():
+    assert dp.validate_sell({"assets": ["hype", "x"], "claim": True}) == {"assets": ["HYPE"], "claim": True}
+    assert dp.validate_sell({"assets": [], "claim": True})["claim"]
+    with pytest.raises(ValueError):
+        dp.validate_sell({"assets": [], "claim": False})
+    assert dp.split_proceeds([{"qty": 1}, {"qty": 3}], 40) == [10, 30]
+
+
+def test_sell_now_to_bucket_sells_all_lots_in_one_order(tmp_path):
+    b, hl, db = setup(tmp_path, DIP, usdc=200.0, bucket=200.0)
+    b.run()
+    b.buy(b.copier.agents[1], b._meta(), "HYPE", 30.0, b.prices(b._meta()))   # a second lot from a later dip
+    assert len(db.q("SELECT * FROM dip_lots WHERE sold=0")) == 2
+    orders = len(hl.orders)
+    out = b.sell_now(b.copier.agents[1], ["HYPE"], False, "0xholder")
+    assert len(hl.orders) == orders + 1 and hl.bal["HYPE"] < 1e-9   # one order for both lots
+    assert not db.q("SELECT * FROM dip_lots WHERE sold=0") and out["claimed"] == 0
+    assert abs(db.dip_bucket(1)["usd"] - hl.bal["USDC"]) < 0.01      # everything back in the bucket
+
+
+def test_sell_and_claim_sets_the_cash_aside_and_settles(tmp_path):
+    b, hl, db = setup(tmp_path, DIP, usdc=60.0, bucket=60.0)
+    b.run()
+    out = b.sell_now(b.copier.agents[1], ["HYPE"], True, "0xHolder")
+    assert out["claimed"] > 59 and db.dip_bucket(1)["usd"] == 0
+    [c] = b.claims()
+    assert c["recipient"] == "0xholder" and c["usd"] == out["claimed"]
+    b.run()                                                          # claimed cash is never spent on a dip
+    assert db.dip_bucket(1)["usd"] == 0
+    assert b.settle_claim(c["id"], paid=False, note="short")["status"] == "failed"
+    assert db.dip_bucket(1)["usd"] == out["claimed"]                 # a failed payout goes back to the bucket
+    assert b.settle_claim(c["id"], paid=True)["duplicate"]
+
+
+def test_tiny_bag_is_not_sold_below_the_minimum(tmp_path):
+    b, hl, db = setup(tmp_path, DIP, usdc=60.0, bucket=60.0)
+    b.run()
+    Spot.MIDS["@1"] = 10.0                                           # the lot is now worth ~$5
+    try:
+        out = b.sell_now(b.copier.agents[1], ["HYPE"], False, "0xh")
+    finally:
+        Spot.MIDS["@1"] = 40.0
+    assert "HYPE" in out["skipped"] and db.q("SELECT * FROM dip_lots WHERE sold=0")
+
+
+def test_mac_pays_claims_once_and_reports(tmp_path, monkeypatch):
+    from keeper import cli
+    db = DB(str(tmp_path / "cli.db"))
+    reports, sent = [], []
+    claims = [{"id": 7, "agent_id": 1, "usd": 25.0, "recipient": "0xholder", "account": ACCT}]
+    def svc(path, body=None):
+        if body and body.get("id") is not None:
+            reports.append(body); return {"ok": True}
+        return claims
+    class FakeHL:
+        url = ""
+        info = SimpleNamespace(spot_meta=lambda: {"tokens": [{"name": "USDC", "tokenId": "0xu"}]})
+        def __init__(self, *a, **k): pass
+        def spot_balance(self, a, c): return 30.0
+    class FakeEx:
+        def __init__(self, *a, **k): pass
+        def spot_transfer(self, usd, to, token): sent.append((usd, to, token)); return {"status": "ok"}
+    monkeypatch.setattr(cli, "_service", svc)
+    monkeypatch.setattr(cli, "HL", FakeHL)
+    monkeypatch.setattr(cli, "Exchange", FakeEx)
+    monkeypatch.setattr(cli, "Account", SimpleNamespace(from_key=lambda k: k))
+    monkeypatch.setattr(cli, "load_keystore", lambda: {"1": {"account": ACCT, "account_key": "k"}})
+    cli._pay_dip_claims(SimpleNamespace(hl_testnet=False), db, False)
+    assert sent == [] and reports == []                              # dry run moves nothing
+    cli._pay_dip_claims(SimpleNamespace(hl_testnet=False), db, True)
+    cli._pay_dip_claims(SimpleNamespace(hl_testnet=False), db, True)  # keeper still lists it: not paid twice
+    assert sent == [(25.0, "0xholder", "USDC:0xu")] and reports[0] == {"id": 7, "paid": True, "note": "paid"}

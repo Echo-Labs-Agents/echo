@@ -27,6 +27,7 @@
 #   ./echo.sh buyback-on           switch the keeper's daily buy-and-burn on
 #   ./echo.sh settle-auto [--execute]  settle agents' profit + move buyback USDC to Elysium (dry run without --execute)
 #   ./echo.sh settle-schedule      run settle-auto --execute every hour on this Mac (launchd)
+#   ./echo.sh dip-claims [--execute]   pay holders' dip-buy claims now (settle-auto also does it every run)
 #   ./echo.sh settle-unschedule    stop the hourly settlement
 #   ./echo.sh v2-deploy [--execute]   agents as NFTs: pause v1, deploy v2 (paused) with every agent, fees to the new pool (dry run without --execute)
 #   ./echo.sh v2-verify            verify the v2 contracts on the Elysium explorer
@@ -764,6 +765,7 @@ cmd_buyback_on() {
 # Automatic settlement (keys stay on this Mac): profit -> operator on Hyperliquid -> HYPE -> HyperEVM ->
 # Elysium -> ProfitSplitter.settle; plus the buyback wallet's Hyperliquid USDC -> HYPE on Elysium.
 cmd_settle_auto() { load; SEAL_PRIVATE_KEY_FILE="$SEAL" cli settle-auto "$@"; }
+cmd_dip_claims() { load; SEAL_PRIVATE_KEY_FILE="$SEAL" cli dip-claims "$@"; }  # settle-auto also pays them hourly
 
 SETTLE_PLIST="$HOME/Library/LaunchAgents/app.echolabs.settle.$NETWORK.plist"
 
@@ -830,6 +832,7 @@ case "${1:-}" in
   settle-withdraw) shift; cmd_settle_withdraw "$@" ;;
   settle-finalize) shift; cmd_settle_finalize "$@" ;;
   settle-auto) shift; cmd_settle_auto "$@" ;;
+  dip-claims) shift; cmd_dip_claims "$@" ;;
   settle-schedule) cmd_settle_schedule ;;
   settle-unschedule) cmd_settle_unschedule ;;
   v2-deploy) shift; cmd_v2_deploy "$@" ;;

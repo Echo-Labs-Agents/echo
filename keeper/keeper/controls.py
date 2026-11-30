@@ -53,7 +53,8 @@ DEFAULTS = {
         "on": False,
         "pct": 10,              # % of each daily pool payout set aside (5..50)
         "assets": ["HYPE", "KNTQ"],
-        "trigger": 10,          # buy when price is this % below its 7-day high (3..50)
+        "trigger": 10,          # HYPE: buy when price is this % below its 7-day high (3..50)
+        "triggerKntq": 15,      # KNTQ's own trigger: it swings much more than HYPE
         "mode": "target",       # "target": sell each buy at +target% | "hold": keep for the long term
         "target": 30,           # % gain to sell at, target mode (5..300)
     }),
@@ -140,7 +141,8 @@ def validate_dip(raw) -> dict:
 
     d["on"] = bool(raw.get("on", False))
     d["pct"] = whole("pct", 5, 50, "dip-buy share of pool funding")
-    d["trigger"] = whole("trigger", 3, 50, "dip trigger")
+    d["trigger"] = whole("trigger", 3, 50, "HYPE dip trigger")
+    d["triggerKntq"] = whole("triggerKntq", 3, 50, "KNTQ dip trigger")
     d["target"] = whole("target", 5, 300, "take-profit target")
     mode = raw.get("mode", "target")
     if mode not in ("target", "hold"):

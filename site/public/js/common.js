@@ -39,6 +39,7 @@
     { top: " ### ", eyes: ["[x x]", "[- -]", "[X X]"], mouth: [" [=] ", " [o] "] },
     { top: " /~\\ ", eyes: ["(e e)", "(- -)", "(@ @)"], mouth: [" ~v~ ", " ~O~ "] },
   ];
+  Echo.FACES = FACES;
   Echo.avatar = function (agentId, hot) {
     const f = FACES[(Number(agentId) || 0) % FACES.length];
     const blink = (Echo.tick + Number(agentId || 0) * 9) % 34 < 2;
@@ -120,7 +121,8 @@
     if (ev.type === "poolburn") return { title: "POOL BURN", color: "var(--rose)", detail: `${ev.hype} HYPE from today's pool set to buy & burn $ECHO`, via: "40% of the daily pool" };
     if (ev.type === "buyback") return { title: "BUYBACK", color: "var(--accent)", detail: `${ev.hype} HYPE → ${Number(ev.echo).toLocaleString()} $ECHO burned`, via: "daily buy & burn" };
     if (ev.type === "dipbuy") return { title: "DIP BUY", color: "var(--accent)", detail: `${ev.name || "#" + ev.agentId} bought $${Number(ev.usd).toFixed(2)} of ${ev.asset}`, via: "on a dip, from pool funding" };
-    if (ev.type === "dipsell") return { title: "DIP SOLD", color: ev.gain >= 0 ? "var(--accent)" : "var(--rose)", detail: `${ev.name || "#" + ev.agentId} sold ${ev.asset} for $${Number(ev.usd).toFixed(2)} (${ev.gain >= 0 ? "+" : "−"}$${Math.abs(ev.gain).toFixed(2)})`, via: "hit its target" };
+    if (ev.type === "dipsell") return { title: "DIP SOLD", color: ev.gain >= 0 ? "var(--accent)" : "var(--rose)", detail: `${ev.name || "#" + ev.agentId} sold ${ev.asset} for $${Number(ev.usd).toFixed(2)} (${ev.gain >= 0 ? "+" : "−"}$${Math.abs(ev.gain).toFixed(2)})`, via: ev.manual ? "sold by its holder" : "hit its target" };
+    if (ev.type === "dipclaim") return { title: "CLAIMED", color: "var(--accent)", detail: `${ev.name || "#" + ev.agentId}'s holder claimed ${Echo.usd(ev.usd)} of dip-buy cash`, via: "paid out within the hour" };
     if (ev.type === "benched") return { title: "BENCHED", color: "var(--rose)", detail: `leader ${Echo.short(ev.leader)} for ${ev.days}d: ${ev.reason || "copies lost money"}`, via: "copied-trade scorecard" };
     if (ev.type === "standin") return { title: "STAND-IN", color: "var(--accent)", detail: `${ev.name || "#" + ev.agentId} copies ${Echo.short(ev.standin)} in place of ${Echo.short(ev.leader)}`, via: "until its leader recovers" };
     if (ev.type === "backrooms" && ev.post) {

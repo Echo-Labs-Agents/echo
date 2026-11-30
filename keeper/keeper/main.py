@@ -30,7 +30,7 @@ from .funding import Funder
 from .hl import HL
 from .jobs import Jobs
 from .leader_perf import LeaderPerf
-from .dipbuy import DipBuyer
+from .dipbuy import DipBuyer, sell_message as dip_sell_message, validate_sell as validate_dip_sell
 
 
 def main() -> None:
@@ -342,6 +342,28 @@ def main() -> None:
             threading.Thread(target=leader_perf.refresh_standins, daemon=True).start()  # stand-ins on/off
         return {"ok": True, "controls": controls.public(agent_id)}
 
+    def dip_sell(body: dict):
+        """Holder-signed: sell the agent's dip-bought HYPE/KNTQ now, and optionally claim the cash to their wallet."""
+        import hashlib as _h
+        import json as _json
+        import time as _t
+        payload = str(body["payload"])
+        a, t_ms = _signed(body, lambda i, t: dip_sell_message(i, payload, t))
+        req = validate_dip_sell(_json.loads(payload))
+        sig = _h.sha256(str(body["signature"]).encode()).hexdigest()
+        if db.q("SELECT 1 FROM dip_requests WHERE sig=?", (sig,)):
+            raise ValueError("already done: sign a new request")
+        db.x("INSERT INTO dip_requests(sig, at) VALUES (?,?)", (sig, int(_t.time())))
+        out = dips.sell_now(a, req["assets"], req["claim"], a.deployer)
+        return {"ok": True, **out, "dip": dips.view(a.id)}
+
+    def dip_claims_admin(body: dict):
+        """The Mac's settle-auto: list pending claims (with each agent's account), or report one paid/failed."""
+        if body.get("id") is not None:
+            return dips.settle_claim(int(body["id"]), bool(body.get("paid")), str(body.get("note") or ""))
+        accts = {a.id: a.vault for a in copier.agents.values()}
+        return [{**c, "account": accts.get(c["agent_id"])} for c in dips.claims("pending")]
+
     def save_payments(body: dict):
         """Deployer-signed spending policy (payments.policy_message)."""
         import json as _json
@@ -448,11 +470,12 @@ def main() -> None:
             for r in db.q("SELECT * FROM funding_plan ORDER BY epoch DESC, agent_id LIMIT 1000")
         ],
     }, post_routes={"/admin/settled": settled, "/admin/sealed-keys": sealed_keys,
-                                "/admin/refresh-hwm": refresh_hwm, "/admin/settle-own": settle_own}, admin_token=cfg.admin_token,
+                                "/admin/refresh-hwm": refresh_hwm, "/admin/settle-own": settle_own,
+                                "/admin/dip-claims": dip_claims_admin}, admin_token=cfg.admin_token,
        public_post_routes={"/agents/settings": save_controls, "/agents/mode": save_mode,
                            "/agents/withdraw": withdraw, "/agents/payments": save_payments,
                            "/agents/payments/session": payment_session, "/agents/pay": pay,
-                           "/agents/probe": probe},
+                           "/agents/probe": probe, "/agents/dip-sell": dip_sell},
        x402=x402)
 
 

@@ -781,7 +781,7 @@
         <li>Stops are checked about every 10 seconds and close at market, so the fill can land past the exact %.</li>
         <li>After a stop loss or take profit, it sits that coin out until its leader closes or flips it.</li>
         <li>A leader whose copied trades lose agents money is benched for 7 days. With stand-ins off, that slot sits flat instead.</li>
-        <li>Dip buys: the share you pick of each pool payout goes to the agent's spot balance, outside its trading money and profit split. It buys about a third at a time when HYPE or KNTQ dips, then sells each buy at your target or holds it. Spot prices move: this can lose money too.</li>
+        <li>Dip buys: the share you pick of each pool payout goes to the agent's spot balance, outside its trading money and profit split. On a fresh dip it buys about a third of it (at most once a day per coin, and only again after the price bounces back), then sells each buy at your target or holds it. Spot prices move: this can lose money too.</li>
         <li>Pausing (by you or by the agent stop/target) closes its positions. A paused agent doesn't trade, so it stops qualifying for the daily pool.</li>
       </ul>
       <div class="afund-msg" data-k="fmsg" role="status"></div>
@@ -789,7 +789,7 @@
   }
 
   function dipFields(a) {
-    const d = (a.controls && a.controls.dip) || { on: false, pct: 10, assets: ["HYPE", "KNTQ"], trigger: 10, mode: "target", target: 30 };
+    const d = (a.controls && a.controls.dip) || { on: false, pct: 10, assets: ["HYPE", "KNTQ"], trigger: 10, triggerKntq: 15, mode: "target", target: 30 };
     const own = a.mode === "own";
     const has = (x) => (d.assets || []).includes(x);
     return `<fieldset class="actl-coins actl-dip"><legend>Dip buys · HYPE &amp; KNTQ</legend>
@@ -797,13 +797,63 @@
       ${own ? '<span class="muted">Dip buys are funded from pool payouts, so they apply to pool agents.</span>' : ""}
       <div class="actl-grid">
         <label>Share of pool funding <i>goes to dip buys, not trading</i><span class="actl-in"><input name="dipPct" type="number" min="5" max="50" step="1" value="${d.pct}">%</span></label>
-        <label>Buy when price is <i>below its 7-day high</i><span class="actl-in"><input name="dipTrigger" type="number" min="3" max="50" step="1" value="${d.trigger}">%</span></label>
+        <label>Buy HYPE when it's <i>below its 7-day high</i><span class="actl-in"><input name="dipTrigger" type="number" min="3" max="50" step="1" value="${d.trigger}">%</span></label>
+        <label>Buy KNTQ when it's <i>below its 7-day high</i><span class="actl-in"><input name="dipTriggerKntq" type="number" min="3" max="50" step="1" value="${d.triggerKntq ?? 15}">%</span></label>
         <label>Then<select name="dipMode"><option value="target"${d.mode === "target" ? " selected" : ""}>sell at target</option><option value="hold"${d.mode === "hold" ? " selected" : ""}>hold long term</option></select></label>
         <label>Target <i>sell once up</i><span class="actl-in"><input name="dipTarget" type="number" min="5" max="300" step="1" value="${d.target}">%</span></label>
       </div>
       <div><label class="actl-radio"><input name="dipHYPE" type="checkbox"${has("HYPE") ? " checked" : ""}> HYPE</label>
         <label class="actl-radio"><input name="dipKNTQ" type="checkbox"${has("KNTQ") ? " checked" : ""}> KNTQ (Kinetiq)</label></div>
+      ${dipBagRow(a)}
     </fieldset>`;
+  }
+
+  // what the agent holds from dip buys, with sell / claim buttons for its holder
+  function dipBagRow(a) {
+    const b = a.dip || {};
+    const held = Object.entries(b.holdings || {}).filter(([, h]) => h.qty > 0);
+    if (!held.length && !(b.bucket > 0) && !(b.claimPending > 0)) return "";
+    const row = held.map(([x, h]) => `${esc(x)} ${Number(h.qty).toLocaleString(undefined, { maximumFractionDigits: 4 })} · ${money(h.value)} <span class="${h.pnl >= 0 ? "accent" : "rose"}">${h.pnl >= 0 ? "+" : ""}${money(h.pnl)}</span>`).join(" &nbsp;·&nbsp; ");
+    const all = held.map(([x]) => x).join(",");
+    return `<div class="dipbag">
+        <div>${row || '<span class="muted">No coins held right now.</span>'}</div>
+        <div class="muted">${money(b.bucket || 0)} cash waiting for the next dip${b.claimPending > 0 ? ` · ${money(b.claimPending)} claim on its way to you` : ""}</div>
+        <div class="afund-row">
+          ${held.length ? `<button type="button" class="btn ghost" data-act="dip-sell" data-assets="${all}" data-claim="0" data-id="${a.id}">Sell to cash</button>
+          <button type="button" class="btn ghost" data-act="dip-sell" data-assets="${all}" data-claim="1" data-id="${a.id}">Sell &amp; claim all</button>`
+          : `<button type="button" class="btn ghost" data-act="dip-sell" data-assets="" data-claim="1" data-id="${a.id}"${b.bucket >= 1 ? "" : " disabled"}>Claim cash</button>`}
+        </div>
+        <div class="muted" style="font-size:11.5px">"Sell to cash" keeps the USDC for future dips. "Claim" sends the cash to your wallet on Hyperliquid within about an hour.</div>
+      </div>`;
+  }
+
+  async function dipSell(a, btn) {
+    const say = (t, c) => { const msg = document.querySelector(`#acard-${a.id} [data-k="fmsg"]`); if (msg) { msg.className = "afund-msg " + (c || ""); msg.textContent = t; } };
+    const assets = (btn.dataset.assets || "").split(",").filter(Boolean);
+    const claim = btn.dataset.claim === "1";
+    const payload = JSON.stringify({ assets, claim });
+    const time = Date.now();
+    btn.disabled = true;
+    try {
+      say("Sign in your wallet…", "muted");
+      const signature = await EchoWallet.signText(`Echo Labs: sell dip buys for agent #${a.id}\n\n${payload}\n\nTime: ${time}`);
+      say(assets.length ? "Selling at market…" : "Setting the cash aside…", "muted");
+      const r = await fetch((Echo.cfg.keeperUrl || "").replace(/\/$/, "") + "/agents/dip-sell", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agentId: a.id, payload, time, signature }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) throw new Error(j.error || "The keeper rejected the request");
+      a.dip = j.dip;
+      const sold = Object.entries(j.sold || {}).map(([x, v]) => `${x} for ${money(v.usd)}`).join(", ");
+      const skipped = Object.entries(j.skipped || {}).map(([x, why]) => `${x}: ${why}`).join("; ");
+      renderFund(a);
+      say([sold ? `Sold ${sold}.` : "", j.claimed ? `${money(j.claimed)} is on its way to your wallet (within about an hour).` : "",
+        skipped ? `Not sold: ${skipped}.` : ""].filter(Boolean).join(" ") || "Nothing to do.", skipped && !sold ? "warn" : "accent");
+    } catch (e) {
+      say((e && e.message) || "Couldn't sell.", "rose");
+      btn.disabled = false;
+    }
   }
 
   function readControls(a) {
@@ -823,6 +873,7 @@
       dip: f.elements.dipPct ? {
         on: !!(f.elements.dipOn && f.elements.dipOn.checked && !f.elements.dipOn.disabled),
         pct: Number(f.elements.dipPct.value), trigger: Number(f.elements.dipTrigger.value),
+        triggerKntq: Number(f.elements.dipTriggerKntq.value),
         mode: f.elements.dipMode.value, target: Number(f.elements.dipTarget.value),
         assets: ["HYPE", "KNTQ"].filter((x) => f.elements["dip" + x].checked),
       } : (c.dip || null),
@@ -912,6 +963,8 @@
       a.panel = null; renderFund(a);
     } else if (act === "send") {
       sendFund(a, b);
+    } else if (act === "dip-sell") {
+      dipSell(a, b);
     } else if (act === "save") {
       saveControls(a, b, {});
     } else if (act === "pause") {
@@ -964,7 +1017,7 @@
           account: acct, equity: src.equity, risk: src.risk, caps: src.caps, deployer: (src.deployer || "").toLowerCase(),
           controls: src.controls || a.controls || null, mode: src.mode || "pool", modeLocked: !!src.modeLocked,
           hwm: src.hwm_usd, leaderInfo: src.leaderInfo || [], payments: src.payments || null,
-          poolFunding: src.poolFunding || null });
+          poolFunding: src.poolFunding || null, dip: src.dip || null });
         const pl = a.pendingLeaders;
         if (pl && Date.now() < pl.until && a.leaders.slice().sort().join() !== pl.list.slice().sort().join()) a.leaders = pl.list.slice();
         else a.pendingLeaders = null;

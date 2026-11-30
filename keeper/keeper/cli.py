@@ -348,6 +348,73 @@ def _withdraw_profits(cfg, db, dest: str, execute: bool) -> tuple[list[int], flo
     return ids, round(total, 2)
 
 
+def _pay_dip_claims(cfg, db, execute: bool) -> None:
+    """Pay holders' dip-buy claims: USDC from the agent's spot balance to the holder's Hyperliquid address,
+    signed with the agent's account key (only this Mac has it). Each payment is written down here before
+    it's reported, so a report that fails is retried next run without paying twice."""
+    db.x("CREATE TABLE IF NOT EXISTS dip_payouts (claim_id INTEGER PRIMARY KEY, agent_id INTEGER, usd REAL, "
+         "recipient TEXT, paid_at INTEGER, reported INTEGER DEFAULT 0)")
+    for r in db.q("SELECT * FROM dip_payouts WHERE reported=0"):          # paid earlier, report didn't land
+        try:
+            _service("/admin/dip-claims", {"id": r["claim_id"], "paid": True, "note": "paid"})
+            db.x("UPDATE dip_payouts SET reported=1 WHERE claim_id=?", (r["claim_id"],))
+        except Exception as e:  # noqa: BLE001
+            print(f"dip claim {r['claim_id']}: paid, report still pending ({e})")
+    try:
+        claims = _service("/admin/dip-claims", {}) or []
+    except Exception as e:  # noqa: BLE001
+        print(f"dip claims: keeper not reachable ({e})")
+        return
+    if not claims:
+        return
+    hl = HL(cfg.hl_testnet, with_ws=False)
+    ks = load_keystore()
+    usdc = next(t for t in hl.info.spot_meta()["tokens"] if t["name"] == "USDC")
+    token = f"USDC:{usdc['tokenId']}"
+    for c in claims:
+        cid, aid, usd, to = int(c["id"]), int(c["agent_id"]), float(c["usd"]), str(c["recipient"])
+        if db.q("SELECT 1 FROM dip_payouts WHERE claim_id=?", (cid,)):
+            continue                                                       # already paid: just reporting
+        entry = ks.get(str(aid)) or {}
+        account = c.get("account") or entry.get("account")
+        print(f"dip claim {cid}: agent {aid} pays ${usd:,.2f} to {to}")
+        if not entry.get("account_key") or not account:
+            print("  no account key on this Mac yet (run sync-keys); next run tries again")
+            continue
+        if entry.get("account", "").lower() != str(account).lower():
+            print("  keystore account doesn't match the agent's account: skipped")
+            continue
+        have = hl.spot_balance(account, "USDC")
+        if have + 1e-6 < usd:
+            print(f"  only ${have:,.2f} USDC in the agent's spot balance: claim returned to its bucket")
+            if execute:
+                _service("/admin/dip-claims", {"id": cid, "paid": False, "note": f"spot USDC {have:.2f} < {usd:.2f}"})
+            continue
+        if not execute:
+            continue
+        resp = Exchange(Account.from_key(entry["account_key"]), hl.url).spot_transfer(usd, to, token)
+        if not action_ok(resp):
+            print(f"  payment refused: {json.dumps(resp)} (next run tries again)")
+            continue
+        db.x("INSERT INTO dip_payouts(claim_id, agent_id, usd, recipient, paid_at) VALUES (?,?,?,?,?)",
+             (cid, aid, usd, to, int(time.time())))
+        try:
+            _service("/admin/dip-claims", {"id": cid, "paid": True, "note": "paid"})
+            db.x("UPDATE dip_payouts SET reported=1 WHERE claim_id=?", (cid,))
+            print("  paid")
+        except Exception as e:  # noqa: BLE001
+            print(f"  paid; report to the keeper failed, retried next run ({e})")
+
+
+def cmd_dip_claims(cfg, db, args):
+    """Pay pending dip-buy claims now (settle-auto also does this every run). Dry run unless --execute."""
+    if args.execute and os.environ.get("SEAL_PRIVATE_KEY_FILE"):
+        cmd_sync_keys(cfg, db, args)
+    _pay_dip_claims(cfg, db, args.execute)
+    if not args.execute:
+        print("dry run: add --execute to pay")
+
+
 def cmd_settle_auto(cfg, db, args):
     """Run the whole settlement pipeline once (hourly from launchd). Dry run unless --execute."""
     from .settle_pipeline import MIN_BUYBACK_USD, Pipeline, RealOps, split_arrived
@@ -378,6 +445,7 @@ def cmd_settle_auto(cfg, db, args):
             print(f"{lane}: " + (f"batch {b['id']} at '{b['status']}' (${b['usdc']:.2f})" if b else "no batch in progress"))
         print(f"operator wallet {ops['settle'].address} (settlements)")
         _withdraw_profits(cfg, db, ops["settle"].address, False)
+        _pay_dip_claims(cfg, db, False)
         if "buyback" in ops:
             print(f"buyback wallet {ops['buyback'].address}: ${ops['buyback'].perp_usdc():.2f} USDC on Hyperliquid"
                   f" (moved to Elysium when it's at least ${MIN_BUYBACK_USD:.0f})")
@@ -386,6 +454,10 @@ def cmd_settle_auto(cfg, db, args):
 
     if os.environ.get("SEAL_PRIVATE_KEY_FILE"):
         cmd_sync_keys(cfg, db, args)
+    try:
+        _pay_dip_claims(cfg, db, True)     # holders' dip-buy claims: small, independent of the settlement lanes
+    except Exception as e:  # noqa: BLE001 - never let this block settlements
+        print(f"dip claims: {e}")
     for lane in ops:                       # finish what's in flight first
         b = p.active(lane)
         if b:
@@ -494,6 +566,8 @@ def main() -> None:
     s.add_argument("--execute", action="store_true")
     s = sub.add_parser("settle-auto")
     s.add_argument("--execute", action="store_true")
+    s = sub.add_parser("dip-claims")
+    s.add_argument("--execute", action="store_true")
     args = p.parse_args()
 
     cfg = config.load(require_chain=args.cmd not in ("keys-json", "account-keys-json", "pool-keys-json", "sync-keys"))
@@ -510,6 +584,7 @@ def main() -> None:
         "settle-withdraw": cmd_settle_withdraw,
         "settle-finalize": cmd_settle_finalize,
         "settle-auto": cmd_settle_auto,
+        "dip-claims": cmd_dip_claims,
     }[args.cmd](cfg, db, args)
 
 
