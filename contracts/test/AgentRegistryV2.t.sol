@@ -575,17 +575,18 @@ contract AgentRegistryV2Test is Test {
         uint256 id = _deploy(alice); // id 1 -> the site's face 1
         _live(id);
         string memory s = reg.svg(id);
-        assertTrue(_has(s, unicode" /#\\ "), "top");
-        assertTrue(_has(s, unicode"[^ ^]"), "eyes");
-        assertTrue(_has(s, unicode"[- -]"), "blink frame");
-        assertTrue(_has(s, unicode" /_\\ "), "mouth");
-        assertTrue(_has(s, "<animate"), "blinks");
-        assertTrue(_has(s, unicode">● LIVE<"), "status");
-        assertTrue(_has(s, ">ORACLE-01<"), "name");
-        assertTrue(_has(s, ">AGENT #1<"), "number");
-        assertTrue(_has(s, unicode">BALANCED · 5x MAX<"), "risk chip");
-        assertTrue(_has(s, ">TRADEABLE<"), "tradeable chip");
-        assertTrue(_has(s, "echolabs.app/agent/1"), "link");
+        assertTrue(_has(s, unicode"\u00a0/#\\\u00a0"), "top");
+        assertTrue(_has(s, unicode"[^\u00a0^]"), "eyes");
+        assertTrue(_has(s, unicode"[-\u00a0-]"), "blink frame");
+        assertTrue(_has(s, unicode"\u00a0/_\\\u00a0"), "mouth");
+        assertTrue(_has(s, "<animate "), "blinks");
+        assertTrue(_has(s, "<animateTransform"), "floats");
+        assertFalse(_has(s, "<circle"), "plain background, no rings");
+        assertTrue(_has(s, 'fill="#8ff0d4"'), "live is mint");
+        // just the agent: no words on the image
+        assertFalse(_has(s, "ORACLE-01"), "no name");
+        assertFalse(_has(s, "AGENT #"), "no number");
+        assertFalse(_has(s, "LIVE"), "no status text");
         // the image in the metadata is exactly this SVG
         assertTrue(_has(reg.json(id), string.concat("data:image/svg+xml;base64,", vm.toBase64(bytes(s)))));
     }
@@ -596,42 +597,32 @@ contract AgentRegistryV2Test is Test {
         _deploy(alice);
         uint256 id = _deploy(alice); // id 3 -> face 3, drawn with < and >
         string memory s = reg.svg(id);
-        assertTrue(_has(s, unicode" &lt;|&gt; "), "top escaped");
-        assertTrue(_has(s, unicode"&lt;* *&gt;"), "eyes escaped");
+        assertTrue(_has(s, unicode"\u00a0&lt;|&gt;\u00a0"), "top escaped");
+        assertTrue(_has(s, unicode"&lt;*\u00a0*&gt;"), "eyes escaped");
         assertFalse(_has(s, "<|>"), "no raw angle brackets");
-        assertTrue(_has(s, ">SETTING UP<"), "pending");
+        assertTrue(_has(s, 'fill="#a3a79f"'), "setting up is grey");
 
         _live(id);
-        vm.prank(keeper);
-        reg.setTransferLock(id, true);
-        assertTrue(_has(reg.svg(id), ">LOCKED<"), "locked");
-
+        assertTrue(_has(reg.svg(id), 'fill="#8ff0d4"'), "live is mint");
         vm.prank(keeper);
         reg.setStatus(id, AgentRegistryV2.Status.Stopped);
-        assertTrue(_has(reg.svg(id), unicode">■ STOPPED<"), "stopped");
-
+        assertTrue(_has(reg.svg(id), 'fill="#e8a3a0"'), "stopped is rose");
         vm.prank(alice);
         reg.retire(id);
-        s = reg.svg(id);
-        assertTrue(_has(s, ">RETIRED<"), "retired");
-        assertTrue(_has(s, ">NOT TRADEABLE<"), "retired can't trade");
+        assertTrue(_has(reg.svg(id), 'fill="#5d625c"'), "retired is dim");
     }
 
-    function test_art_faces_cycle_like_the_site_and_long_names_shrink() public {
+    function test_art_faces_cycle_like_the_site() public {
         _seal();
         vm.startPrank(alice);
-        for (uint256 i; i < 8; ++i) {
+        for (uint256 i; i < 9; ++i) {
             reg.deploy{value: FEE}("X", _leaders1(), AgentRegistryV2.Risk.Degen);
         }
-        uint256 id = reg.deploy{value: FEE}("abcdefghijklmnopqrstuvwxyz012345", _leaders1(), AgentRegistryV2.Risk.Conservative);
         vm.stopPrank();
         // agent 9 has the same face as agent 1 (id % 8), like Echo.avatar on the site
-        assertTrue(_has(reg.svg(id), unicode"[^ ^]"));
-        assertTrue(_has(reg.svg(7), unicode"(e e)"));
-        assertTrue(_has(reg.svg(8), unicode"(o o)"));
-        assertTrue(_has(reg.svg(id), 'font-size="32"'), "32 characters fit");
-        assertTrue(_has(reg.svg(id), unicode">CONSERVATIVE · 2x MAX<"));
-        assertTrue(_has(reg.svg(1), unicode">DEGEN · 10x MAX<"));
+        assertTrue(_has(reg.svg(9), unicode"[^\u00a0^]"));
+        assertTrue(_has(reg.svg(7), unicode"(e\u00a0e)"));
+        assertTrue(_has(reg.svg(8), unicode"(o\u00a0o)"));
     }
 
     function test_only_the_owner_sets_the_art_and_every_token_refreshes() public {
