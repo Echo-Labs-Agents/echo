@@ -50,6 +50,8 @@ REGISTRY_ABI = [
     _fn("activeWindow", outputs=[{"name": "", "type": "uint64"}], mut="view"),
     _fn("getAgent", [{"name": "id", "type": "uint256"}], [{"name": "", **AGENT_TUPLE}], "view"),
     _fn("capsOf", [{"name": "id", "type": "uint256"}], [{"name": "", **CAPS_TUPLE}], "view"),
+    _fn("caps", [{"name": "", "type": "uint8"}], [{"name": "maxLeverage", "type": "uint8"},
+        {"name": "maxPositionBps", "type": "uint16"}, {"name": "dailyStopBps", "type": "uint16"}], "view"),
     _fn("isActive", [{"name": "id", "type": "uint256"}], [{"name": "", "type": "bool"}], "view"),
     _fn("activate", [{"name": "id", "type": "uint256"}, {"name": "vault", "type": "address"}]),
     _fn("setStatus", [{"name": "id", "type": "uint256"}, {"name": "status", "type": "uint8"}]),
@@ -148,6 +150,11 @@ class Chain:
 
     def set_transfer_lock(self, agent_id: int, locked: bool) -> str | None:
         return self._send(self.registry.functions.setTransferLock(agent_id, locked))
+
+    def tier_caps(self, risk: int) -> Caps:
+        """The registry's caps for a risk tier (0 Conservative, 1 Balanced, 2 Degen)."""
+        c = self.registry.functions.caps(int(risk)).call()
+        return Caps(max_leverage=c[0], max_position_bps=c[1], daily_stop_bps=c[2])
 
     def agents(self) -> list[Agent]:
         n = self.registry.functions.agentCount().call()

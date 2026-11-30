@@ -145,12 +145,16 @@
     if (!state.picked.includes(v.toLowerCase())) toggleLeader(v);
   });
 
+  // Pool agents all trade at Balanced caps (the keeper applies it), so the tier is only a choice for own funds.
+  const POOL_RISK = 1;
   function renderRisks() {
+    const pool = state.mode === "pool";
+    if (pool) state.risk = POOL_RISK;
     $("riskCards").innerHTML = RISKS.map(
-      (r) => `<button type="button" class="card" aria-pressed="${state.risk === r.id}" data-r="${r.id}" style="flex:1 1 200px">
-        <span class="t"><span style="letter-spacing:.06em;text-transform:uppercase">${r.label}</span></span><span class="m">${r.caps}</span></button>`
-    ).join("");
-    $("riskCards").querySelectorAll(".card").forEach((b) =>
+      (r) => `<button type="button" class="card" aria-pressed="${state.risk === r.id}" data-r="${r.id}" style="flex:1 1 200px"${pool && r.id !== POOL_RISK ? " disabled" : ""}>
+        <span class="t"><span style="letter-spacing:.06em;text-transform:uppercase">${r.label}</span>${r.id === POOL_RISK ? '<span class="m">default</span>' : ""}</span><span class="m">${r.caps}</span></button>`
+    ).join("") + (pool ? `<p class="msg" style="flex:1 1 100%;margin:0">Pool agents all trade at Balanced. Choose a tier when the agent trades your own funds.</p>` : "");
+    $("riskCards").querySelectorAll(".card:not([disabled])").forEach((b) =>
       b.addEventListener("click", () => {
         state.risk = Number(b.dataset.r);
         renderRisks();
@@ -166,7 +170,7 @@
         ${m.lines.map((l) => `<span class="m">${l}</span>`).join("")}</button>`
     ).join("");
     $("fundCards").querySelectorAll(".card").forEach((b) =>
-      b.addEventListener("click", () => { state.mode = b.dataset.m; renderModes(); updateButton(); })
+      b.addEventListener("click", () => { state.mode = b.dataset.m; renderModes(); renderRisks(); updateButton(); })
     );
   }
 

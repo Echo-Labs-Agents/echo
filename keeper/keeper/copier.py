@@ -44,6 +44,11 @@ class Copier:
         self.slippage = slippage
         self.dry_run = dry_run
         self.agents: dict[int, Agent] = {}
+        # pool agents trade at one tier's caps (config POOL_RISK) whatever tier they were deployed with: the
+        # pool's money, the platform's call. Own-funds agents keep the tier their deployer chose.
+        self.modes = None
+        self.pool_risk: int | None = None
+        self._tier_caps: dict[int, object] = {}
         self.by_leader: dict[str, set[int]] = defaultdict(set)
         self.by_vault: dict[str, int] = {}
         self.subs: dict[str, int] = {}
@@ -67,6 +72,19 @@ class Copier:
 
     # ------------------------------------------------------------ agents + subscriptions
 
+    def _apply_pool_tier(self, agents: dict) -> None:
+        if self.pool_risk is None or self.modes is None:
+            return
+        try:
+            caps = self._tier_caps.get(self.pool_risk) or self.chain.tier_caps(self.pool_risk)
+            self._tier_caps[self.pool_risk] = caps
+        except Exception as e:  # noqa: BLE001
+            log.warning("pool tier caps unavailable, keeping each agent's own: %s", e)
+            return
+        for a in agents.values():
+            if self.modes.get(a.id) == "pool":
+                a.risk, a.caps = self.pool_risk, caps
+
     def sync_agents(self) -> None:
         started = time.time()
         agents = {a.id: a for a in self.chain.agents()}
@@ -77,6 +95,7 @@ class Copier:
         for i, a in agents.items():
             if i in prev and fresh.get(i, 0) > started:
                 a.deployer = prev[i].deployer
+        self._apply_pool_tier(agents)
         self.agents = agents
         # an agent changed hands (its NFT moved): the new holder starts with clean payment settings
         for i, a in agents.items():
@@ -339,6 +358,31 @@ class Copier:
                     if not order_ok(resp):
                         log.warning("close %s %s failed: %s", a.id, coin, resp)
                 self._event(a, "exit", coin=coin, reason=why)
+
+    def close_positions(self, a: Agent, coins: set[str] | None = None, why: str = "closed by deployer") -> list[dict]:
+        """Close some (or all, coins=None) of an agent's positions now. Each closed coin is benched like a stop
+        loss / take profit: the agent stays out of it until its leaders go flat or flip, so a leader adding to
+        the same old position doesn't put it straight back in. A close that fails stays benched, so the next
+        reconcile closes it."""
+        if not self.hl.has_key(a.vault):
+            raise ValueError("this agent can't trade right now (no trading key)")
+        book = self.hl.book(a.vault)
+        out = []
+        for coin, size in book.positions.items():
+            if coins is not None and coin not in coins:
+                continue
+            self.controls.bench_coin(a.id, coin, 1 if size > 0 else -1)
+            ok = True
+            if not self.dry_run:
+                resp = self.hl.close(a.vault, coin, self.slippage)
+                ok = order_ok(resp)
+                if not ok:
+                    log.warning("agent %s: close %s failed: %s", a.id, coin, resp)
+            log.info("agent %s: %s %s", a.id, why, coin)
+            out.append({"coin": coin, "side": "LONG" if size > 0 else "SHORT", "ok": ok})
+            if ok:
+                self._event(a, "exit", coin=coin, reason=why)
+        return out
 
     def flatten(self, a: Agent, book: Book, why: str) -> None:
         log.info("agent %s: closing all positions (%s)", a.id, why)

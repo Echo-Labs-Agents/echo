@@ -5,11 +5,14 @@
   const RAMP = ".,-~:=+*#%@";
   const POS = [[6, 0.6], [10, 2.4], [14, 4.0], [8, 5.2], [12, 1.4], [16, 3.1], [4, 3.6]];
 
-  function build(t, agents, fresh) {
+  // pitch: how far the camera looks down on the disc (radians). The hero map used 0.65; the dark room
+  // lowers it as the map settles onto the floor so it matches the room's low camera.
+  function build(t, agents, fresh, pitch, pillar) {
+    const tilt = pitch == null ? 0.65 : pitch, PH = pillar == null ? 7.5 : pillar;
     const grid = () => Array.from({ length: H }, () => Array(W).fill(" "));
     const base = grid(), top = grid();
     const zb = Array.from({ length: H }, () => Array(W).fill(1e9));
-    const rot = t * 0.018, cp = Math.cos(0.65), sp = Math.sin(0.65), F = 60, A = 1.7, ph = t * 0.2;
+    const rot = t * 0.018, cp = Math.cos(tilt), sp = Math.sin(tilt), F = 60, A = 1.7, ph = t * 0.2;
     const ht = (r) => A * Math.sin(r * 0.9 - ph) * Math.exp(-r / 20);
     const proj = (x, y, z) => {
       const d = z * cp - y * sp, k = F / (F + d);
@@ -38,8 +41,8 @@
         plot(R * Math.cos(th), h, z, Math.round((h / A + 1) * 3) + (z < 0 ? 4 : 1));
       }
     }
-    const lt = proj(0, 7.5, 0);
-    for (let y = 0; y < 7.5; y += 0.5) { const [c, r] = proj(0, y, 0); put(c, r, "|"); }
+    const lt = proj(0, PH, 0);
+    for (let y = 0; y < PH; y += 0.5) { const [c, r] = proj(0, y, 0); put(c, r, "|"); }
     put(lt[0], lt[1], t % 8 < 4 ? "@" : "O");
     put(lt[0] - 3, lt[1] - 2, "LEADER");
     agents.slice(0, POS.length).forEach((a, i) => {
@@ -49,7 +52,7 @@
       const [c, r] = proj(x, y, z);
       if (fresh(a)) {
         for (let s = 1; s < 24; s++) {
-          const f = s / 24, [lc, lr] = proj(x * f, 7.5 + (y - 7.5) * f, z * f);
+          const f = s / 24, [lc, lr] = proj(x * f, PH + (y - PH) * f, z * f);
           if (lr >= 0 && lr < H && lc >= 0 && lc < W && top[lr][lc] === " ") put(lc, lr, ".");
         }
       }
@@ -60,6 +63,7 @@
   }
 
   window.EchoMap = {
+    build,
     mount(baseEl, topEl, getAgents) {
       document.addEventListener("echo:tick", () => {
         const agents = getAgents();

@@ -68,6 +68,7 @@ class Config:
     buyback_keep_hype: float = 0.02
     buyback_buys_per_day: int = 8
     copy_fresh_only: bool = True  # agents enter only with a leader's fresh trade, never join old positions
+    pool_risk: int | None = 1  # pool agents trade at this tier's caps whatever they deployed with (None = their own)
     pool_burn_bps: int = 3000  # share of each daily pool payout bought and burned (0 = off)
 
     # Funding (automatic swap + send). The funding wallet only ever holds ~one day's pool.
@@ -98,6 +99,17 @@ class Config:
     dry_run: bool = True
 
 
+def _risk(v: str) -> int | None:
+    """POOL_RISK: 0 Conservative, 1 Balanced, 2 Degen; empty or 'off' keeps each agent's own tier."""
+    v = (v or "").strip().lower()
+    if v in ("", "off", "none"):
+        return None
+    r = int(v)
+    if r not in (0, 1, 2):
+        raise ValueError("POOL_RISK must be 0, 1, 2 or off")
+    return r
+
+
 def load(require_chain: bool = True) -> Config:
     get = _req if require_chain else (lambda n: _opt(n, ""))
     return Config(
@@ -121,6 +133,7 @@ def load(require_chain: bool = True) -> Config:
         base_payments=_bool("BASE_PAYMENTS", "true"),
         base_rpc_url=_opt("BASE_RPC_URL", "https://mainnet.base.org"),
         base_topup_usd=float(_opt("BASE_TOPUP_USD", "3")),
+        pool_risk=_risk(_opt("POOL_RISK", "1")),
         pool_payments=_bool("POOL_PAYMENTS", "false"),
         pool_pay_daily_usd=float(_opt("POOL_PAY_DAILY_USD", "0.25")),
         pool_pay_per_usd=float(_opt("POOL_PAY_PER_USD", "0.05")),

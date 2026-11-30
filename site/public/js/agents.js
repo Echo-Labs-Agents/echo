@@ -757,6 +757,7 @@
     const mode = c.coinMode || "all";
     const radio = (m, label) => `<label class="actl-radio"><input type="radio" name="coinMode-${a.id}" value="${m}"${mode === m ? " checked" : ""}> ${label}</label>`;
     el.innerHTML = `<form class="afund-panel actl" data-id="${a.id}" onsubmit="return false">
+      ${posFields(a)}
       <div class="actl-grid">
         <label>Stop loss <i>per position, % price move</i><span class="actl-in"><input name="slPct" type="number" min="0.5" max="90" step="0.5" placeholder="off" value="${v(c.slPct)}">%</span></label>
         <label>Take profit <i>per position, % price move</i><span class="actl-in"><input name="tpPct" type="number" min="0.5" max="1000" step="0.5" placeholder="off" value="${v(c.tpPct)}">%</span></label>
@@ -782,10 +783,56 @@
         <li>After a stop loss or take profit, it sits that coin out until its leader closes or flips it.</li>
         <li>A leader whose copied trades lose agents money is benched for 7 days. With stand-ins off, that slot sits flat instead.</li>
         <li>Dip buys: the share you pick of each pool payout goes to the agent's spot balance, outside its trading money and profit split. On a fresh dip it buys about a third of it (at most once a day per coin, and only again after the price bounces back), then sells each buy at your target or holds it. Spot prices move: this can lose money too.</li>
+        <li>Close buttons close one position (or all of them) at market without pausing the agent; it stays out of each closed coin until its leader closes or flips it.</li>
         <li>Pausing (by you or by the agent stop/target) closes its positions. A paused agent doesn't trade, so it stops qualifying for the daily pool.</li>
       </ul>
       <div class="afund-msg" data-k="fmsg" role="status"></div>
     </form>`;
+  }
+
+  // open positions, each with its own close button (holder-signed; the keeper closes at market and keeps
+  // the agent out of that coin until its leader closes or flips it)
+  function posFields(a) {
+    const ps = a.positions || [];
+    if (!ps.length) return `<fieldset class="actl-coins actl-pos"><legend>Open positions</legend><p class="apos-note">No open positions right now.</p></fieldset>`;
+    const row = (p) => `<div class="apos-row">
+        <b class="${p.szi > 0 ? "accent" : "rose"}">${p.szi > 0 ? "LONG" : "SHORT"} ${esc(p.coin)}</b>
+        <span class="muted">${money(p.value)}${p.lev ? " · " + p.lev + "x" : ""}</span>
+        <span class="${p.upnl >= 0 ? "accent" : "rose"}">${p.upnl >= 0 ? "+" : "−"}$${Math.abs(p.upnl).toFixed(2)}</span>
+        <button type="button" class="btn ghost apos-close" data-act="pos-close" data-coin="${esc(p.coin)}" data-id="${a.id}" aria-label="Close ${p.szi > 0 ? "long" : "short"} ${esc(p.coin)}">Close</button>
+      </div>`;
+    return `<fieldset class="actl-coins actl-pos"><legend>Open positions · ${ps.length}</legend>
+      <div class="apos-list">${ps.map(row).join("")}</div>
+      ${ps.length > 1 ? `<button type="button" class="btn ghost apos-all" data-act="pos-close-all" data-id="${a.id}">Close all ${ps.length} positions</button>` : ""}
+      <p class="apos-note">Closes at market right away (sign in your wallet). The agent then stays out of that coin until its leader closes or flips it.</p>
+    </fieldset>`;
+  }
+
+  async function closePositions(a, btn, coins) {
+    const say = (t, c) => { const msg = document.querySelector(`#acard-${a.id} [data-k="fmsg"]`); if (msg) { msg.className = "afund-msg " + (c || ""); msg.textContent = t; } };
+    const payload = JSON.stringify(coins ? { coins } : { all: true });
+    const time = Date.now();
+    btn.disabled = true;
+    try {
+      say("Sign in your wallet…", "muted");
+      const signature = await EchoWallet.signText(`Echo Labs: close positions for agent #${a.id}\n\n${payload}\n\nTime: ${time}`);
+      say("Closing at market…", "muted");
+      const r = await fetch((Echo.cfg.keeperUrl || "").replace(/\/$/, "") + "/agents/close", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agentId: a.id, payload, time, signature }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.closed) throw new Error(j.error || "The keeper rejected the request");
+      const done = j.closed.filter((x) => x.ok).map((x) => x.coin), stuck = j.closed.filter((x) => !x.ok).map((x) => x.coin);
+      await new Promise((res) => setTimeout(res, 1200));   // let Hyperliquid settle before re-reading the book
+      await loadBook(a);
+      renderFund(a);
+      say([done.length ? `Closed ${done.join(", ")}.` : "", stuck.length ? `Couldn't close ${stuck.join(", ")} yet: the keeper keeps trying.` : ""].filter(Boolean).join(" "),
+        stuck.length ? "warn" : "accent");
+    } catch (e) {
+      say((e && e.message) || "Couldn't close.", "rose");
+      btn.disabled = false;
+    }
   }
 
   function dipFields(a) {
@@ -965,6 +1012,10 @@
       sendFund(a, b);
     } else if (act === "dip-sell") {
       dipSell(a, b);
+    } else if (act === "pos-close") {
+      closePositions(a, b, [b.dataset.coin]);
+    } else if (act === "pos-close-all") {
+      closePositions(a, b, null);
     } else if (act === "save") {
       saveControls(a, b, {});
     } else if (act === "pause") {

@@ -123,6 +123,7 @@ td.empty { color: var(--muted); text-align: center; padding: 28px; }
 .card .t { display: flex; justify-content: space-between; font-weight: 600; }
 .card .big { font-family: var(--serif); font-size: 28px; line-height: 1; color: var(--accent); }
 .card .m { font-size: 11px; color: var(--muted); }
+.card[disabled] { opacity: .4; cursor: not-allowed; }
 .field { display: flex; flex-direction: column; gap: 8px; font-size: 11px; letter-spacing: .12em; color: var(--muted); }
 .field input { min-height: 44px; padding: 0 14px; background: var(--panel); border: 1px solid var(--line2); color: var(--text); font-family: inherit; font-size: 13px; letter-spacing: normal; }
 .field input:focus { outline: 1px solid var(--accent); }
@@ -630,3 +631,13 @@ body.has-bgfx { background: transparent; }  /* html keeps the page colour; the c
 .actl-dip { flex-direction: column; align-items: stretch; }
 .actl-dip .actl-grid { margin-top: 4px; }
 .dipbag { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
+/* controls: open positions with close buttons */
+.actl-pos { display: flex; flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 8px; }
+.apos-list { display: flex; flex-direction: column; gap: 6px; }
+.apos-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 8px 10px; border: 1px solid var(--line2); background: var(--bg); font-size: 12.5px; }
+.apos-row b { font-weight: 600; letter-spacing: .04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.apos-row .btn.apos-close { min-height: 34px; padding: 0 16px; font-size: 12px; border-color: var(--rose); color: var(--rose); }
+.apos-row .btn.apos-close:hover { background: rgba(232, 163, 160, .1); }
+.btn.apos-all { align-self: flex-start; min-height: 38px; font-size: 12px; border-color: var(--rose); color: var(--rose); }
+.apos-note { margin: 0; font-size: 11.5px; color: var(--muted); }
+@media (max-width: 520px) { .apos-row { grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; } .apos-row .muted { display: none; } }

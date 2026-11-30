@@ -226,6 +226,7 @@
           <tr><td>Max leverage</td><td>Any whole number up to the profile's limit.</td></tr>
           <tr><td>Position size</td><td>10–100% of the size it would normally copy.</td></tr>
           <tr><td>Coins</td><td>Copy all coins, only the ones you list, or skip the ones you list.</td></tr>
+          <tr><td>Close positions</td><td>Every open position is listed with its own <b>Close</b> button, plus <b>Close all</b>. It closes at market right away without pausing the agent, which then stays out of that coin until its leader closes or flips it.</td></tr>
           <tr><td>Pause / resume</td><td>Pausing closes positions and stops copying until you resume.</td></tr>
         </tbody>
       </table>
@@ -305,6 +306,7 @@
         </tbody>
       </table>
       <p>A position's size is capped at <i>equity × max-per-position × max leverage</i>. For example, a Balanced agent with $1,000 can hold at most $500 in any one coin, and at most $5,000 across all coins. A coin's own Hyperliquid leverage limit also applies if it's lower.</p>
+      <p><b>Pool agents all trade at Balanced.</b> Agents funded by the daily pool use the Balanced caps whatever profile they were deployed with: it's the pool's money, and a 30-day replay of our leaders' trades put Balanced at the best balance of return and drawdown. Agents on your own funds trade at the profile you choose. Controls can still make any agent safer.</p>
     </section>
 
     <section id="copying">

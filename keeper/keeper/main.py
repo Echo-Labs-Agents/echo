@@ -8,7 +8,7 @@ import threading
 from . import config
 from .chain import Chain
 from .bridge import EnsoBridge
-from .controls import Controls, message as controls_message, validate as validate_controls
+from .controls import Controls, close_message, message as controls_message, validate as validate_controls, validate_close
 from .copier import Copier
 from .keystore import KeyStore
 from .modes import Modes, mode_message, withdraw_message
@@ -48,6 +48,7 @@ def main() -> None:
     controls = Controls(db)
     modes = Modes(db)
     copier = Copier(hl, chain, db, feed, cfg.slippage, cfg.dry_run, controls)
+    copier.pool_risk, copier.modes = cfg.pool_risk, modes
     copier.fresh_only = cfg.copy_fresh_only
     try:
         chain.check_wiring()  # pool + splitter must belong to this registry
@@ -357,6 +358,23 @@ def main() -> None:
         out = dips.sell_now(a, req["assets"], req["claim"], a.deployer)
         return {"ok": True, **out, "dip": dips.view(a.id)}
 
+    def close_positions(body: dict):
+        """Holder-signed: close one, several or all of the agent's open positions now."""
+        import hashlib as _h
+        import json as _json
+        import time as _t
+        payload = str(body["payload"])
+        a, _t_ms = _signed(body, lambda i, t: close_message(i, payload, t))
+        req = validate_close(_json.loads(payload))
+        sig = _h.sha256(str(body["signature"]).encode()).hexdigest()
+        if db.q("SELECT 1 FROM close_requests WHERE sig=?", (sig,)):
+            raise ValueError("already done: sign a new request")
+        db.x("INSERT INTO close_requests(sig, at) VALUES (?,?)", (sig, int(_t.time())))
+        done = copier.close_positions(a, None if req["all"] else set(req["coins"]))
+        if not done:
+            raise ValueError("no open positions to close")
+        return {"ok": all(d["ok"] for d in done), "closed": done}
+
     def dip_claims_admin(body: dict):
         """The Mac's settle-auto: list pending claims (with each agent's account), or report one paid/failed."""
         if body.get("id") is not None:
@@ -475,7 +493,8 @@ def main() -> None:
        public_post_routes={"/agents/settings": save_controls, "/agents/mode": save_mode,
                            "/agents/withdraw": withdraw, "/agents/payments": save_payments,
                            "/agents/payments/session": payment_session, "/agents/pay": pay,
-                           "/agents/probe": probe, "/agents/dip-sell": dip_sell},
+                           "/agents/probe": probe, "/agents/dip-sell": dip_sell,
+                           "/agents/close": close_positions},
        x402=x402)
 
 

@@ -208,13 +208,150 @@
     cell.style.setProperty("--my", (e.clientY - r.top) + "px");
   }, { passive: true });
 
-  // ---------------------------------------------------------------- the glitch door: letters scramble in bursts and on hover
+  // ---------------------------------------------------------------- the glitch door: an ASCII box that runs itself
+  // Edges march, a pixel snake runs the frame, and in bursts the label dissolves through an ASCII ramp
+  // and reforms. Hover makes it restless. Redrawn at ~11fps so it moves in whole characters, not smoothly.
   document.querySelectorAll(".glitch").forEach((g) => {
-    const span = g.querySelector("span"), text = g.dataset.text;
-    if (!span || reduce) return;
-    const burst = (ms) => scramble(span, text, ms);
-    g.addEventListener("pointerenter", () => burst(520));
-    g.addEventListener("focus", () => burst(520));
-    setInterval(() => { if (!document.hidden && Math.random() < 0.6) burst(380); }, 4000);
+    const pre = g.querySelector(".gx");
+    if (!pre) return;
+    const LABEL = "ENTER THE ECHO LABS";
+    const RAMP = "@#%*+=-:.";
+    const NOISE = "#%*+=:/\\<>[]{}";
+    const PAD = 3, ARW = 4;
+    const W = PAD + LABEL.length + 2 + ARW + 2;          // inner width
+    const COLS = W + 2;
+    // perimeter, clockwise from the top-left corner
+    const per = [];
+    for (let c = 0; c < COLS; c++) per.push([0, c]);
+    per.push([1, COLS - 1]);
+    for (let c = COLS - 1; c >= 0; c--) per.push([2, c]);
+    per.push([1, 0]);
+    const P = per.length;
+    let f = 0, hover = false, burst = null, dead = new Set();
+    const esc = (ch) => (ch === "<" ? "&lt;" : ch === ">" ? "&gt;" : ch === "&" ? "&amp;" : ch);
+
+    function render() {
+      f++;
+      const now = performance.now();
+      const grid = [[], [], []], cls = [[], [], []];
+      const set = (r, c, ch, k) => { grid[r][c] = ch; cls[r][c] = k || ""; };
+      // frame
+      for (let c = 0; c < COLS; c++) { const corner = c === 0 || c === COLS - 1; set(0, c, corner ? "+" : "-", "e"); set(2, c, corner ? "+" : "-", "e"); }
+      set(1, 0, "|", "e"); set(1, COLS - 1, "|", "e");
+      // marching dashes
+      const speed = hover ? 2 : 1;
+      per.forEach(([r, c], i) => { if (((i - f * speed) % 5 + 5) % 5 === 0 && grid[r][c] === "-") set(r, c, "=", "e"); });
+      // the snake: a bright pixel with a tail
+      const head = (f * speed) % P;
+      for (let k = 0; k < 5; k++) {
+        const [r, c] = per[(head - k + P) % P];
+        set(r, c, k === 0 ? "#" : k < 2 ? "*" : k < 4 ? "+" : ".", k === 0 ? "h" : "t");
+      }
+      if (hover) {
+        const [r, c] = per[(head + Math.floor(P / 2)) % P];      // a second snake on hover
+        set(r, c, "#", "h");
+      }
+      // inner row
+      for (let c = 1; c <= W; c++) set(1, c, " ");
+      const x0 = 1 + PAD;
+      let wave = -99;
+      if (burst) {
+        const x = (now - burst.t0) / burst.dur;
+        if (x >= 1) burst = null; else wave = x * (LABEL.length + RAMP.length + 2);
+      }
+      for (let j = 0; j < LABEL.length; j++) {
+        let ch = LABEL[j], k = "";
+        const d = wave - j;
+        if (ch !== " " && d > 0 && d < RAMP.length) {
+          // the wave front eats the letter (@ first), then it reforms through lighter marks
+          const i = Math.floor(d);
+          ch = RAMP[i]; k = i < 3 ? "r" : "w";
+        } else if (ch !== " " && Math.random() < (hover ? 0.06 : 0.012)) {
+          ch = NOISE[(Math.random() * NOISE.length) | 0]; k = "r";
+        }
+        set(1, x0 + j, ch, k);
+      }
+      // arrow walking right: >   ->  -->  --->
+      const step = Math.floor(f / (hover ? 1 : 3)) % ARW;
+      const ax = x0 + LABEL.length + 2;
+      for (let i = 0; i < ARW; i++) set(1, ax + i, i < step ? "-" : i === step ? ">" : " ", i === step ? "h" : "t");
+      // a few dead pixels flicker inside the box
+      if (Math.random() < (hover ? 0.5 : 0.15)) dead.add((1 + Math.floor(Math.random() * W)));
+      dead.forEach((c) => { if (grid[1][c] === " ") set(1, c, Math.random() < 0.5 ? "." : ":", "d"); if (Math.random() < 0.4) dead.delete(c); });
+
+      pre.innerHTML = grid.map((row, r) => row.map((ch, c) => cls[r][c] ? `<span class="${cls[r][c]}">${esc(ch)}</span>` : esc(ch)).join("")).join("\n");
+    }
+
+    if (reduce) { f = 0; render(); return; }
+    let timer = 0, onScreen = false;
+    const tick = () => { render(); if (hover && !burst) burst = { t0: performance.now(), dur: 650 }; };
+    const run = () => { clearInterval(timer); if (onScreen && !document.hidden) timer = setInterval(tick, 90); };
+    new IntersectionObserver((es) => { onScreen = es[0].isIntersecting; run(); }).observe(g);
+    document.addEventListener("visibilitychange", run);
+    setInterval(() => { if (onScreen && !burst && Math.random() < 0.75) burst = { t0: performance.now(), dur: 900 }; }, 2600);
+    g.addEventListener("pointerenter", () => { hover = true; burst = { t0: performance.now(), dur: 550 }; });
+    g.addEventListener("pointerleave", () => (hover = false));
+    g.addEventListener("focus", () => { burst = { t0: performance.now(), dur: 550 }; });
+    render();
   });
+
+  // ---------------------------------------------------------------- locked blocks: real text hidden under shifting ASCII
+  // Every letter shows as a noise glyph that keeps shifting; a decode window sweeps through now and then
+  // and shows a few real letters before they sink back. Hover widens the window. Spaces stay, so word shapes show.
+  const DITHER = ".:-=+*#%@/\\";
+  const noise = () => DITHER[(Math.random() * DITHER.length) | 0];
+  const locks = [...document.querySelectorAll(".lock")].map((el) => {
+    const mk = (txt) => [...txt].map((ch) => ({ ch, g: ch === " " ? " " : noise() }));
+    return { el, title: mk(el.dataset.title || ""), desc: mk(el.dataset.desc || ""), tEl: el.querySelector(".lk-title"), dEl: el.querySelector(".lk-desc"),
+      num: el.querySelector(".lk-top b"), icon: el.querySelector(".lk-icon"), sweep: null, hover: false, f: 0 };
+  });
+  const escH = (c) => (c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === "&" ? "&amp;" : c);
+  function paint(L, cells, el, now, offset, total) {
+    let html = "";
+    cells.forEach((c, i) => {
+      if (c.ch === " ") { html += " "; return; }
+      if (!reduce && Math.random() < (L.hover ? 0.2 : 0.07)) c.g = noise();
+      let cls = "", out = c.g;
+      if (L.sweep) {
+        const pos = ((now - L.sweep.t0) / L.sweep.dur) * (total + 16) - 8;
+        const d = Math.abs(offset + i - pos), win = L.hover ? 7 : 3;
+        if (d < win * 0.5) { out = c.ch; cls = "v"; }
+        else if (d < win) { out = Math.random() < 0.5 ? c.ch : c.g; cls = "v2"; }
+      }
+      html += cls ? `<span class="${cls}">${escH(out)}</span>` : escH(out);
+    });
+    el.innerHTML = html;
+  }
+  function lockFrame() {
+    const now = performance.now();
+    locks.forEach((L) => {
+      L.f++;
+      if (L.sweep && now - L.sweep.t0 > L.sweep.dur) L.sweep = null;
+      const total = L.title.length + L.desc.length;
+      paint(L, L.title, L.tEl, now, 0, total);
+      paint(L, L.desc, L.dEl, now, L.title.length, total);
+      // the number and the lock icon flicker too
+      if (L.num && !reduce) L.num.textContent = Math.random() < 0.08 ? "0" + noise() : L.num.dataset.n;
+      if (L.icon && !reduce) L.icon.textContent = " .-.\n | |\n[" + (Math.random() < 0.15 ? noise() + noise() + noise() : "###") + "]";
+    });
+  }
+  if (locks.length) {
+    lockFrame();
+    if (!reduce) {
+      let lockTimer = 0, lockVis = false;
+      const runLocks = () => { clearInterval(lockTimer); if (lockVis && !document.hidden) lockTimer = setInterval(lockFrame, 110); };
+      new IntersectionObserver((es) => { lockVis = es.some((e) => e.isIntersecting); runLocks(); }).observe(document.querySelector(".lockgrid"));
+      document.addEventListener("visibilitychange", runLocks);
+      let k = 0;
+      setInterval(() => {
+        if (!lockVis) return;
+        const L = locks[k++ % locks.length];
+        if (!L.sweep) L.sweep = { t0: performance.now(), dur: 2600 };
+      }, 1700);
+      locks.forEach((L) => {
+        L.el.addEventListener("pointerenter", () => { L.hover = true; L.sweep = { t0: performance.now(), dur: 2000 }; });
+        L.el.addEventListener("pointerleave", () => (L.hover = false));
+      });
+    }
+  }
 })();

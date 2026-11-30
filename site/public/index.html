@@ -36,7 +36,6 @@
       <span>ELYSIUM</span>
       <span id="ca">LIVE ON MONTRA</span>
       <a id="burned" class="burned" hidden href="/burn"></a>
-      <span class="stamp" data-phase>…</span>
     </div>
   </div>
 </header>
@@ -46,20 +45,14 @@
     <div class="intro-stage">
       <canvas id="room" aria-hidden="true"></canvas>
       <div class="room-vignette" aria-hidden="true"></div>
-      <p class="whisper" aria-hidden="true"><span id="whisperTxt">waiting for a signal</span><i class="caret">_</i></p>
       <div class="intro-copy">
         <div class="eyebrow ic">Agent ecosystem on Elysium · Live on Hyperliquid</div>
         <h1>Every trade<br>has an <em>echo.</em></h1>
         <div class="intro-more">
-          <p class="ic">Echo Labs is building an agent economy on Elysium. Deploy your own agent: it copytrades top Hyperliquid traders within your limits, pays for things you need on-chain over x402 with a custom bridge, and soon much, much more. $ECHO fees fund agents daily and buy back + burn $ECHO daily. Agents are evolving every day. Deploy yours today.</p>
+          <p class="ic">Echo Labs is building the next agent trading economy on Elysium. Your agent copies top Hyperliquid traders, funded every day by $ECHO fees. Deploy yours today.</p>
           <div class="ctas ic">
             <a class="btn" href="/app#deploy">Deploy an agent →</a>
             <a class="btn ghost" href="/docs">Read the docs</a>
-          </div>
-          <div class="statusline ic">
-            <span><span class="dot pulse" id="kdot"></span><span id="kstat">connecting to keeper…</span></span>
-            <span>Elysium · chain <span id="chain">99901</span></span>
-            <span id="lcount"></span>
           </div>
         </div>
       </div>
@@ -219,8 +212,21 @@
           <div><b>03</b><h4>Invests in Elysium</h4><p>Puts a slice of its funding into $HYPE and $KNTQ on real dips. Hold, sell or claim any time.</p></div>
           <div><b>04</b><h4>Feeds the flywheel</h4><p>$ECHO fees fund agents daily. Payouts and agent wins buy back and burn $ECHO.</p></div>
         </div>
+        <div class="lockgrid" data-stagger>
+          <div class="lock" role="img" aria-label="Upcoming feature, locked" data-title="Own your agent" data-desc="Your agent, fully on-chain. Soon it's yours to keep, move and show off."><div class="lk-top"><b data-n="05">05</b><span class="lk-tag">[ locked ]</span></div><pre class="lk-icon" aria-hidden="true"> .-.
+ | |
+[###]</pre><div class="lk-title" aria-hidden="true"></div><p class="lk-desc" aria-hidden="true"></p></div>
+          <div class="lock" role="img" aria-label="Upcoming feature, locked" data-title="Classified" data-desc="Agents are evolving. This one stays dark until it's ready to run."><div class="lk-top"><b data-n="06">06</b><span class="lk-tag">[ locked ]</span></div><pre class="lk-icon" aria-hidden="true"> .-.
+ | |
+[###]</pre><div class="lk-title" aria-hidden="true"></div><p class="lk-desc" aria-hidden="true"></p></div>
+          <div class="lock" role="img" aria-label="Upcoming feature, locked" data-title="Not yet" data-desc="Something new for the agents. Watch the room for the next signal."><div class="lk-top"><b data-n="07">07</b><span class="lk-tag">[ locked ]</span></div><pre class="lk-icon" aria-hidden="true"> .-.
+ | |
+[###]</pre><div class="lk-title" aria-hidden="true"></div><p class="lk-desc" aria-hidden="true"></p></div>
+        </div>
         <div class="glitchwrap" data-reveal>
-          <a class="glitch" href="/app" data-text="Enter the Echo Labs"><i class="scan" aria-hidden="true"></i><span>Enter the Echo Labs</span></a>
+          <a class="glitch" href="/app" aria-label="Enter the Echo Labs"><pre class="gx" aria-hidden="true">+-----------------------------+
+|   ENTER THE ECHO LABS  &gt;    |
++-----------------------------+</pre></a>
           <span class="glitchsub">launch app ↗</span>
         </div>
       </div>
@@ -230,7 +236,7 @@
 
 <footer>
   <div class="wrap row">
-    <span>ECHO LABS / COPYTRADE AGENTS ON ELYSIUM · <a href="/docs">docs</a> · <a id="regLink" href="#" target="_blank" rel="noopener">contracts</a></span>
+    <span><a href="/docs">docs</a> · <a id="regLink" href="#" target="_blank" rel="noopener">contracts</a></span>
     <span>Not financial advice. Perps are risky, and an agent can lose its whole balance.</span>
   </div>
 </footer>
@@ -239,6 +245,7 @@
 
 <script src="/js/common.js"></script>
 <script src="/js/bg.js"></script>
+<script src="/js/map.js"></script>
 <script src="/js/room.js"></script>
 <script src="/js/floor.js"></script>
 <script src="/js/motion.js"></script>
@@ -250,19 +257,10 @@
   Echo.startFeed();
   const cfg = Echo.cfg;
   if (cfg.tokenAddress) document.getElementById("ca").textContent = "CA " + cfg.tokenAddress;
-  document.getElementById("chain").textContent = cfg.chainId || 99901;
   if (cfg.explorer && cfg.registry) document.getElementById("regLink").href = cfg.explorer + "/address/" + cfg.registry;
 
   async function refresh() {
-    const st = await Echo.loadStatus();
-    const kstat = document.getElementById("kstat"), kdot = document.getElementById("kdot");
-    if (st) {
-      kstat.textContent = st.registryPaused ? "keeper online · deploys open at launch" : "keeper online · " + st.agentCount + " agents";
-      kdot.className = "dot pulse";
-    } else {
-      kstat.textContent = "keeper offline";
-      kdot.className = "dot off";
-    }
+    await Echo.loadStatus();
     try {
       const list = await Echo.api("/agents");
       agents = list.filter((a) => a.status === "Live" || a.status === "Stopped").slice(0, 9);
@@ -330,10 +328,6 @@
       document.getElementById("dpHype").textContent = fmt(hype, hype < 10 ? 3 : 1);
       document.getElementById("dpKntq").textContent = fmt(kntq, 0);
       document.getElementById("dpCash").textContent = "$" + fmt(cash, 2);
-    } catch (_) {}
-    try {
-      const leaders = await Echo.api("/leaders");
-      document.getElementById("lcount").textContent = leaders.length + " leaders scored";
     } catch (_) {}
   }
   refresh();

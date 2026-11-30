@@ -36,6 +36,10 @@ SCHEMA = [
         agent_id INTEGER, coin TEXT, side INTEGER, at INTEGER,
         PRIMARY KEY (agent_id, coin)
     )""",
+    """CREATE TABLE IF NOT EXISTS close_requests (
+        sig TEXT PRIMARY KEY,   -- sha256 of a used close signature (replay guard)
+        at  INTEGER
+    )""",
 ]
 
 DEFAULTS = {
@@ -156,6 +160,30 @@ def validate_dip(raw) -> dict:
         raise ValueError("pick HYPE, KNTQ or both to buy on dips")
     d["assets"] = assets
     return d
+
+
+def close_message(agent_id: int, payload: str, t_ms: int) -> str:
+    """The text the holder signs to close positions now."""
+    return f"Echo Labs: close positions for agent #{agent_id}\n\n{payload}\n\nTime: {t_ms}"
+
+
+def validate_close(raw: dict) -> dict:
+    """{"all": true} or {"coins": ["ETH", ...]}: which positions to close."""
+    if not isinstance(raw, dict):
+        raise ValueError("bad request")
+    if raw.get("all") is True:
+        return {"all": True, "coins": []}
+    coins = raw.get("coins")
+    if not isinstance(coins, list) or not coins or len(coins) > 50:
+        raise ValueError("pick at least one position to close")
+    out = []
+    for c in coins:
+        c = str(c).strip()
+        if not c or len(c) > 24 or not all(ch.isalnum() or ch in ":-_" for ch in c):
+            raise ValueError(f"bad coin: {c[:24]}")
+        if c not in out:
+            out.append(c)
+    return {"all": False, "coins": out}
 
 
 def message(agent_id: int, payload: str, t_ms: int) -> str:
