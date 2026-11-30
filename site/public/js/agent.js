@@ -165,13 +165,17 @@
     ].filter(Boolean).join(" · ");
     $("apOwner").innerHTML = mine()
       ? `<b class="accent">This is your agent.</b> <span class="muted">Fund, withdraw, pause, change leaders and set payments in the control room below.</span>`
-      : `<span class="muted">Watching live. Only its ${who()} can change it${window.EchoWallet && EchoWallet.account ? "" : ` (connect the ${who()} wallet to see controls)`}.</span>
+      : `<span class="muted">Watching live. Only its ${who()} can change it${window.EchoWallet && EchoWallet.account ? "" : ` (sign in as the ${who()} to see controls)`}.</span>
          <button type="button" class="btn ghost ap-share" id="apShare">Copy link</button>`;
     const share = $("apShare");
     if (share) share.onclick = () => navigator.clipboard && navigator.clipboard.writeText(location.href).then(() => (share.textContent = "Copied"));
     const scored = (addr) => S.scored.find((l) => l.address === addr) || {};
     const infoOf = (addr) => (a.leaderInfo || []).find((l) => l.address === addr) || {};
-    $("apLeaders").innerHTML = `<a class="ap-brlink" href="/backrooms?agent=${a.id}">Its posts in the Backrooms →</a><span class="steplabel">COPYING ${a.leaders.length} LEADER${a.leaders.length === 1 ? "" : "S"}</span>` +
+    loadBrPosts();
+    const br = S.brPosts == null ? ""
+      : S.brPosts > 0 ? `<a class="ap-brlink" href="/backrooms?agent=${a.id}">Its posts in the Backrooms →</a>`
+      : `<span class="ap-brlink muted">No Backrooms posts yet. It posts after its first closed trade.</span>`;
+    $("apLeaders").innerHTML = `${br}<span class="steplabel">COPYING ${a.leaders.length} LEADER${a.leaders.length === 1 ? "" : "S"}</span>` +
       a.leaders.map((addr) => {
         const s = scored(addr.toLowerCase()), i = infoOf(addr.toLowerCase());
         const bits = [s.roi30d != null ? `<span class="${cls(s.roi30d)}">${s.roi30d >= 0 ? "+" : ""}${Math.round(s.roi30d * 100)}% 30d</span>` : "",
@@ -214,7 +218,7 @@
           lev: p.leverage ? p.leverage.value : null, levType: p.leverage ? p.leverage.type : "",
         })),
       };
-      renderStats(); renderPositions(); drawPrice();
+      renderStats(); renderPositions(); drawPrice(); renderEqHead(); if (S.coins) coinMenu();
     } catch (_) {}
   }
 
@@ -274,7 +278,7 @@
       const now = Date.now();
       const rows = await info({ type: "candleSnapshot", req: { coin, interval: iv, startTime: now - IVS[iv] * 150, endTime: now } });
       if (coin !== S.coin || iv !== S.iv) return;
-      S.candles = rows.map((k) => ({ t: k.t, o: +k.o, h: +k.h, l: +k.l, c: +k.c }));
+      S.candles = rows.map((k) => ({ t: k.t, o: +k.o, h: +k.h, l: +k.l, c: +k.c, v: +k.v }));
       drawPrice();
       subscribeCandles();
     } catch (_) { pxChart.set({ candles: [] }); }
@@ -295,7 +299,7 @@
       if (msg.channel === "candle" && msg.data) {
         const k = msg.data;
         if (k.s !== S.coin || k.i !== S.iv) return;
-        const c = { t: k.t, o: +k.o, h: +k.h, l: +k.l, c: +k.c };
+        const c = { t: k.t, o: +k.o, h: +k.h, l: +k.l, c: +k.c, v: +k.v };
         const last = S.candles[S.candles.length - 1];
         if (last && last.t === c.t) S.candles[S.candles.length - 1] = c;
         else if (!last || c.t > last.t) { S.candles.push(c); if (S.candles.length > 400) S.candles.shift(); }
@@ -331,12 +335,82 @@
     const tabs = (el, items, cur, attr) => {
       $(el).innerHTML = items.map(([v, label]) => `<button type="button" aria-pressed="${v === cur}" data-${attr}="${esc(v)}">${esc(label)}</button>`).join("");
     };
-    tabs("coinTabs", (S.coins || []).map((c) => [c, c]), S.coin, "coin");
+    coinMenu();
     tabs("ivTabs", Object.keys(IVS).map((k) => [k, k]), S.iv, "iv");
     tabs("eqTabs", RANGES, S.range, "range");
-    tabs("eqKind", [["value", "VALUE"], ["pnl", "PNL"]], S.kind, "kind");
+    tabs("eqKind", [["value", "Account value"], ["pnl", "PnL"]], S.kind, "kind");
     tabs("actTabs", [["all", "ALL"], ["trade", "TRADES"], ["funding", "FUNDING"], ["payment", "PAYMENTS"]], S.filter, "filter");
   }
+
+  // ------------------------------------------------------------ market header (like an exchange's): coin picker + live stats
+  function coinMenu() {
+    const coins = S.coins || [];
+    $("mkName").textContent = S.coin ? `${S.coin}-USD` : "—";
+    $("coinBtn").classList.toggle("solo", coins.length < 2);
+    $("coinTabs").innerHTML = coins.map((c) => {
+      const p = S.book && S.book.positions.find((x) => x.coin === c);
+      const side = p ? `<span class="${p.szi > 0 ? "accent" : "rose"}">${p.szi > 0 ? "LONG" : "SHORT"}</span>` : S.trades.some((t) => t.coin === c) ? `<span class="muted">traded</span>` : "";
+      return `<button type="button" role="option" aria-selected="${c === S.coin}" aria-pressed="${c === S.coin}" data-coin="${esc(c)}"><b>${esc(c)}-USD</b>${side}</button>`;
+    }).join("");
+    renderCtx();
+  }
+  function menuOpen(on) {
+    $("coinTabs").hidden = !on;
+    $("coinBtn").setAttribute("aria-expanded", String(on));
+  }
+  $("coinBtn").addEventListener("click", (e) => { e.stopPropagation(); if ((S.coins || []).length > 1) menuOpen($("coinTabs").hidden); });
+  document.addEventListener("click", (e) => { if (!e.target.closest(".mk-coin")) menuOpen(false); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") menuOpen(false); });
+
+  const CTX = { by: {}, at: 0 };
+  async function loadCtx() {
+    if (document.hidden && CTX.at) return;
+    try {
+      const [meta, ctxs] = await info({ type: "metaAndAssetCtxs" });
+      const by = {};
+      meta.universe.forEach((u, i) => { by[u.name] = { ...ctxs[i], maxLeverage: u.maxLeverage }; });
+      CTX.by = by; CTX.at = Date.now();
+      renderCtx();
+    } catch (_) {}
+  }
+  const compact = (v) => { v = Number(v) || 0; const a = Math.abs(v);
+    return "$" + (a >= 1e9 ? (v / 1e9).toFixed(2) + "B" : a >= 1e6 ? (v / 1e6).toFixed(1) + "M" : a >= 1e3 ? (v / 1e3).toFixed(1) + "K" : v.toFixed(0)); };
+  function renderCtx() {
+    const k = S.coin && CTX.by[S.coin];
+    const set = (el, html) => { $(el).innerHTML = html; };
+    const pos = S.book && S.book.positions.find((p) => p.coin === S.coin);
+    const lev = $("mkLev");
+    if (pos && pos.lev) { lev.hidden = false; lev.className = "mk-lev " + (pos.szi > 0 ? "acc" : "rose"); lev.textContent = `${pos.szi > 0 ? "LONG" : "SHORT"} ${pos.lev}x`; }
+    else if (k && k.maxLeverage) { lev.hidden = false; lev.className = "mk-lev"; lev.textContent = `${k.maxLeverage}x`; }
+    else lev.hidden = true;
+    if (!k) { ["mkMark", "mkOracle", "mkChg", "mkVol", "mkOi", "mkFund"].forEach((el) => set(el, "—")); return; }
+    const mark = Number(k.markPx), prev = Number(k.prevDayPx), chg = mark - prev, pct = prev ? (chg / prev) * 100 : 0;
+    const f = Number(k.funding) * 100;
+    set("mkMark", fmtPx(mark));
+    set("mkOracle", fmtPx(Number(k.oraclePx)));
+    const a = Math.abs(mark), dp = a >= 1000 ? 0 : a >= 100 ? 1 : a >= 1 ? 3 : a >= 0.01 ? 5 : 7;
+    set("mkChg", `<span class="${cls(chg)}">${chg >= 0 ? "+" : "−"}${Math.abs(chg).toFixed(dp)} / ${pct >= 0 ? "+" : "−"}${Math.abs(pct).toFixed(2)}%</span>`);
+    set("mkVol", `<span title="${esc("$" + Number(k.dayNtlVlm).toLocaleString(undefined, { maximumFractionDigits: 2 }))}">${compact(k.dayNtlVlm)}</span>`);
+    set("mkOi", `<span title="${esc(Number(k.openInterest).toLocaleString() + " " + S.coin)}">${compact(Number(k.openInterest) * mark)}</span>`);
+    set("mkFund", `<span class="${cls(f)}">${f >= 0 ? "" : "−"}${Math.abs(f).toFixed(4)}%</span>`);
+  }
+  // funding pays every hour on the hour
+  function tickCountdown() {
+    const left = 3600e3 - (Date.now() % 3600e3), s = Math.floor(left / 1000);
+    $("mkCd").textContent = [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((n) => String(n).padStart(2, "0")).join(":");
+  }
+  tickCountdown();
+  setInterval(tickCountdown, 1000);
+  // fade the stats row's right edge while there's more to scroll to
+  {
+    const row = document.querySelector("#mkBar .mk-stats");
+    const fade = () => row.classList.toggle("more", row.scrollLeft + row.clientWidth < row.scrollWidth - 4);
+    row.addEventListener("scroll", fade, { passive: true });
+    if (window.ResizeObserver) new ResizeObserver(fade).observe(row);
+    setInterval(fade, 2000);
+  }
+  loadCtx();
+  setInterval(loadCtx, 6000);
 
   function drawPrice() {
     if (!S.coin) return;
@@ -347,7 +421,7 @@
       if (pos.liq) lines.push({ px: pos.liq, label: `LIQUIDATION ${fmtPx(pos.liq)}`, color: "rose" });
     }
     const markers = S.trades.filter((t) => t.coin === S.coin).map((t) => ({ t: t.t, px: t.px, buy: t.buy, sz: t.sz, usd: t.usd, dir: t.dir }));
-    pxChart.set({ coin: S.coin, candles: S.candles, intervalMs: IVS[S.iv], markers, lines });
+    pxChart.set({ coin: S.coin, ivLabel: S.iv, candles: S.candles, intervalMs: IVS[S.iv], markers, lines });
     const last = S.candles[S.candles.length - 1];
     if (last) $("pxLive").textContent = `${S.coin} ${fmtPx(last.c)}`;
   }
@@ -358,7 +432,16 @@
     let pts = (S.kind === "pnl" ? p.pnlHistory : p.accountValueHistory).map(([t, v]) => [Number(t), Number(v)]);
     if (S.kind === "value" && S.book && pts.length) pts = pts.concat([[Date.now(), S.book.av]]);
     eqChart.set({ points: pts, label: S.kind === "pnl" ? "pnl" : "equity", baseline: S.kind === "pnl" ? 0 : undefined });
-    $("eqLive").textContent = S.book ? money(S.book.av) : "";
+    renderEqHead();
+  }
+
+  function renderEqHead() {
+    $("eqLive").textContent = S.book ? money(S.book.av) : "—";
+    const label = (RANGES.find((r) => r[0] === S.range) || [, ""])[1];
+    $("eqRangeK").textContent = `PnL · ${label}`;
+    const r = pnlOf(S.range);
+    const startV = (() => { const h = S.portfolio && S.portfolio[S.range] && S.portfolio[S.range].accountValueHistory; return h && h.length ? Number(h[0][1]) : 0; })();
+    $("eqRange").innerHTML = r == null ? "—" : `<span class="${cls(r)}">${signed(r)}${startV > 0 ? ` / ${r >= 0 ? "+" : "−"}${Math.abs((r / startV) * 100).toFixed(2)}%` : ""}</span>`;
   }
 
   function pnlOf(range) {
@@ -427,6 +510,7 @@
 
   function renderPositions() {
     const ps = S.book ? S.book.positions : [];
+    $("posCount").textContent = S.book ? `(${ps.length})` : "";
     if (!ps.length) {
       $("posTable").innerHTML = `<tbody><tr><td class="muted">No open positions. It's flat until one of its leaders trades.</td></tr></tbody>`;
       return;
@@ -438,6 +522,18 @@
         <td>${fmtPx(Math.abs(p.value / p.szi))}</td>
         <td class="${cls(p.upnl)}">${signed(p.upnl)} ${roeOf(p) != null ? `<span class="muted">${(roeOf(p) * 100).toFixed(1)}%</span>` : ""}</td>
         <td class="rose">${p.liq ? fmtPx(p.liq) : "—"}</td><td>${p.lev ? p.lev + "x" : "—"} <span class="muted">${esc(p.levType)}</span></td></tr>`).join("") + "</tbody>";
+  }
+
+  // Backrooms: only link to an agent's posts once it has some
+  let brAt = 0;
+  function loadBrPosts() {
+    if (!S.agent || Date.now() - brAt < 60e3 || !Echo.cfg.keeperUrl) return;
+    brAt = Date.now();
+    const id = S.agent.id;
+    fetch(Echo.cfg.keeperUrl.replace(/\/$/, "") + "/backrooms").then((r) => r.json()).then((d) => {
+      const n = ((d && d.posts) || []).filter((p) => Number(p.agentId) === Number(id)).length;
+      if (n !== S.brPosts) { S.brPosts = n; renderHero(); }
+    }).catch(() => {});
   }
 
   function activity() {
@@ -486,6 +582,7 @@
   document.addEventListener("click", (e) => {
     const b = e.target.closest("button[data-coin],button[data-iv],button[data-range],button[data-kind],button[data-filter],tr[data-coin]");
     if (!b) return;
+    if (b.dataset.coin) menuOpen(false);
     if (b.dataset.coin && b.dataset.coin !== S.coin) { S.coin = b.dataset.coin; if (!S.coins.includes(S.coin)) S.coins.unshift(S.coin); renderTabs(); renderPositions(); loadCandles(); }
     else if (b.dataset.iv && b.dataset.iv !== S.iv) { S.iv = b.dataset.iv; renderTabs(); loadCandles(); }
     else if (b.dataset.range) { S.range = b.dataset.range; renderTabs(); drawEquity(); }
@@ -509,7 +606,7 @@
   }
   $("connect").addEventListener("click", connect);
   document.addEventListener("echo:wallet", () => {
-    $("connect").textContent = EchoWallet.account ? Echo.short(EchoWallet.account) : "Connect wallet";
+    $("connect").textContent = EchoWallet.account ? Echo.short(EchoWallet.account) : "Sign in";
     if (S.agent) { renderHero(); openPayPanel(); renderPayments(); }
   });
   // used by the card's "Use my own funds" button
@@ -523,7 +620,7 @@
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.ok) throw new Error(j.error || "The keeper didn't accept the funding choice");
   };
-  window.EchoApp = { reloadAgents: () => loadAgent() };
+  window.EchoApp = { reloadAgents: () => loadAgent(), reloadBook: () => loadBook() };
 
   // ------------------------------------------------------------ payments tab (x402)
   const BASE_RPC = "https://mainnet.base.org";
@@ -546,7 +643,7 @@
     $("ctlNote").textContent = v === "payments"
       ? (mine() ? "Set its budget, approve services, and ask it to fetch a paid URL." : `Only its ${who()} can change how it pays.`)
       : "Live: wires light up when its leaders trade, the face lights up when it echoes.";
-    if (v === "payments") { openPayPanel(); renderPayments(); }
+    if (v === "payments") { openPayPanel(); renderPayments(); if (window.EchoChat) EchoChat.tab("ctl"); }
   }
   function openPayPanel() {
     if (S.view === "payments" && mine() && S.agent && S.agent.payments) EchoAgents.openPanel(id, "pay");

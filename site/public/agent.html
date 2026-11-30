@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/echo.css">
+<link rel="stylesheet" href="/css/terminal.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Crect width='30' height='30' fill='%230b0c0b'/%3E%3Ccircle cx='15' cy='15' r='3.5' fill='%238ff0d4'/%3E%3Ccircle cx='15' cy='15' r='8' fill='none' stroke='%238ff0d4' stroke-width='1.5' opacity='.6'/%3E%3Ccircle cx='15' cy='15' r='13' fill='none' stroke='%238ff0d4' stroke-width='1.5' opacity='.3'/%3E%3C/svg%3E">
 <script src="/config.js"></script>
 </head>
@@ -20,7 +21,7 @@
       <span style="font-size:26px">Echo Labs</span>
     </a>
     <nav class="nav"><a href="/app#agents">← All agents</a><a href="/backrooms">Backrooms</a><a href="/burn">Burn</a><a href="/#floor">The floor</a><a href="/docs">Docs</a><a href="/blog">Blog</a></nav>
-    <div class="topright"><div class="social"><a class="sico" href="https://x.com/echolabsagents" target="_blank" rel="noopener" aria-label="Echo Labs on X" title="@echolabsagents on X"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg></a><a class="sico" href="https://github.com/Echo-Labs-Agents/echo" target="_blank" rel="noopener" aria-label="Echo Labs on GitHub" title="Echo-Labs-Agents/echo on GitHub"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a></div><button class="btn ghost" id="connect" type="button">Connect wallet</button></div>
+    <div class="topright"><div class="social"><a class="sico" href="https://x.com/echolabsagents" target="_blank" rel="noopener" aria-label="Echo Labs on X" title="@echolabsagents on X"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg></a><a class="sico" href="https://github.com/Echo-Labs-Agents/echo" target="_blank" rel="noopener" aria-label="Echo Labs on GitHub" title="Echo-Labs-Agents/echo on GitHub"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a></div><button class="btn ghost" id="connect" type="button">Sign in</button></div>
   </div>
 </header>
 
@@ -66,20 +67,39 @@
   </section>
 
   <section class="ap-charts">
-    <div class="ap-panel">
-      <div class="ap-ph">
-        <span class="steplabel">PRICE <span class="muted" id="pxLive"></span></span>
-        <div class="ap-tabs" id="coinTabs" role="group" aria-label="Coin"></div>
-        <div class="ap-tabs" id="ivTabs" role="group" aria-label="Interval"></div>
+    <div class="mk tp" id="mkBar">
+      <div class="mk-coin">
+        <button type="button" class="mk-coinbtn" id="coinBtn" aria-haspopup="listbox" aria-expanded="false">
+          <span class="mk-dot" aria-hidden="true"></span><b id="mkName">—</b><span class="mk-caret" aria-hidden="true">▾</span>
+        </button>
+        <div class="mk-menu" id="coinTabs" role="listbox" aria-label="Coin" hidden></div>
+      </div>
+      <span class="mk-lev" id="mkLev" hidden></span>
+      <div class="mk-stats">
+        <div class="mk-s"><span class="k" title="Hyperliquid mark price">Mark</span><span class="v" id="mkMark">—</span></div>
+        <div class="mk-s"><span class="k" title="Oracle price used for funding">Oracle</span><span class="v" id="mkOracle">—</span></div>
+        <div class="mk-s"><span class="k">24h Change</span><span class="v" id="mkChg">—</span></div>
+        <div class="mk-s"><span class="k">24h Volume</span><span class="v" id="mkVol">—</span></div>
+        <div class="mk-s"><span class="k" title="Open interest, in USD at the mark price">Open Interest</span><span class="v" id="mkOi">—</span></div>
+        <div class="mk-s"><span class="k" title="Hourly funding rate and time to the next payment">Funding / Countdown</span><span class="v"><span id="mkFund">—</span>&ensp;<span id="mkCd">—</span></span></div>
+        <span class="mk-sep" aria-hidden="true"></span>
+        <div class="mk-s"><span class="k">Account value</span><span class="v" id="eqLive">—</span></div>
+        <div class="mk-s"><span class="k" id="eqRangeK">PnL · 7D</span><span class="v" id="eqRange">—</span></div>
+      </div>
+    </div>
+    <div class="ap-panel tp">
+      <div class="tp-bar">
+        <div class="tp-utabs"><button type="button" class="on" tabindex="-1">Chart</button></div>
+        <div class="ap-tabs tp-seg" id="ivTabs" role="group" aria-label="Interval"></div>
+        <span class="tp-live"><i class="tp-pulse" aria-hidden="true"></i><span id="pxLive"></span></span>
       </div>
       <div class="ap-chart" id="pxChart"></div>
-      <div class="ap-legend"><span class="accent">▲ agent bought</span><span class="rose">▼ agent sold</span><span class="muted">- - entry · liquidation</span></div>
+      <div class="ap-legend"><span class="accent">▲ agent bought</span><span class="rose">▼ agent sold</span><span class="muted">- - entry · liquidation · ··· last price</span></div>
     </div>
-    <div class="ap-panel">
-      <div class="ap-ph">
-        <span class="steplabel">EQUITY <span class="muted" id="eqLive"></span></span>
-        <div class="ap-tabs" id="eqTabs" role="group" aria-label="Range"></div>
-        <div class="ap-tabs" id="eqKind" role="group" aria-label="Series"></div>
+    <div class="ap-panel tp">
+      <div class="tp-bar">
+        <div class="tp-utabs" id="eqKind" role="group" aria-label="Series"></div>
+        <div class="ap-tabs tp-seg" id="eqTabs" role="group" aria-label="Range"></div>
       </div>
       <div class="ap-chart" id="eqChart"></div>
       <div class="ap-legend"><span class="muted">account value from Hyperliquid · dashed line = start of range</span></div>
@@ -100,9 +120,20 @@
 
   <section class="ap-grid">
     <div class="ap-col">
-      <h2>Control room</h2>
-      <p class="muted ap-note" id="ctlNote">Live: wires light up when its leaders trade, the face lights up when it echoes.</p>
-      <div class="agentgrid ap-card" id="agentCard"><div class="empty">Loading…</div></div>
+      <div class="tp-card">
+        <div class="tp-head">
+          <div class="tp-utabs" id="leftTabs" role="group" aria-label="Panel">
+            <button type="button" data-left="chat" aria-pressed="true">Chat</button>
+            <button type="button" data-left="ctl" aria-pressed="false">Control room</button>
+          </div>
+          <span class="tp-live" id="chatUsage"></span>
+        </div>
+        <div class="chat" id="chatPane"></div>
+        <div id="ctlPane" hidden>
+          <p class="muted ap-note" id="ctlNote">Wires light up when its leaders trade, the face lights up when it echoes.</p>
+          <div class="agentgrid ap-card" id="agentCard"><div class="empty">Loading…</div></div>
+        </div>
+      </div>
     </div>
     <div class="ap-col" id="payCol" hidden>
       <div class="ap-block">
@@ -129,17 +160,17 @@
       </div>
     </div>
     <div class="ap-col" id="termCol">
-      <div class="ap-block">
-        <h2>Positions</h2>
+      <div class="ap-block tp-card">
+        <div class="tp-head"><div class="tp-utabs"><button type="button" class="on" tabindex="-1">Positions <i id="posCount"></i></button></div></div>
         <div class="ap-tablewrap"><table class="ap-table" id="posTable"><tbody><tr><td class="muted">Loading…</td></tr></tbody></table></div>
       </div>
-      <div class="ap-block">
-        <div class="ap-bh">
-          <h2>Activity</h2>
-          <div class="ap-tabs" id="actTabs" role="group" aria-label="Filter"></div>
+      <div class="ap-block tp-card">
+        <div class="tp-head">
+          <div class="tp-utabs"><button type="button" class="on" tabindex="-1">Activity</button></div>
+          <div class="ap-tabs tp-seg" id="actTabs" role="group" aria-label="Filter"></div>
         </div>
         <div class="ap-tablewrap"><table class="ap-table" id="actTable"><tbody><tr><td class="muted">Loading…</td></tr></tbody></table></div>
-        <button type="button" class="btn ghost" id="actMore" hidden>Show more</button>
+        <button type="button" class="btn ghost tp-more" id="actMore" hidden>Show more</button>
       </div>
     </div>
   </section>
@@ -158,5 +189,6 @@
 <script src="/js/x402catalog.js"></script>
 <script src="/js/agents.js"></script>
 <script src="/js/agent.js"></script>
+<script src="/js/chat.js"></script>
 </body>
 </html>

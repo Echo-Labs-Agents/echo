@@ -207,7 +207,7 @@
     const ready = st && !st.registryPaused && state.picked.length > 0 && name.length > 0;
     btn.disabled = !ready;
     if (st && st.registryPaused) btn.textContent = "Opens at launch";
-    else if (!EchoWallet.account) btn.textContent = "Connect & deploy →";
+    else if (!EchoWallet.account) btn.textContent = "Sign in & deploy →";
     else btn.textContent = `Deploy for ${Echo.hype(st ? st.deployFeeWei : 0, 4)} HYPE →`;
     const risk = RISKS[state.risk];
     $("summary").textContent = state.picked.length
@@ -275,7 +275,7 @@
   }
 
   document.addEventListener("echo:wallet", () => {
-    $("connect").textContent = EchoWallet.account ? Echo.short(EchoWallet.account) + (EchoWallet.privy ? " ▾" : "") : "Connect wallet";
+    $("connect").textContent = EchoWallet.account ? Echo.short(EchoWallet.account) + (EchoWallet.privy ? " ▾" : "") : "Sign in";
     updateButton();
     renderFundHint();
   });

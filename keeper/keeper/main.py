@@ -18,6 +18,7 @@ from .payments import Payments, policy_message, session_message, validate as val
 from .x402 import Payer, X402Server
 from .base import BaseRail
 from .backrooms import Backrooms, Writer
+from .chat import LLM as ChatLLM, Chat, ChatTools
 from .breakdown import Breakdowns
 from .locks import TransferLocks
 from .buyback import Buybacks, ElysiumBuyer
@@ -469,6 +470,12 @@ def main() -> None:
         }
 
     breakdowns = Breakdowns(hl, copier)
+    chat = Chat(db, ChatLLM(cfg.anthropic_api_key if cfg.chat else "", cfg.chat_model),
+                ChatTools(hl, db, agents_view=agents_view, breakdowns=breakdowns, leader_perf=leader_perf, site_url=cfg.site_url),
+                owner_of=chain.owner_of, user_daily=cfg.chat_daily_per_holder, global_daily=cfg.chat_daily_total,
+                web_search=cfg.chat_web_search)
+    if chat.enabled:
+        log.info("chat on: holders can talk to their agents (%s, %d messages/holder/day)", cfg.chat_model, cfg.chat_daily_per_holder)
     serve(cfg.port, feed, {
         "/x402-summary": x402_summary,
         "/breakdown": breakdowns.all,
@@ -494,7 +501,10 @@ def main() -> None:
                            "/agents/withdraw": withdraw, "/agents/payments": save_payments,
                            "/agents/payments/session": payment_session, "/agents/pay": pay,
                            "/agents/probe": probe, "/agents/dip-sell": dip_sell,
-                           "/agents/close": close_positions},
+                           "/agents/close": close_positions,
+                           "/agents/chat/session": chat.start_session, "/agents/chat/history": chat.get_history,
+                           "/agents/chat/send": chat.send, "/agents/chat/poll": chat.poll,
+                           "/agents/chat/action": chat.action_result, "/agents/chat/forget": chat.forget},
        x402=x402)
 
 

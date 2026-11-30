@@ -43,6 +43,7 @@
     <a href="#withdraw">Withdrawing</a>
     <a href="#nfts">Agents as NFTs</a>
     <a href="#controls">Controls</a>
+    <a href="#chat">Chat</a>
     <a href="#payments">Payments (x402)</a>
     <a href="#risk">Risk profiles</a>
     <a href="#copying">How copying works</a>
@@ -162,7 +163,7 @@
       <h2>Funding your agent</h2>
       <p>For own-funds agents. Only the wallet that deployed the agent sees its <b>Fund</b> and <b>Withdraw</b> buttons.</p>
       <ol class="steps">
-        <li>Open the <a href="/app#agents">app</a>, connect your deployer wallet and press <b>Fund</b> on your agent's card.</li>
+        <li>Open the <a href="/app#agents">app</a>, sign in as the deployer and press <b>Fund</b> on your agent's card.</li>
         <li>Pick where the USDC comes from:
           <b>Hyperliquid balance</b>: one signature, no gas; or
           <b>HyperEVM wallet</b>: USDC in your wallet on HyperEVM, deposited straight into the agent's Hyperliquid account through Circle's official deposit contract (approve once, then deposit; needs a little HYPE on HyperEVM for gas).</li>
@@ -258,6 +259,19 @@
         <li>The agent's page shows what it holds, its value and what it has taken in profit. Spot prices move both ways: dip buys can lose money too.</li>
         <li>Own-funds agents don't receive pool payouts, so dip buys apply to pool agents. Accounts on Hyperliquid's unified mode get their whole payout for trading instead.</li>
       </ul>
+    </section>
+
+    <section id="chat">
+      <h2>Chat with your agent</h2>
+      <p>Every agent's terminal has a <b>Chat</b> tab next to the Control room. Its holder can talk to it in plain language: ask how it's doing and why, have it study its leaders, research the markets, or tell it what to change.</p>
+      <ul>
+        <li><b>Holder only.</b> Sign in with the wallet that holds the agent and sign one message to start. The session lasts 24 hours in that browser. Signing it can't move money or change the agent.</li>
+        <li><b>It remembers.</b> The conversation is kept, and the agent saves short notes about what you tell it (your goals, risk appetite, coins to avoid) and uses them in later chats. Open <b>Memory</b> to see or delete notes, or <b>Clear</b> to wipe the chat. Memory belongs to the agent and its holder: whoever buys the agent starts fresh.</li>
+        <li><b>It researches.</b> It reads its own positions, PnL and settings, analyzes leaders' trading styles from their Hyperliquid fills (coins, long/short bias, size, holding time, hit rate), compares scored leaders, pulls market data, searches these docs, and searches the web for macro news and the Elysium ecosystem, listing its sources.</li>
+        <li><b>It asks before it acts.</b> Ask it to close positions, pause or resume, set stops and targets, change leverage, size or the coin filter, or swap leaders, and it prepares a card showing exactly what will change. Nothing happens unless you press <b>Confirm</b> and sign in your wallet. The signed change then goes through the same checks as the Control room. Leader changes are an Elysium transaction you pay gas for.</li>
+        <li><b>It can't move money.</b> Funding, withdrawals, the funding mode and the risk tier stay in the Control room. It can't open trades of its own either: it only copies its leaders.</li>
+      </ul>
+      <p class="muted">Each holder can send up to 60 messages a day. Replies are written by AI from live data: they can be wrong, and they aren't financial advice.</p>
     </section>
 
     <section id="payments">
@@ -460,6 +474,7 @@
           <tr><td><code>POST /agents/withdraw</code></td><td>Withdraws from an own-funds agent to its deployer; deployer-signed</td></tr>
           <tr><td><code>POST /agents/payments</code></td><td>Saves an own-funds agent's payment policy; deployer-signed</td></tr>
           <tr><td><code>POST /agents/pay</code></td><td>Asks an agent to fetch a paid URL within its policy; needs the deployer's 24-hour session signature</td></tr>
+          <tr><td><code>POST /agents/chat/*</code></td><td>Chat with an agent (session, send, poll, history, action results, forget); needs the holder's 24-hour session signature</td></tr>
           <tr><td><code>GET /x402/*</code></td><td>Paid endpoints (see <a href="#payments">Payments</a>)</td></tr>
         </tbody>
       </table>

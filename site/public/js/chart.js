@@ -20,6 +20,10 @@
   function fmtUsd(v) {
     return (v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
+  function fmtVol(v) {
+    const a = Math.abs(v);
+    return a >= 1e9 ? (v / 1e9).toFixed(2) + "B" : a >= 1e6 ? (v / 1e6).toFixed(2) + "M" : a >= 1e3 ? (v / 1e3).toFixed(1) + "K" : v.toFixed(a >= 10 ? 0 : 2);
+  }
   function fmtTime(ms, span) {
     const d = new Date(ms);
     if (span < 2 * 86400e3) return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
@@ -98,11 +102,11 @@
       g.fillStyle = bg; g.fillRect(w - PAD.r + 2, y - 9, tw, 18);
       g.fillStyle = fg; g.textAlign = "left"; g.fillText(text, w - PAD.r + 7, y);
     }
-    tip(g, w, lines, c) {
+    tip(g, w, lines, c, top) {
       g.textAlign = "left";
       const lh = 16, pad = 8;
       const tw = Math.max(...lines.map((l) => g.measureText(l.text).width)) + pad * 2;
-      const x = PAD.l + 6, y = PAD.t;
+      const x = PAD.l + 6, y = top != null ? top : PAD.t;
       g.fillStyle = "rgba(11,12,11,.88)"; g.fillRect(x, y, tw, lines.length * lh + pad);
       g.strokeStyle = c.line2; g.strokeRect(x + 0.5, y + 0.5, tw - 1, lines.length * lh + pad - 1);
       lines.forEach((l, i) => { g.fillStyle = l.color || c.text; g.fillText(l.text, x + pad, y + pad / 2 + lh / 2 + i * lh + 1); });
@@ -126,11 +130,33 @@
       visLines.forEach((l) => { lo = Math.min(lo, l.px); hi = Math.max(hi, l.px); });
       const m = (hi - lo) * 0.08 || hi * 0.01 || 1;
       lo -= m; hi += m;
-      const pw = w - PAD.l - PAD.r, ph = h - PAD.t - PAD.b;
+      // layout: OHLC readout on top, price, then a volume pane (like an exchange chart)
+      const PT = 34;
+      const hasVol = cs.some((k) => k.v > 0);
+      const volH = hasVol ? Math.round((h - PT - PAD.b) * 0.18) : 0;
+      const volTop = h - PAD.b - volH;
+      const pw = w - PAD.l - PAD.r, ph = h - PT - PAD.b - (volH ? volH + 10 : 0);
       const x = (t) => PAD.l + ((t - t0) / (t1 - t0)) * pw;
-      const y = (v) => PAD.t + (1 - (v - lo) / (hi - lo)) * ph;
+      const y = (v) => PT + (1 - (v - lo) / (hi - lo)) * ph;
       this.grid(g, w, h, c, niceTicks(lo, hi, Math.max(3, Math.floor(ph / 48))), y, fmtPx);
       this.timeAxis(g, w, h, c, t0, t1, x);
+
+      if (volH) {
+        const vmax = Math.max(...cs.map((k) => k.v || 0)) || 1;
+        const vbw = Math.max(1, (pw / cs.length) * 0.62);
+        g.strokeStyle = c.line; g.setLineDash([]); g.lineWidth = 1;
+        g.beginPath(); g.moveTo(PAD.l, volTop - 5.5); g.lineTo(w - PAD.r, volTop - 5.5); g.stroke();
+        cs.forEach((k) => {
+          const vh = Math.max(1, ((k.v || 0) / vmax) * (volH - 4));
+          g.fillStyle = k.c >= k.o ? c.acc : c.rose; g.globalAlpha = 0.32;
+          g.fillRect(x(k.t + iv / 2) - vbw / 2, h - PAD.b - vh, vbw, vh);
+        });
+        g.globalAlpha = 1;
+        const lv = cs[cs.length - 1].v || 0;
+        g.fillStyle = c.dim; g.textAlign = "left";
+        g.fillText("VOL", PAD.l + 4, volTop + 6);
+        g.fillText(fmtVol(lv), w - PAD.r + 8, h - PAD.b - Math.max(1, (lv / vmax) * (volH - 4)));
+      }
 
       const bw = Math.max(1, (pw / cs.length) * 0.62);
       cs.forEach((k) => {
@@ -159,7 +185,11 @@
       });
 
       const last = cs[cs.length - 1];
-      this.tag(g, w, y(last.c), fmtPx(last.c), c.bg, last.c >= last.o ? c.acc : c.rose);
+      const lastCol = last.c >= last.o ? c.acc : c.rose;
+      g.strokeStyle = lastCol; g.globalAlpha = 0.55; g.setLineDash([1, 3]); g.lineWidth = 1;
+      g.beginPath(); g.moveTo(PAD.l, Math.round(y(last.c)) + 0.5); g.lineTo(w - PAD.r, Math.round(y(last.c)) + 0.5); g.stroke();
+      g.setLineDash([]); g.globalAlpha = 1;
+      this.tag(g, w, y(last.c), fmtPx(last.c), c.bg, lastCol);
 
       // the agent's own fills
       markers.forEach((mk) => {
@@ -192,23 +222,31 @@
         const k = cs[i];
         const cx = Math.round(x(k.t + iv / 2)) + 0.5;
         g.strokeStyle = c.line2; g.setLineDash([2, 3]);
-        g.beginPath(); g.moveTo(cx, PAD.t); g.lineTo(cx, h - PAD.b); g.stroke();
-        if (this.hover.y > PAD.t && this.hover.y < h - PAD.b) {
+        g.beginPath(); g.moveTo(cx, PT); g.lineTo(cx, h - PAD.b); g.stroke();
+        if (this.hover.y > PT && this.hover.y < PT + ph) {
           const hy = Math.round(this.hover.y) + 0.5;
           g.beginPath(); g.moveTo(PAD.l, hy); g.lineTo(w - PAD.r, hy); g.stroke();
           g.setLineDash([]);
-          this.tag(g, w, hy, fmtPx(lo + (1 - (this.hover.y - PAD.t) / ph) * (hi - lo)), c.text, c.line2);
+          this.tag(g, w, hy, fmtPx(lo + (1 - (this.hover.y - PT) / ph) * (hi - lo)), c.text, c.line2);
         }
         g.setLineDash([]);
-        const chg = ((k.c - k.o) / k.o) * 100;
-        const lines = [
-          { text: `${d.coin || ""}  ${fmtFull(k.t)}`, color: c.muted },
-          { text: `O ${fmtPx(k.o)}  H ${fmtPx(k.h)}  L ${fmtPx(k.l)}  C ${fmtPx(k.c)}  ${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%`, color: chg >= 0 ? c.acc : c.rose },
-        ];
+        const lines = [{ text: fmtFull(k.t), color: c.muted }];
         markers.filter((mk) => mk.t >= k.t && mk.t < k.t + iv).slice(0, 4).forEach((mk) =>
           lines.push({ text: `${mk.dir || (mk.buy ? "Buy" : "Sell")} ${mk.sz} @ ${fmtPx(mk.px)} · ${fmtUsd(mk.usd)}`, color: mk.buy ? c.acc : c.rose }));
-        this.tip(g, w, lines, c);
-      }
+        this.tip(g, w, lines, c, PT + 2);
+        this.readout(g, d, k, c);
+      } else this.readout(g, d, cs[cs.length - 1], c);
+    }
+    // the OHLC line across the top: "ZEC · 15m · Hyperliquid  O … H … L … C … +1.2 (+0.4%)"
+    readout(g, d, k, c) {
+      const chg = k.c - k.o, pct = (chg / k.o) * 100, col = chg >= 0 ? c.acc : c.rose;
+      let xx = PAD.l + 6;
+      const put = (t, color) => { g.fillStyle = color; g.textAlign = "left"; g.fillText(t, xx, 16); xx += g.measureText(t).width; };
+      put(`${d.coin || ""}${d.ivLabel ? " · " + d.ivLabel : ""} · Hyperliquid`, c.text);
+      put("   ", c.dim);
+      [["O", k.o], ["H", k.h], ["L", k.l], ["C", k.c]].forEach(([l, v]) => { put(l, c.dim); put(fmtPx(v) + "  ", col); });
+      const ak = Math.abs(k.c), dp = ak >= 1000 ? 0 : ak >= 100 ? 1 : ak >= 1 ? 3 : ak >= 0.01 ? 5 : 7;
+      put(`${chg >= 0 ? "+" : "−"}${Math.abs(chg).toFixed(dp)} (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%)`, col);
     }
   }
 

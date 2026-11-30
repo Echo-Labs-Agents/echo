@@ -5,6 +5,7 @@
 // Talks to wallet.js through window.EchoPrivy and two DOM events:
 //   "echo:privy"       detail {address, embedded, provider} when a wallet is ready, or null after sign-out
 //   "echo:privy-error" detail {error} when sign-in fails or is cancelled
+import "./polyfills.js";
 import React, { useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { PrivyProvider, usePrivy, useWallets, useLogin } from "@privy-io/react-auth";

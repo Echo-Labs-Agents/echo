@@ -291,7 +291,7 @@
         const prev = new Map(S.agents.map((a) => [a.id, a]));
         S.agents = live.map((a) => prev.get(a.id) || { id: a.id, name: a.name.toUpperCase().slice(0, 10), label: "live agent", hotUntil: 0, last: null, pos: {} });
         document.getElementById("floorNote").textContent =
-          "Left: top-scored leaders, fills live from Hyperliquid. Middle: every live market trade. Right: live Echo Labs agents and their real fills.";
+          "Left: top-scored traders, trades live from Hyperliquid. Middle: every live market trade. Right: live Echo Labs agents and their real trades.";
       }
     } catch (_) {}
   }

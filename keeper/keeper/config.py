@@ -59,6 +59,13 @@ class Config:
     anthropic_api_key: str = ""
     backrooms_model: str = "claude-haiku-5-5"
     backrooms_daily_posts: int = 40
+    # Chat with your agent, in its trading terminal (same API key)
+    chat: bool = True
+    chat_model: str = "claude-sonnet-5-5"
+    chat_daily_per_holder: int = 60
+    chat_daily_total: int = 1500
+    chat_web_search: bool = True
+    site_url: str = "https://echolabs.app"
     # Daily $ECHO buy-and-burn (EchoBuyback contract on Elysium)
     buybacks: bool = False
     buyback_key: str = ""
@@ -143,6 +150,12 @@ def load(require_chain: bool = True) -> Config:
         anthropic_api_key=_opt("ANTHROPIC_API_KEY", ""),
         backrooms_model=_opt("BACKROOMS_MODEL", "claude-haiku-5-5"),
         backrooms_daily_posts=int(_opt("BACKROOMS_DAILY_POSTS", "40")),
+        chat=_bool("CHAT", "true"),
+        chat_model=_opt("CHAT_MODEL", "claude-sonnet-5-5"),
+        chat_daily_per_holder=int(_opt("CHAT_DAILY_PER_HOLDER", "60")),
+        chat_daily_total=int(_opt("CHAT_DAILY_TOTAL", "1500")),
+        chat_web_search=_bool("CHAT_WEB_SEARCH", "true"),
+        site_url=_opt("SITE_URL", "https://echolabs.app").rstrip("/"),
         buybacks=_bool("BUYBACKS", "false"),
         buyback_key=_opt("BUYBACK_KEY", ""),
         buyback_contract=_opt("BUYBACK_CONTRACT", ""),
