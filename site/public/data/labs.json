@@ -1,0 +1,365 @@
+{
+  "note": "Every test, simulation and trading experiment run with Echo agents. Newest last; the page shows newest first. Numbers are copied from the run itself: don't round them up after the fact.",
+  "experiments": [
+    {
+      "id": "01",
+      "date": "2026-12-01",
+      "kind": "Analysis",
+      "title": "Why did one agent make money?",
+      "verdict": "Most of #2's profit came from one manual close. Idle agents were following traders they can't copy.",
+      "stats": [
+        {
+          "k": "From one manual ZEC close",
+          "v": "+$5.86"
+        },
+        {
+          "k": "Traders' fresh trades #2 copied",
+          "v": "56%"
+        },
+        {
+          "k": "Changes shipped",
+          "v": "4"
+        }
+      ],
+      "visual": {
+        "type": "meter",
+        "rows": [
+          {
+            "label": "FRESH TRADES COPIED BY #2",
+            "pct": 56,
+            "color": "accent"
+          },
+          {
+            "label": "NOT COPIED",
+            "pct": 44,
+            "color": "rose"
+          }
+        ]
+      },
+      "breakdown": {
+        "question": "Agent #2 was the only agent up money. Was that skill, luck, or something we could give every agent?",
+        "method": [
+          "Read every fill on #2's Hyperliquid account and matched each one to the trader fill that triggered it.",
+          "Checked which of its traders' fresh trades it copied and which it skipped, and why.",
+          "Looked at the agents that weren't trading at all and at the traders they followed."
+        ],
+        "results": [
+          "Most of #2's trading profit came from a single ZEC position closed by hand (+$5.86), not from copying alone.",
+          "#2 copied 56% of its traders' fresh trades.",
+          "Agents that weren't trading were following traders who mostly trade spot or run hedged books, which agents can't copy."
+        ],
+        "decision": "Four changes, shipped the same night: bench traders whose trading is mostly spot or HIP-3; only enter while the price is within 2% of the trader's entry; close pool agents' winners at +8%; and label every exit honestly (the agent's own stop or take profit, or the trader closing).",
+        "caveats": "One agent over a few days is a small sample: this pointed at problems to fix, it didn't prove an edge."
+      }
+    },
+    {
+      "id": "02",
+      "date": "2026-12-01",
+      "kind": "Measurement",
+      "title": "How fast do agents copy a trade?",
+      "verdict": "About 2.4 seconds after the trader, at practically the trader's own price.",
+      "stats": [
+        {
+          "k": "Median delay on opening copies",
+          "v": "2.4s"
+        },
+        {
+          "k": "Opening copies measured",
+          "v": "16"
+        },
+        {
+          "k": "Median price vs the trader's",
+          "v": "0.01% better"
+        },
+        {
+          "k": "Worst price vs the trader's",
+          "v": "0.09%"
+        }
+      ],
+      "visual": {
+        "type": "strip",
+        "unit": "s",
+        "max": 6,
+        "values": [
+          0,
+          0.95,
+          1.73,
+          2.1,
+          2.1,
+          2.11,
+          2.22,
+          2.37,
+          2.48,
+          2.48,
+          2.61,
+          2.68,
+          3.11,
+          3.42,
+          3.66,
+          5.31
+        ],
+        "caption": "SECONDS FROM THE TRADER'S FILL TO THE AGENT'S FILL, ONE BLOCK PER COPY"
+      },
+      "breakdown": {
+        "question": "Can agents copy instantly, and how much price do they give up by not being the trader?",
+        "method": [
+          "Took 14 days of fills from every live agent's Hyperliquid account.",
+          "Matched each agent fill to the most recent fill by one of its traders in the same coin and direction within the hour before it.",
+          "Measured the delay and the price difference for the 16 opening copies (closes from an agent's own stop or take profit happen later on purpose, so they're left out)."
+        ],
+        "results": [
+          "Median delay 2.4 seconds; most copies landed 2 to 3.5 seconds after the trader, the slowest 5.3 seconds.",
+          "The agent's price was within 0.09% of the trader's on every opening copy, and the median was 0.01% better than the trader got.",
+          "Where the time goes: Hyperliquid pushes the trader's fill to the keeper in well under a second; the rest is reading the account and prices, then sending the order."
+        ],
+        "decision": "Agents now copy in parallel (4 workers), so the delay stays a couple of seconds as more agents follow the same trader. Any trade that expires before its agent handles it is counted on the keeper's status page.",
+        "caveats": "16 opening copies is a small sample, but they agree with each other."
+      }
+    },
+    {
+      "id": "03",
+      "date": "2026-12-01",
+      "kind": "Simulation",
+      "title": "Copy instantly, or wait for the trader's entry price?",
+      "verdict": "Copy instantly. Waiting misses the trades that run straight away, and those are the best ones.",
+      "stats": [
+        {
+          "k": "Trades simulated",
+          "v": "272"
+        },
+        {
+          "k": "Instant copy, avg per trade after fees",
+          "v": "+0.72%"
+        },
+        {
+          "k": "Wait for entry (60 min)",
+          "v": "+0.61%"
+        },
+        {
+          "k": "Win rate of trades that never came back",
+          "v": "84%"
+        }
+      ],
+      "visual": {
+        "type": "lines",
+        "series": [
+          {
+            "label": "COPY INSTANTLY",
+            "color": "accent"
+          },
+          {
+            "label": "WAIT FOR ENTRY (60 MIN)",
+            "color": "rose"
+          }
+        ],
+        "points": [
+          [
+            -0.97,
+            -0.94
+          ],
+          [
+            16.34,
+            16.55
+          ],
+          [
+            14.61,
+            15.23
+          ],
+          [
+            22.64,
+            13.93
+          ],
+          [
+            32.61,
+            24.08
+          ],
+          [
+            28.51,
+            20.15
+          ],
+          [
+            22.99,
+            14.81
+          ],
+          [
+            27.67,
+            19.67
+          ],
+          [
+            54.92,
+            47.11
+          ],
+          [
+            55.78,
+            47.38
+          ],
+          [
+            43.27,
+            35.06
+          ],
+          [
+            48.23,
+            40.19
+          ],
+          [
+            99.39,
+            88.29
+          ],
+          [
+            102.99,
+            92.08
+          ],
+          [
+            103.41,
+            92.68
+          ],
+          [
+            109.31,
+            98.76
+          ],
+          [
+            114.33,
+            105.58
+          ],
+          [
+            139.59,
+            125.08
+          ],
+          [
+            148.84,
+            133.52
+          ],
+          [
+            159.96,
+            144.18
+          ],
+          [
+            152.87,
+            137.2
+          ],
+          [
+            154.94,
+            139.44
+          ],
+          [
+            148.21,
+            138.45
+          ],
+          [
+            141.2,
+            131
+          ],
+          [
+            172.84,
+            162.82
+          ],
+          [
+            161.85,
+            152
+          ],
+          [
+            166.37,
+            156.71
+          ],
+          [
+            173.81,
+            163.39
+          ],
+          [
+            179.75,
+            167.62
+          ],
+          [
+            182.53,
+            170.31
+          ],
+          [
+            181.28,
+            169.16
+          ],
+          [
+            178.71,
+            166.49
+          ],
+          [
+            179.4,
+            167.01
+          ],
+          [
+            182.08,
+            169.92
+          ],
+          [
+            189.03,
+            176.62
+          ],
+          [
+            191.55,
+            179.32
+          ],
+          [
+            191.04,
+            178.57
+          ],
+          [
+            182.73,
+            170.29
+          ],
+          [
+            204.74,
+            182.16
+          ],
+          [
+            184.17,
+            161.77
+          ],
+          [
+            194.21,
+            171.9
+          ],
+          [
+            189.44,
+            167.32
+          ],
+          [
+            196.93,
+            174.99
+          ],
+          [
+            193.73,
+            165.53
+          ],
+          [
+            195.77,
+            166.71
+          ],
+          [
+            196.85,
+            166.9
+          ],
+          [
+            196.44,
+            166.52
+          ]
+        ],
+        "caption": "RUNNING TOTAL OF % RETURN PER TRADE, AFTER FEES, NOV 15 → DEC 1"
+      },
+      "breakdown": {
+        "question": "Should agents wait up to an hour for the price to come back to the trader's entry before copying, instead of copying right away?",
+        "method": [
+          "Took 16 days of fills from the 22 copyable and followed traders with price history, and rebuilt every trade they opened from flat: 272 trades.",
+          "Followed each one to the trader's own exit (or the current price if still open).",
+          "For each trade, checked whether the price came back to the trader's entry 1 to 60 minutes later, using 1-minute prices where Hyperliquid still has them (78 trades) and 5-minute prices otherwise.",
+          "Fees: 0.045% per side for instant market orders; 0.015% to enter with a resting order."
+        ],
+        "results": [
+          "The price came back to the trader's entry on 84% of trades, usually within 2 to 5 minutes: 60 minutes catches almost nothing 15 minutes doesn't.",
+          "Trades where it came back averaged +0.79% (61% won). Trades where it never came back averaged +0.95% and won 84% of the time: they ran straight away.",
+          "Per trade after fees: instant copy +0.72%, waiting 60 minutes +0.61%, waiting 30 minutes +0.60%. On the 78 trades with 1-minute prices: +0.22% instant against −0.01% waiting."
+        ],
+        "decision": "Agents keep copying instantly. A 15-minute order at the trader's entry, used only when an agent misses a trade, stays on the list until the missed-trade counter shows it's needed.",
+        "caveats": "16 days, and results swing a lot per trade (−17% to +23%). It uses the traders' own exits, not agents' stops or the +8% take profit. Trust the direction more than the exact numbers."
+      }
+    }
+  ]
+}

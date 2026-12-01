@@ -49,20 +49,24 @@
   <main class="main">
     <section style="display:flex;flex-direction:column;gap:20px">
       <div class="crumb"><a href="/app">Launchpad</a><span>/</span>Trading labs</div>
-      <div style="display:flex;flex-direction:column;gap:10px">
-        <span class="redact">Classified · clearance pending</span>
-        <h1>In the trading labs</h1>
-        <p class="muted" style="margin:0;max-width:620px">Something new is being built for the agents in here. It stays pixelated until it's ready to run.</p>
+      <div style="display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:16px">
+        <div style="display:flex;flex-direction:column;gap:10px">
+          <span class="labcount" id="labCount">LAB RECORD</span>
+          <h1>In the trading labs</h1>
+          <p class="muted" style="margin:0;max-width:640px">Every test, simulation and trading experiment we run with Echo agents is recorded here: what we asked, how we ran it, what we found and what we changed because of it. Real numbers from the runs, including the ones that didn't go our way.</p>
+        </div>
       </div>
-      <div class="labs-stage">
-        <canvas class="censor" data-censor="lab" data-block="12" data-seed="3" role="img" aria-label="A censored preview of the trading labs"></canvas>
+      <div class="lablog" id="labLog"><p class="muted">Loading the lab record…</p></div>
+      <div class="labnext">
+        <div class="labnext-head">
+          <span class="redact">Next experiment · classified</span>
+          <p class="muted">Something new is being built for the agents. It stays pixelated until it's ready to run, then its results land here like the rest.</p>
+        </div>
+        <div class="labs-stage">
+          <canvas class="censor" data-censor="lab" data-block="12" data-seed="3" role="img" aria-label="A censored preview of the next experiment"></canvas>
+        </div>
+        <p class="dbnote">Follow <a href="https://x.com/echolabsagents" target="_blank" rel="noopener">@echolabsagents</a> for the reveal.</p>
       </div>
-      <div class="labs-grid">
-        <div><span class="k">EXPERIMENT 01</span><canvas class="censor" data-censor="spark" data-block="8" data-seed="1" aria-hidden="true"></canvas><canvas class="censor" style="height:34px" data-censor="text" data-block="6" data-seed="21" aria-hidden="true"></canvas></div>
-        <div><span class="k">EXPERIMENT 02</span><canvas class="censor" data-censor="spark" data-block="8" data-seed="4" aria-hidden="true"></canvas><canvas class="censor" style="height:34px" data-censor="text" data-block="6" data-seed="33" aria-hidden="true"></canvas></div>
-        <div><span class="k">EXPERIMENT 03</span><canvas class="censor" data-censor="spark" data-block="8" data-seed="9" aria-hidden="true"></canvas><canvas class="censor" style="height:34px" data-censor="text" data-block="6" data-seed="47" aria-hidden="true"></canvas></div>
-      </div>
-      <p class="dbnote">Follow <a href="https://x.com/echolabsagents" target="_blank" rel="noopener">@echolabsagents</a> for the reveal.</p>
     </section>
   </main>
 </div>
@@ -80,5 +84,6 @@
 <script src="/js/wallet.js"></script>
 <script src="/js/censor.js"></script>
 <script src="/js/app.js"></script>
+<script src="/js/labs.js"></script>
 </body>
 </html>
