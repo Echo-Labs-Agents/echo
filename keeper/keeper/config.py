@@ -76,6 +76,7 @@ class Config:
     buyback_buys_per_day: int = 8
     copy_fresh_only: bool = True  # agents enter only with a leader's fresh trade, never join old positions
     copy_workers: int = 4  # agents rebalance in parallel on this many threads (one agent stays on one thread)
+    copy_min_bump: bool = True  # place copies under Hyperliquid's $10 minimum at $11 when the agent's caps allow
     paper_lab: bool = True  # simulated agents testing settings at live prices (never trades)
     ai_lab: bool = True        # six AI paper traders ($10k paper each) making their own perps calls (needs ANTHROPIC_API_KEY)
     ai_lab_every_min: int = 60  # how often each one decides
@@ -190,6 +191,7 @@ def load(require_chain: bool = True) -> Config:
         pool_burn_bps=int(_opt("POOL_BURN_BPS", "3000")),
         copy_fresh_only=_opt("COPY_FRESH_ONLY", "true").lower() in ("1", "true", "yes"),
         copy_workers=max(1, min(32, int(_opt("COPY_WORKERS", "4")))),
+        copy_min_bump=_bool("COPY_MIN_BUMP", "true"),
         paper_lab=_opt("PAPER_LAB", "true").lower() in ("1", "true", "yes"),
         ai_lab=_opt("AI_LAB", "true").lower() in ("1", "true", "yes"),
         ai_lab_every_min=max(15, int(_opt("AI_LAB_EVERY_MIN", "60"))),

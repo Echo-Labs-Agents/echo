@@ -25,6 +25,9 @@ from dataclasses import dataclass, field
 
 BPS = 10_000
 MIN_ORDER_USD = 10.0  # Hyperliquid's minimum order value
+# A copy that comes out under the minimum is placed at this size instead (a little over the minimum, so price
+# moves and size rounding don't push it back under), as long as the agent's caps allow it.
+MIN_BUMP_USD = 11.0
 
 
 @dataclass(frozen=True)
@@ -122,6 +125,40 @@ def plan_orders(
                 continue
         plans.append(OrderPlan(coin, delta, closing))
     return plans
+
+
+def floor_small(current: dict[str, float], target: dict[str, float], mids: dict[str, float], caps: Caps,
+                equity: float, min_usd: float = MIN_BUMP_USD) -> tuple[dict[str, float], set[str]]:
+    """Lift copies too small to place up to the minimum order, within the agent's caps.
+
+    A small agent copying a big trader often gets a target worth a couple of dollars, under Hyperliquid's $10
+    minimum, so the trade used to be skipped. Here a target under `min_usd` becomes `min_usd` on the same side
+    when that fits the per-coin cap and the gross cap. A position the agent already holds on that side is never
+    cut below `min_usd` (it would be left as dust); it is trimmed to `min_usd` at most, or kept.
+    Returns (targets, coins still too small to copy because the caps don't allow the minimum).
+    """
+    out = dict(target)
+    small: set[str] = set()
+    if equity <= 0:
+        return out, {c for c, t in target.items() if t}
+    per_coin_cap = equity * caps.max_position_bps / BPS * caps.max_leverage
+    gross_cap = equity * caps.max_leverage
+    for coin in sorted(target):
+        tgt, px = target[coin], mids.get(coin)
+        if not tgt or not px or abs(tgt) * px >= min_usd:
+            continue
+        side = 1.0 if tgt > 0 else -1.0
+        floor = side * min_usd / px
+        cur = current.get(coin, 0.0)
+        if cur and (cur > 0) == (tgt > 0):
+            out[coin] = cur if abs(cur) <= abs(floor) else floor
+            continue
+        others = sum(abs(t) * mids.get(c, 0.0) for c, t in out.items() if c != coin)
+        if min_usd <= per_coin_cap and others + min_usd <= gross_cap:
+            out[coin] = floor
+        else:
+            small.add(coin)
+    return out, small
 
 
 def gate_targets(current: dict[str, float], target: dict[str, float],

@@ -173,6 +173,7 @@ def main() -> None:
     if bridge and pool_burn.enabled:
         # leave what the burn is owed on Elysium, and bridge nothing while a payout's split isn't recorded yet
         bridge.reserve = lambda: (10**30 if getattr(jobs, "_pending_payout_tx", None) else pool_burn.owed())
+    copier.min_bump = cfg.copy_min_bump
     copier.start_workers(cfg.copy_workers)
     log.info("copying on %d workers", cfg.copy_workers)
     threading.Thread(target=jobs.loop, name="jobs", daemon=True).start()
@@ -233,6 +234,17 @@ def main() -> None:
             })
         return out
 
+    def copy_signals_view(q):
+        """What leader trades led to over the last N days (default 7): copied, or why not. ?agent= for one agent."""
+        import time as _t
+        days = max(1, min(14, int(q.get("days", "7") or 7)))
+        since = int((_t.time() - days * 86400) * 1000)
+        if q.get("agent"):
+            aid = int(q["agent"])
+            return {"days": days, "counts": db.signal_counts(aid, since), "recent": db.recent_signals(aid, 50)}
+        return {"days": days, "counts": db.signal_counts(None, since),
+                "byAgent": {str(k): v for k, v in db.signal_counts_by_agent(since).items()}}
+
     status_cache: dict = {"at": 0.0, "body": None}
 
     def status_view():
@@ -243,7 +255,8 @@ def main() -> None:
             body["hlTestnet"] = cfg.hl_testnet
             status_cache.update(at=_t.time(), body=body)
         # copy health: fresh trades that expired before their agent handled them (should stay ~0)
-        return {**status_cache["body"], "copyWorkers": cfg.copy_workers, "missedSignals": copier.missed_signals}
+        return {**status_cache["body"], "copyWorkers": cfg.copy_workers, "missedSignals": copier.missed_signals,
+                "copySignals7d": db.signal_counts(None, int((_t.time() - 7 * 86400) * 1000))}
 
     settled_reports = SettledReports(db, controls)
     settled = settled_reports.apply
@@ -542,6 +555,7 @@ def main() -> None:
         "/feed": lambda: db.recent_feed(50),
         # why each agent fill happened (one line per fill), for the agent terminal's activity list
         "/trade-reasons": lambda q: db.reasons_for(int(q.get("agent", "0")), 500),
+        "/copy-signals": copy_signals_view,
         "/leaders": lambda: [{**l, "copied": leader_perf.view()["leaders"].get(l["address"])}
                              for l in db.top_leaders(100)],
         "/leader-scorecard": lambda: {**leader_perf.view(), "benched": {

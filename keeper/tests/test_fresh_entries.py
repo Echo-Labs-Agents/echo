@@ -55,6 +55,7 @@ class DB:
     def push_feed(self, e): pass
     def agent(self, _): return None
     def set_agent(self, *a, **k): pass
+    def save_signal(self, *a, **k): pass
 
 
 def copier():

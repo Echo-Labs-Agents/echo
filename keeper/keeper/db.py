@@ -22,6 +22,9 @@ CREATE TABLE IF NOT EXISTS agent_state (
 CREATE TABLE IF NOT EXISTS trade_reasons (agent_id INTEGER NOT NULL, coin TEXT NOT NULL, time_ms INTEGER NOT NULL,
   reason TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS trade_reasons_agent ON trade_reasons(agent_id, time_ms);
+CREATE TABLE IF NOT EXISTS copy_signals (agent_id INTEGER NOT NULL, coin TEXT NOT NULL, leader TEXT,
+  time_ms INTEGER NOT NULL, outcome TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS copy_signals_agent ON copy_signals(agent_id, time_ms);
 CREATE TABLE IF NOT EXISTS feed (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
     ts_ms   INTEGER,
@@ -171,6 +174,34 @@ class DB:
     def reasons_for(self, agent_id: int, limit: int = 500) -> list[dict]:
         return [{"coin": r["coin"], "time": r["time_ms"], "reason": r["reason"]} for r in
                 self.q("SELECT coin, time_ms, reason FROM trade_reasons WHERE agent_id=? ORDER BY time_ms DESC LIMIT ?",
+                       (agent_id, limit))]
+
+    # ------------------------------------------------------------ copy signals: what each leader trade led to
+    def save_signal(self, agent_id: int, coin: str, leader: str | None, outcome: str, time_ms: int | None = None) -> None:
+        t = int(time_ms if time_ms is not None else time.time() * 1000)
+        self.x("INSERT INTO copy_signals(agent_id, coin, leader, time_ms, outcome) VALUES (?,?,?,?,?)",
+               (agent_id, coin, leader, t, outcome))
+        if t % 100 == 0:   # keep two weeks
+            self.x("DELETE FROM copy_signals WHERE time_ms < ?", (t - 14 * 86_400_000,))
+
+    def signal_counts(self, agent_id: int | None, since_ms: int) -> dict[str, int]:
+        if agent_id is None:
+            rows = self.q("SELECT outcome, COUNT(*) n FROM copy_signals WHERE time_ms>=? GROUP BY outcome", (since_ms,))
+        else:
+            rows = self.q("SELECT outcome, COUNT(*) n FROM copy_signals WHERE agent_id=? AND time_ms>=? GROUP BY outcome",
+                          (agent_id, since_ms))
+        return {r["outcome"]: r["n"] for r in rows}
+
+    def signal_counts_by_agent(self, since_ms: int) -> dict[int, dict[str, int]]:
+        out: dict[int, dict[str, int]] = {}
+        for r in self.q("SELECT agent_id, outcome, COUNT(*) n FROM copy_signals WHERE time_ms>=? GROUP BY agent_id, outcome",
+                        (since_ms,)):
+            out.setdefault(r["agent_id"], {})[r["outcome"]] = r["n"]
+        return out
+
+    def recent_signals(self, agent_id: int, limit: int = 50) -> list[dict]:
+        return [{"coin": r["coin"], "leader": r["leader"], "time": r["time_ms"], "outcome": r["outcome"]} for r in
+                self.q("SELECT coin, leader, time_ms, outcome FROM copy_signals WHERE agent_id=? ORDER BY time_ms DESC LIMIT ?",
                        (agent_id, limit))]
 
     def recent_feed(self, n: int = 50) -> list[dict]:

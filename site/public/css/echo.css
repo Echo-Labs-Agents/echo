@@ -974,3 +974,14 @@ html::-webkit-scrollbar-thumb { border-color: var(--bg); }
 .labtab.br .br-hero { max-width: 980px; }
 .labtabs.page { overflow-x: auto; scrollbar-width: none; }
 @media (max-width: 520px) { .labtabs.page button { padding: 12px 12px; font-size: 12px; letter-spacing: .08em; white-space: nowrap; } }
+
+/* agent terminal: what its traders' moves led to */
+.sig-note { margin: 0; padding: 10px 12px 0; font-size: 11.5px; line-height: 1.55; }
+.sig-table td { vertical-align: middle; }
+.sig-table td:first-child { white-space: normal; }
+.sig-table .sig-n { text-align: right; white-space: nowrap; width: 1%; }
+.sig-table .sig-bar { width: 34%; }
+.sig-table .sig-bar i { display: block; height: 6px; background: var(--line2); }
+.sig-table .sig-bar i.accent { background: var(--accent); }
+.sig-table .sig-bar i.rose { background: var(--rose); }
+.sig-table td.accent { color: var(--accent); } .sig-table td.rose { color: var(--rose); }

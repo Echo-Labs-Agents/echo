@@ -26,7 +26,7 @@ from .feed import Feed
 from .hl import HL, direction, order_ok
 from .leader_perf import effective_leaders
 from .reasons import trade_reason
-from .sizing import MIN_ORDER_USD, Book, daily_stop_hit, gate_targets, plan_orders, round_size, target_positions
+from .sizing import MIN_ORDER_USD, Book, daily_stop_hit, floor_small, gate_targets, plan_orders, round_size, target_positions
 
 log = logging.getLogger("copier")
 
@@ -48,6 +48,7 @@ class Copier:
                  controls: Controls | None = None):
         self.hl, self.chain, self.db, self.feed = hl, chain, db, feed
         self.controls = controls or Controls(db)
+        self.min_bump = True   # lift copies under the $10 minimum to $11 when caps allow (config COPY_MIN_BUMP)
         self.slippage = slippage
         self.dry_run = dry_run
         self.agents: dict[int, Agent] = {}
@@ -319,6 +320,17 @@ class Copier:
         self._leader_cache[address] = (time.time(), b)
         return b
 
+    def _signal(self, agent_id: int, coin: str | None, outcome: str) -> None:
+        """Record what a leader's trade led to for this agent (copied, or why not). Only for the per-coin pass
+        a leader fill triggers; the periodic full reconcile isn't a signal."""
+        if not coin or getattr(self, "db", None) is None:
+            return
+        trig = self.trigger.get((agent_id, coin))
+        try:
+            self.db.save_signal(agent_id, coin, trig[0] if trig else None, outcome)
+        except Exception:  # noqa: BLE001 - bookkeeping must never stop copying
+            log.exception("save signal")
+
     def rebalance(self, agent_id: int, only: str | None = None) -> None:
         a = self.agents.get(agent_id)
         if not a or a.status != "Live" or not int(a.vault, 16):
@@ -334,12 +346,14 @@ class Copier:
         self.equity[agent_id] = equity
 
         if self._stop_check(agent_id, a, equity):
+            self._signal(agent_id, only, "daily_stop")
             self.stop(a, vault_book, reason="daily stop")
             return
 
         # deployer controls: pause, agent-wide stop/target, tighter caps, size, coin filters, benched coins
         ctl = self.controls.get(agent_id)
         if ctl["paused"]:
+            self._signal(agent_id, only, "paused")
             if vault_book.positions:
                 self.flatten(a, vault_book, "paused")
             return
@@ -347,6 +361,7 @@ class Copier:
         r = self.controls.row(agent_id)
         hit = agent_exit(equity, r["baseline"] if r else None, r["peak"] if r else None, ctl)
         if hit:
+            self._signal(agent_id, only, "paused")
             self.controls.pause(agent_id, hit)
             self.flatten(a, vault_book, hit)
             self._event(a, "paused", reason=hit)
@@ -355,42 +370,78 @@ class Copier:
 
         leaders = [self._leader_book(l) for l in self.leaders_for(a)]
         mids = self.hl.mids()
-        target = target_positions(equity, leaders, mids, caps, self.hl.coin_max_leverage())
-        target, release = adjust_targets(target, ctl, self.controls.bench(agent_id))
+        raw = target_positions(equity, leaders, mids, caps, self.hl.coin_max_leverage())
+        bench = self.controls.bench(agent_id)
+        target, release = adjust_targets(raw, ctl, bench)
         if release:
             self.controls.release(agent_id, release)
         current = vault_book.positions
+        # copies under Hyperliquid's $10 minimum are placed at the minimum when the caps allow it
+        too_small: set[str] = set()
+        if getattr(self, "min_bump", True):
+            target, too_small = floor_small(current, target, mids, caps, equity)
         if only:
             target = {only: target[only]} if only in target else {}
             current = {only: current[only]} if only in current else {}
+        outcome = None
         if self.fresh_only:
             # never buy into positions leaders already held: enter only with a leader's own trade
             hit = self._fresh.pop((agent_id, only), None) if only else None
             sides = hit[0] if hit and time.time() - hit[1] < FRESH_SECS else set()
             if hit and not sides:
                 self.missed_signals += 1
+                outcome = "expired"
                 log.warning("agent %s: %s signal expired before it was handled (%.0fs)", agent_id, only, time.time() - hit[1])
             if sides and only and not current.get(only) and target.get(only) and self._late_join(agent_id, only, mids):
                 sides = set()
+                outcome = "late_join"
             target = gate_targets(current, target, {only} if "B" in sides else set(), {only} if "A" in sides else set())
 
         meta = self.hl.meta()
         max_lev = self.hl.coin_max_leverage()
-        for p in plan_orders(current, target, mids):
+        plans = plan_orders(current, target, mids)
+        if only and not any(p.coin == only for p in plans):
+            if outcome is None:
+                if raw.get(only) and not target.get(only) and not current.get(only):
+                    outcome = "benched" if only in bench else "filtered"
+                elif only in too_small:
+                    outcome = "balance_too_small"
+                elif target.get(only, 0.0) == current.get(only, 0.0):
+                    px = mids.get(only) or 0.0
+                    cap = equity * caps.max_position_bps / 10_000 * caps.max_leverage
+                    outcome = "at_cap" if current.get(only) and abs(current[only]) * px >= 0.95 * cap else "no_change"
+                else:
+                    outcome = "small_change"
+            self._signal(agent_id, only, outcome)
+        for p in plans:
             if p.coin not in meta:
                 continue
             if self.dry_run:
                 log.info("DRY_RUN agent %s %s %+f%s", agent_id, p.coin, p.delta, " (close)" if p.closing else "")
+                if p.coin == only:
+                    self._signal(agent_id, only, "copied")
                 continue
             if p.closing:
                 resp = self.hl.close(a.vault, p.coin, self.slippage)
             else:
-                size = round_size(p.delta, int(meta[p.coin]["szDecimals"]))
+                dec = int(meta[p.coin]["szDecimals"])
+                size = round_size(p.delta, dec)
+                px = mids.get(p.coin) or 0.0
+                if px and abs(size) * px < MIN_ORDER_USD:
+                    # rounding toward zero took it under the minimum: one size step up instead, if the cap allows
+                    size = round_size(size + (10 ** -dec if p.delta > 0 else -(10 ** -dec)), dec)
+                    if abs(size + current.get(p.coin, 0.0)) * px > equity * caps.max_position_bps / 10_000 * caps.max_leverage:
+                        size = 0
                 if size == 0:
+                    if p.coin == only:
+                        self._signal(agent_id, only, "small_change")
                     continue
                 self.hl.ensure_leverage(a.vault, p.coin, min(caps.max_leverage, max_lev.get(p.coin, 1)))
                 resp = self.hl.market(a.vault, p.coin, size, self.slippage)
-            if not order_ok(resp):
+            ok = order_ok(resp)
+            if p.coin == only:
+                self._signal(agent_id, only, "copied" if ok else "order_failed")
+            if not ok:
                 log.warning("order agent %s %s %+f failed: %s", agent_id, p.coin, p.delta, resp)
 
     def default_tp(self, agent_id: int) -> float | None:

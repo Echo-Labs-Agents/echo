@@ -546,6 +546,40 @@
       if (r.ok) { S.reasons = await r.json(); renderActivity(); }
     } catch (_) {}
   }
+  // what each of its traders' moves led to over the last 7 days (keeper /copy-signals)
+  const SIG = {
+    copied: ["Copied", "accent"],
+    balance_too_small: ["Too small to copy at its balance", "rose"],
+    late_join: ["Price already >2% past the trader's entry", ""],
+    expired: ["Signal went stale before it could act", "rose"],
+    no_change: ["Didn't change its position", "muted"],
+    small_change: ["Change too small to trade", "muted"],
+    at_cap: ["Already at its size limit", ""],
+    benched: ["Coin paused after a stop", ""],
+    filtered: ["Blocked by its coin filter", ""],
+    paused: ["Agent paused", ""],
+    daily_stop: ["Daily stop hit", "rose"],
+    order_failed: ["Order failed", "rose"],
+  };
+  async function loadSignals() {
+    const base = (Echo.cfg.keeperUrl || "").replace(/\/$/, "");
+    const card = document.getElementById("sigCard");
+    if (!base || !card) return;
+    try {
+      const r = await fetch(`${base}/copy-signals?agent=${id}`, { cache: "no-store" });
+      if (!r.ok) return;
+      const d = await r.json(), rows = Object.entries(d.counts || {}).sort((a, b) => (a[0] === "copied" ? -1 : b[0] === "copied" ? 1 : b[1] - a[1]));
+      const total = rows.reduce((n, [, c]) => n + c, 0);
+      card.hidden = !total;
+      if (!total) return;
+      document.querySelector("#sigTable tbody").innerHTML = rows.map(([k, c]) => {
+        const [label, cls] = SIG[k] || [k.replace(/_/g, " "), ""];
+        const pct = Math.round((c / total) * 100);
+        return `<tr><td class="${cls}">${Echo.esc(label)}</td><td class="sig-n">${c}</td>
+          <td class="sig-bar"><i class="${cls}" style="width:${Math.max(2, pct)}%"></i></td><td class="sig-n muted">${pct}%</td></tr>`;
+      }).join("");
+    } catch (_) {}
+  }
   function reasonFor(t) {
     let best = null, gap = 10000;
     for (const r of S.reasons) {
@@ -796,8 +830,9 @@
   Echo.startFeed();
   Echo.loadStatus();
   Echo.api("/leaders").then((l) => { S.scored = l || []; if (S.agent) renderHero(); }).catch(() => {});
-  loadAgent().then(() => { setView(S.view, false); loadPayments(); loadReasons(); });
+  loadAgent().then(() => { setView(S.view, false); loadPayments(); loadReasons(); loadSignals(); });
   setInterval(loadReasons, 60000);
+  setInterval(loadSignals, 120000);
   loadFunding();
   loadBreakdown();
   setInterval(loadBreakdown, 300000);
