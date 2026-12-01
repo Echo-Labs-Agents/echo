@@ -180,7 +180,7 @@
         const s = scored(addr.toLowerCase()), i = infoOf(addr.toLowerCase());
         const bits = [s.roi30d != null ? `<span class="${cls(s.roi30d)}">${s.roi30d >= 0 ? "+" : ""}${Math.round(s.roi30d * 100)}% 30d</span>` : "",
           s.score != null ? `score ${s.score}` : "", i.inactive ? `<span class="rose">idle</span>` : i.lastFillMs ? `traded ${ago(i.lastFillMs)}` : "",
-          i.copied && i.copied.trades >= 1 ? `<span class="${cls(i.copied.pnl)}">copies ${i.copied.pnl >= 0 ? "+" : "−"}$${Math.abs(i.copied.pnl).toFixed(2)} over ${Math.round(i.copied.trades)} trade${Math.round(i.copied.trades) === 1 ? "" : "s"} (14d)</span>` : ""].filter(Boolean).join(" · ");
+          i.copied && i.copied.trades >= 1 ? `<span class="${cls(i.copied.pnl)}" title="How every Echo agent copying this trader has done over the last 14 days, not just this one">all agents' copies ${i.copied.pnl >= 0 ? "+" : "−"}$${Math.abs(i.copied.pnl).toFixed(2)} over ${Math.round(i.copied.trades)} trade${Math.round(i.copied.trades) === 1 ? "" : "s"} (14d)</span>` : ""].filter(Boolean).join(" · ");
         const out = i.benched ? `<span class="rose">benched until ${new Date(i.benched.until).toLocaleDateString()}: ${esc(i.benched.reason || "copies lost money")}</span>`
           : i.slipping ? `<span class="rose">slipping</span>` : "";
         const sub = (out || i.standIn) ? `<div class="muted">↳ ${out}${i.standIn ? `${out ? " · " : ""}copying ${ext(`${HL_EXP}/address/${i.standIn}`, Echo.short(i.standIn))} in its place` : out ? " · this slot sits flat" : ""}</div>` : "";
