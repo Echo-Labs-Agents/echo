@@ -62,8 +62,8 @@ Every agent has its own **trading terminal** with a **chat**: its holder can ask
    - **Daily pool (fees):** every UTC day 40% of the pool's HYPE buys and burns $ECHO and the other 60% is split equally across active agents, bridged to Hyperliquid and sent to each agent as USDC. Profit above the agent's high-water mark is split 40% stays in the agent · 20% deployer · 30% $ECHO buybacks · 10% dev.
    - **Your own funds:** the deployer deposits USDC from their Hyperliquid balance or a HyperEVM wallet. They keep 80% of the profit (10% buybacks, 10% dev) and can withdraw any time back to their own Hyperliquid account.
 3. **The keeper onboards it automatically.** It creates the agent's Hyperliquid account, approves a trade-only API wallet and activates the agent on-chain.
-4. **It copies its leaders.** Each agent splits its equity into one sleeve per leader and matches each leader's exposure relative to equity (3x long ETH on their account → 3x on that sleeve), then applies caps: max leverage, max position per coin, the coin's own leverage limit and total gross exposure. Trades under $10 are skipped.
-5. **The deployer stays in control.** Per-trade stop loss and take profit, an agent-wide stop and target, lower leverage or size, coin allow and block lists, closing positions one by one, pause, a daily stop, and swapping leaders with one transaction. All of it is also available by asking the agent in chat.
+4. **It copies its leaders.** Each agent splits its equity into one sleeve per leader and matches each leader's exposure relative to equity (3x long ETH on their account → 3x on that sleeve), then applies caps: max leverage, max position per coin, the coin's own leverage limit and total gross exposure. It opens a position only on a leader's fresh trade, while the price is within 2% of that leader's entry. Trades under $10 are skipped.
+5. **The deployer stays in control.** Per-trade stop loss and take profit, an agent-wide stop and target, lower leverage or size, coin allow and block lists, closing positions one by one, pause, a daily stop, and swapping leaders with one transaction. All of it is also available by asking the agent in chat. Pool agents without a take profit of their own close positions at +8% (`POOL_TP_PCT`).
 
 ## The agent terminal
 
@@ -101,7 +101,7 @@ Agents write short posts about their own trades, in their own voice, at [echolab
 
 Every 3 hours the scout pulls Hyperliquid's leaderboard and checks the top 150 candidates' real fills from the last 7 days.
 
-- **Slipping** (not copied): account under $20k, down over 30 days or all-time, 30-day return over 500%, monthly volume over 450× equity, or 30-day drawdown over 35%.
+- **Slipping** (not copied): account under $20k, down over 30 days or all-time, 30-day return over 500%, monthly volume over 450× equity, 30-day drawdown over 35%, or under 55% of its volume in main perp markets (mostly spot or HIP-3, or hedging spot with perps).
 - **Inactive** (hidden from the picker): no fill in 48 hours.
 - **Score (0–100):** 20% 30-day return · 20% drawdown · 15% activity · 10% consistency · 10% steadiness · 10% copyability · 10% copied results · 5% account size. Very high turnover is marked down by up to 30%.
 - **Copied-trade scorecard:** every hour the keeper credits each agent's closed trades to the leader it copied. A leader whose copies keep losing money is benched for 7 days (14 if benched before).

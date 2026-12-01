@@ -29,6 +29,10 @@ log = logging.getLogger("copier")
 
 LEADER_CACHE_SECS = 3.0
 FRESH_SECS = 60.0  # a leader trade older than this no longer counts as a fresh entry signal
+# A fresh trade can be a leader adding to a position opened long ago. Entering then would buy the whole old
+# position at today's price, so an agent only opens a coin while the price is still this close to that
+# leader's average entry.
+JOIN_MAX_MOVE_PCT = 2.0
 PNL_CACHE_SECS = 30.0
 
 
@@ -48,6 +52,8 @@ class Copier:
         # pool's money, the platform's call. Own-funds agents keep the tier their deployer chose.
         self.modes = None
         self.pool_risk: int | None = None
+        # pool agents whose holder set no take profit of their own get this one (config POOL_TP_PCT)
+        self.pool_tp: float | None = None
         self._tier_caps: dict[int, object] = {}
         self.by_leader: dict[str, set[int]] = defaultdict(set)
         self.by_vault: dict[str, int] = {}
@@ -313,6 +319,8 @@ class Copier:
             # never buy into positions leaders already held: enter only with a leader's own trade
             hit = self._fresh.pop((agent_id, only), None) if only else None
             sides = hit[0] if hit and time.time() - hit[1] < FRESH_SECS else set()
+            if sides and only and not current.get(only) and target.get(only) and self._late_join(agent_id, only, mids):
+                sides = set()
             target = gate_targets(current, target, {only} if "B" in sides else set(), {only} if "A" in sides else set())
 
         meta = self.hl.meta()
@@ -334,21 +342,46 @@ class Copier:
             if not order_ok(resp):
                 log.warning("order agent %s %s %+f failed: %s", agent_id, p.coin, p.delta, resp)
 
+    def default_tp(self, agent_id: int) -> float | None:
+        """The pool take profit, for a pool agent (own-funds agents only get the one their holder sets)."""
+        if self.pool_tp and self.modes is not None and self.modes.get(agent_id) == "pool":
+            return self.pool_tp
+        return None
+
+    def _late_join(self, agent_id: int, coin: str, mids: dict) -> bool:
+        """True when the leader whose trade woke the agent has held this coin since the price was more than
+        JOIN_MAX_MOVE_PCT away: the trade adds to an old position, and the agent stays out of it."""
+        trig = self.trigger.get((agent_id, coin))
+        if not trig:
+            return False
+        entry = self._leader_book(trig[0]).entries.get(coin)
+        mid = mids.get(coin)
+        if not entry or not mid:
+            return False
+        move = abs(mid / entry - 1) * 100
+        if move <= JOIN_MAX_MOVE_PCT:
+            return False
+        log.info("agent %s: not joining %s, %s's position opened at %s and the price has moved %.1f%%",
+                 agent_id, coin, trig[0][:10], entry, move)
+        return True
+
     def check_exits(self) -> None:
-        """Per-position stop loss / take profit for agents that set them (runs every few seconds)."""
+        """Per-position stop loss / take profit for agents that set them, and the pool take profit for pool
+        agents that didn't (runs every few seconds)."""
         mids = None
         for a in list(self.agents.values()):
             if a.status != "Live" or not int(a.vault, 16) or not self.hl.has_key(a.vault):
                 continue
             ctl = self.controls.get(a.id)
-            if ctl["paused"] or not (ctl["slPct"] or ctl["tpPct"]):
+            tp = ctl["tpPct"] or self.default_tp(a.id)
+            if ctl["paused"] or not (ctl["slPct"] or tp):
                 continue
             book = self.hl.book(a.vault)
             if not book.positions:
                 continue
             mids = mids or self.hl.mids()
             for coin, size in book.positions.items():
-                why = exit_hit(size, book.entries.get(coin, 0), mids.get(coin, 0), ctl["slPct"], ctl["tpPct"])
+                why = exit_hit(size, book.entries.get(coin, 0), mids.get(coin, 0), ctl["slPct"], tp)
                 if not why:
                     continue
                 log.info("agent %s %s %s: closing", a.id, coin, why)

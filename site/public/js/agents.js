@@ -735,6 +735,7 @@
     const parts = [];
     if (c.slPct) parts.push(`SL ${c.slPct}%`);
     if (c.tpPct) parts.push(`TP ${c.tpPct}%`);
+    else if (a.defaultTp) parts.push(`TP ${a.defaultTp}% (pool default)`);
     if (c.maxDrawdownPct) parts.push(`agent stop −${c.maxDrawdownPct}%`);
     if (c.takeProfitPct) parts.push(`target +${c.takeProfitPct}%`);
     if (c.maxLeverage) parts.push(`max ${c.maxLeverage}x`);
@@ -762,7 +763,7 @@
       ${posFields(a)}
       <div class="actl-grid">
         <label>Stop loss <i>per position, % price move</i><span class="actl-in"><input name="slPct" type="number" min="0.5" max="90" step="0.5" placeholder="off" value="${v(c.slPct)}">%</span></label>
-        <label>Take profit <i>per position, % price move</i><span class="actl-in"><input name="tpPct" type="number" min="0.5" max="1000" step="0.5" placeholder="off" value="${v(c.tpPct)}">%</span></label>
+        <label>Take profit <i>per position, % price move</i><span class="actl-in"><input name="tpPct" type="number" min="0.5" max="1000" step="0.5" placeholder="${a.defaultTp ? a.defaultTp + " (pool default)" : "off"}" value="${v(c.tpPct)}">%</span></label>
         <label>Agent stop <i>pause if equity falls from its peak</i><span class="actl-in"><input name="maxDrawdownPct" type="number" min="1" max="90" step="1" placeholder="off" value="${v(c.maxDrawdownPct)}">%</span></label>
         <label>Agent target <i>pause once up this much</i><span class="actl-in"><input name="takeProfitPct" type="number" min="1" max="1000" step="1" placeholder="off" value="${v(c.takeProfitPct)}">%</span></label>
         <label>Max leverage<select name="maxLeverage">${levOpts}</select></label>
@@ -1073,7 +1074,7 @@
           account: acct, equity: src.equity, risk: src.risk, caps: src.caps, deployer: (src.deployer || "").toLowerCase(),
           controls: src.controls || a.controls || null, mode: src.mode || "pool", modeLocked: !!src.modeLocked,
           hwm: src.hwm_usd, leaderInfo: src.leaderInfo || [], payments: src.payments || null,
-          poolFunding: src.poolFunding || null, dip: src.dip || null });
+          poolFunding: src.poolFunding || null, dip: src.dip || null, defaultTp: src.defaultTpPct || null });
         const pl = a.pendingLeaders;
         if (pl && Date.now() < pl.until && a.leaders.slice().sort().join() !== pl.list.slice().sort().join()) a.leaders = pl.list.slice();
         else a.pendingLeaders = null;

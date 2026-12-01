@@ -50,6 +50,7 @@ def main() -> None:
     modes = Modes(db)
     copier = Copier(hl, chain, db, feed, cfg.slippage, cfg.dry_run, controls)
     copier.pool_risk, copier.modes = cfg.pool_risk, modes
+    copier.pool_tp = cfg.pool_tp_pct
     copier.fresh_only = cfg.copy_fresh_only
     try:
         chain.check_wiring()  # pool + splitter must belong to this registry
@@ -213,6 +214,7 @@ def main() -> None:
                 "caps": {"maxLeverage": a.caps.max_leverage, "maxPositionBps": a.caps.max_position_bps,
                          "dailyStopBps": a.caps.daily_stop_bps},
                 "controls": controls.public(a.id),
+                "defaultTpPct": copier.default_tp(a.id),   # the pool take profit, used while controls.tpPct is unset
                 "mode": modes.get(a.id),
                 "dip": dips.view(a.id),
                 "leaderInfo": [leader_info(a, l, benches, standins, copied) for l in a.leaders],

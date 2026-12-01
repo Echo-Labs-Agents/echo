@@ -91,3 +91,24 @@ def test_a_stale_leader_trade_does_not_count_as_fresh(monkeypatch):
     c._fresh[(1, "BTC")] = (sides, 0.0)   # e.g. the agent was paused when it happened, long ago
     c.rebalance(1, only="BTC")
     assert hl.orders == []
+
+
+def _fresh_eth(monkeypatch, leader_entry):
+    import keeper.copier as cp
+    monkeypatch.setattr(cp, "effective_caps", lambda caps, ctl: caps)
+    monkeypatch.setattr(cp, "adjust_targets", lambda t, ctl, bench: (t, []))
+    monkeypatch.setattr(cp, "agent_exit", lambda *a: None)
+    c, hl = copier()
+    hl.leader = Book(account_value=100_000.0, positions={"BTC": 2.0, "ETH": 20.0}, entries={"ETH": leader_entry})
+    c._on_leader_fills({"data": {"user": LEADER, "fills": [{"coin": "ETH", "side": "B", "time": 1}]}})
+    c.rebalance(1, only="ETH")
+    return hl
+
+
+def test_a_leader_adding_to_an_old_position_far_from_its_entry_is_not_joined(monkeypatch):
+    assert _fresh_eth(monkeypatch, 2_600.0).orders == []          # ETH 3000 vs the leader's 2600 entry: +15%
+
+
+def test_a_fresh_position_near_the_leaders_entry_is_joined(monkeypatch):
+    hl = _fresh_eth(monkeypatch, 2_985.0)                          # 0.5% from the leader's entry
+    assert [o[0] for o in hl.orders] == ["ETH"] and hl.orders[0][1] > 0

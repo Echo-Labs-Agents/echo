@@ -76,6 +76,7 @@ class Config:
     buyback_buys_per_day: int = 8
     copy_fresh_only: bool = True  # agents enter only with a leader's fresh trade, never join old positions
     pool_risk: int | None = 1  # pool agents trade at this tier's caps whatever they deployed with (None = their own)
+    pool_tp_pct: float | None = 8.0  # pool agents without their own take profit close a position at +this % (None = off)
     pool_burn_bps: int = 3000  # share of each daily pool payout bought and burned (0 = off)
 
     # Funding (automatic swap + send). The funding wallet only ever holds ~one day's pool.
@@ -117,6 +118,17 @@ def _risk(v: str) -> int | None:
     return r
 
 
+def _pct_or_off(v: str) -> float | None:
+    """POOL_TP_PCT: a price move in %, or empty / 'off' / 0 for none."""
+    v = (v or "").strip().lower()
+    if v in ("", "off", "none", "0"):
+        return None
+    x = float(v)
+    if not 0.5 <= x <= 90:
+        raise ValueError("POOL_TP_PCT must be between 0.5 and 90, or off")
+    return x
+
+
 def load(require_chain: bool = True) -> Config:
     get = _req if require_chain else (lambda n: _opt(n, ""))
     return Config(
@@ -141,6 +153,7 @@ def load(require_chain: bool = True) -> Config:
         base_rpc_url=_opt("BASE_RPC_URL", "https://mainnet.base.org"),
         base_topup_usd=float(_opt("BASE_TOPUP_USD", "3")),
         pool_risk=_risk(_opt("POOL_RISK", "1")),
+        pool_tp_pct=_pct_or_off(_opt("POOL_TP_PCT", "8")),
         pool_payments=_bool("POOL_PAYMENTS", "false"),
         pool_pay_daily_usd=float(_opt("POOL_PAY_DAILY_USD", "0.25")),
         pool_pay_per_usd=float(_opt("POOL_PAY_PER_USD", "0.05")),

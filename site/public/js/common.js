@@ -121,7 +121,12 @@
     if (ev.type === "leaders") return { title: "NEW LEADERS", color: "var(--accent)", detail: `${ev.name} now copies ${(ev.leaders || []).map((l) => Echo.short(l)).join(", ")}`, via: "deployer's choice" };
     if (ev.type === "live") return { title: "LIVE", color: "var(--accent)", detail: `${ev.name} is set up${ev.mode === "own" ? " on its own funds" : ""}`, via: "new agent" };
     if (ev.type === "withdrawn") return { title: "WITHDRAWN", color: "var(--muted)", detail: `${Echo.usd(ev.usd)} to its deployer`, via: ev.fee ? `fee ${Echo.usd(ev.fee)}` : "own funds" };
-    if (ev.type === "exit") return { title: ev.reason === "take profit" ? "TAKE PROFIT" : "STOP LOSS", color: ev.reason === "take profit" ? "var(--accent)" : "var(--rose)", detail: `${ev.coin}-PERP closed`, via: "deployer's control" };
+    if (ev.type === "exit") {
+      // per-position stop loss / take profit, or a close the holder asked for (Close button, chat)
+      const x = { "take profit": ["TAKE PROFIT", "var(--accent)", "agent's controls"], "stop loss": ["STOP LOSS", "var(--rose)", "agent's controls"] }[ev.reason]
+        || ["CLOSED", "var(--muted)", "closed by its holder"];
+      return { title: x[0], color: x[1], detail: `${ev.coin}-PERP closed`, via: x[2] };
+    }
     if (ev.type === "paused") return { title: "PAUSED", color: ev.reason === "profit target" ? "var(--accent)" : "var(--rose)", detail: ev.reason === "profit target" ? "profit target hit, positions closed" : "agent stop hit, positions closed", via: "deployer's control" };
     if (ev.type === "stop") return { title: "STOPPED", color: "var(--rose)", detail: ev.reason || "daily stop", via: "resumes next UTC day" };
     if (ev.type === "stop_pending") return { title: "STOPPING", color: "var(--rose)", detail: `${ev.name}: daily stop hit, closing positions`, via: "retrying until flat" };

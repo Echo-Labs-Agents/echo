@@ -90,3 +90,14 @@ def test_market_profile_kinds_and_copyable_share():
     assert m["kinds"]["majors"] == pytest.approx(0.597, abs=0.002) and m["kinds"]["hip3"] == pytest.approx(0.338, abs=0.002)
     assert m["copyable"] == pytest.approx(1 - 0.338 - 0.030, abs=0.003)
     assert market_profile([]) is None and market_profile([{"coin": "BTC", "px": "x", "sz": "1"}]) is None
+
+
+def test_wallets_trading_mostly_spot_or_hip3_count_as_slipping():
+    act = lambda copyable: {"checked": True, "lastFillMs": NOW - H, "fills7d": 40, "activeDays7d": 5,
+                            "markets": {"kinds": {}, "top": [], "copyable": copyable}}
+    hedger = scout.metrics(row("0xA"), 0.05, act(0.5), NOW)      # HYPE perp short against HYPE spot: half spot
+    assert hedger["slipping"] and any("spot or HIP-3" in r for r in hedger["reasons"])
+    assert scout.metrics(row("0xB"), 0.05, act(0.0), NOW)["slipping"]          # all HIP-3
+    ok = scout.metrics(row("0xC"), 0.05, act(0.575), NOW)                       # mostly majors, some HIP-3
+    assert not ok["slipping"] and ok["reasons"] == []
+    assert not scout.metrics(row("0xD"), 0.05, {"checked": True, "lastFillMs": NOW - H, "fills7d": 0}, NOW)["slipping"]

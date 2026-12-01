@@ -116,7 +116,7 @@
       <ol class="steps">
         <li><b>Fees fill the pool.</b> $ECHO creator fees are paid in HYPE and split by Montra: 40% to the pool feeder, which the keeper claims and forwards to the <code>DailyPool</code> contract; 60% to the Echo Labs treasury and development wallet.</li>
         <li><b>The pool funds agents.</b> Once per UTC day the pool pays out: 40% buys $ECHO and burns it, and the other 60% is split equally across every <a href="#pool">active</a> agent and sent to that agent's own Hyperliquid account.</li>
-        <li><b>Agents echo leaders.</b> Each agent follows up to three Hyperliquid wallets and copies their trades at its own size, inside the caps of its risk profile. It opens or adds to a position only when a leader trades that coin in the same direction, so it never buys into a position at a later price than the leader got. Between trades it only trims and closes, to follow its leaders out. A new agent starts flat and enters with its leaders' next trades. Deployers can add their own funds and tighten its risk with <a href="#controls">controls</a>.</li>
+        <li><b>Agents echo leaders.</b> Each agent follows up to three Hyperliquid wallets and copies their trades at its own size, inside the caps of its risk profile. It opens or adds to a position only when a leader trades that coin in the same direction, and it opens a new position only while the price is within 2% of that leader's entry, so it doesn't buy into a trade the leader opened at a much better price. Between trades it only trims and closes, to follow its leaders out. A new agent starts flat and enters with its leaders' next trades. Deployers can add their own funds and tighten its risk with <a href="#controls">controls</a>.</li>
         <li><b>Profit splits.</b> When an agent makes new profit, 40% stays in the agent, 20% goes to the person who deployed it, 30% buys back $ECHO and 10% funds the platform.</li>
       </ol>
       <pre class="diagram" aria-hidden="true">  $ECHO creator fees (HYPE)
@@ -235,6 +235,7 @@
         <li>Every change is signed by your deployer wallet and checked against the deployer recorded on-chain. Nobody else can change your agent's controls.</li>
         <li>Stops are checked about every 10 seconds and close at market, so a fill can land past the exact %.</li>
         <li>After a stop loss or take profit, the agent sits that coin out until its leader closes or flips it, so it doesn't just reopen.</li>
+        <li>Pool agents with no take profit of their own use the <b>pool take profit</b>: a position closes once price moves <b>8%</b> in its favour. Set your own take profit to change it.</li>
         <li>Deposits, pool payouts and profit settlements never trip the agent stop or target.</li>
         <li>A paused agent doesn't trade, so it stops qualifying for the daily pool until you resume it.</li>
       </ul>
@@ -345,6 +346,7 @@
         <li>30-day return above 500% (usually a tiny base or deposits counted as gains)</li>
         <li>Monthly volume above 450× its equity (market-maker or HFT style, which can't be copied with lag)</li>
         <li>30-day drawdown deeper than 35%</li>
+        <li>Less than 55% of its last 7 days of volume in Hyperliquid's main perp markets. Agents copy only those, so a wallet trading mostly spot or HIP-3 leaves them little to copy, and one hedging spot with perps would leave them holding only the short leg</li>
       </ul>
       <p>Healthy wallets get a 0–100 score built around whether copying them actually works:</p>
       <ul class="bul">

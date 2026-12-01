@@ -4,7 +4,8 @@ Pulls the public leaderboard, filters out wallets that can't be copied well, the
 the rest on return, drawdown, recent trading activity, consistency and size.
 
 Two different flags:
-  - "slipping": failed a performance/copyability test. The copier stops echoing it (sleeve flat).
+  - "slipping": failed a performance/copyability test (including trading mostly spot or HIP-3, which agents
+    can't copy). The copier stops echoing it (sleeve flat), and a stand-in takes the slot.
   - "inactive": hasn't traded in ACTIVE_HOURS. Not offered to new deployers and not shown on the
     floor, but agents already copying it keep mirroring its (unchanged) positions.
 
@@ -31,6 +32,10 @@ MAX_MONTH_TURNOVER = 450  # monthly volume / equity above this ≈ market maker 
 MAX_DRAWDOWN = 0.35
 DEEP_CHECK = 150  # how many top candidates get the (slower) activity + drawdown checks
 ACTIVE_HOURS = 48  # no fill in this long = inactive
+# Agents copy only Hyperliquid's main perp markets. A wallet doing most of its volume in spot or HIP-3 (or
+# hedging spot with perps, which looks like ~50% spot) leaves an agent with little to copy, or with only the
+# short leg of a hedge: a naked short. Below this share of copyable volume it counts as slipping.
+MIN_COPYABLE = 0.55
 CALL_GAP_SECS = 2.5  # pacing between info calls (~24/min), leaves the copier plenty of rate limit
 
 
@@ -207,6 +212,9 @@ def metrics(row: dict, dd: float | None, act: dict | None = None, now_ms: int | 
         reasons.append("HFT-like turnover")
     if dd is not None and dd > MAX_DRAWDOWN:
         reasons.append("drawdown too deep")
+    markets = (act or {}).get("markets")
+    if markets and markets.get("copyable") is not None and markets["copyable"] < MIN_COPYABLE:
+        reasons.append("mostly spot or HIP-3: agents can't copy most of it")
 
     now_ms = now_ms or int(time.time() * 1000)
     last = (act or {}).get("lastFillMs")
