@@ -702,7 +702,7 @@ body.has-toasts .afund-msg { display: none !important; }
 
 .hub { max-width: 1240px; margin: 0 auto; padding: 56px 32px 88px; display: flex; flex-direction: column; gap: 40px; }
 .hub-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 24px; }
-.hub-head h1 { margin: 10px 0 0; font-family: var(--serif); font-weight: 400; font-size: clamp(52px, 7vw, 92px); line-height: .95; letter-spacing: -0.025em; }
+.hub-head h1 { margin: 0; font-family: var(--serif); font-weight: 400; font-size: clamp(52px, 7vw, 92px); line-height: .95; letter-spacing: -0.025em; }
 .hub-head h1 em { color: var(--accent); }
 .hub-head .statusline { max-width: 420px; }
 .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); }
