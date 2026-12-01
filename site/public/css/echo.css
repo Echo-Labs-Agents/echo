@@ -197,7 +197,7 @@ td.empty { color: var(--muted); text-align: center; padding: 28px; }
 .floormore:hover { text-decoration: underline; }
 @media (max-width: 900px) {
   .floorscroll { grid-template-columns: 1fr; }
-  .floorsticky { top: 60px; height: 46vh; height: 46svh; border-right: 0; border-bottom: 1px solid var(--line); }
+  .floorsticky { top: 60px; height: 56vh; height: 56svh; border-right: 0; border-bottom: 1px solid var(--line); }
   .floorstep { min-height: 64vh; padding: 28px 20px; }
   .floorstep h3 { font-size: 28px; }
 }
