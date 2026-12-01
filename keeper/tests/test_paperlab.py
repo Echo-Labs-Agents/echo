@@ -149,3 +149,32 @@ def test_paper_traders_are_watched_without_any_agent_copying_them():
     assert subs == [L]
     c._on_leader_fills({"data": {"user": L, "fills": [{"coin": "ETH", "side": "B", "time": 1}]}})
     assert heard == [L]                          # the lab hears it; no agent work is queued
+
+
+def test_size_multiplier_copies_bigger_inside_the_same_caps(tmp_path):
+    from keeper.sizing import Caps, scale_targets
+    caps, mids = Caps(5, 1000, 600), {"ETH": 3000.0, "BTC": 90000.0}
+    small = {"ETH": 20.0 / 3000}                                       # a $20 copy
+    assert scale_targets(small, 3.0, mids, caps, 1000.0)["ETH"] * 3000 == pytest.approx(60.0)
+    assert scale_targets(small, 1.0, mids, caps, 1000.0) == small
+    big = {"ETH": 300.0 / 3000}                                        # $300 x 3 = $900 > the $500 per-coin cap
+    assert scale_targets(big, 3.0, mids, caps, 1000.0)["ETH"] * 3000 == pytest.approx(500.0)
+    many = {"ETH": 600.0 / 3000, "BTC": -600.0 / 90000}
+    caps2 = Caps(5, 10_000, 600)                                       # per-coin cap out of the way: the gross 5x binds
+    out = scale_targets(many, 5.0, mids, caps2, 1000.0)
+    assert abs(out["ETH"]) * 3000 + abs(out["BTC"]) * 90000 == pytest.approx(5000.0)
+
+
+def test_the_size_experiment_runs_1x_3x_5x(tmp_path):
+    from keeper.paperlab import default_experiments
+    clock, hl = Clock(), HL()
+    books = {L: Book(account_value=1_000_000.0, positions={"ETH": 2.0}, entries={"ETH": 3000.0})}  # 0.6% exposure
+    lab = PaperLab(DB(str(tmp_path / "s.db")), hl, lambda a: books[a], now=clock)
+    exp = next(e for e in default_experiments() if e["id"] == "size-mult")
+    lab.ensure(exp, [L])
+    lab.on_leader_fills(L, [{"coin": "ETH", "side": "B"}])
+    lab.step()
+    sizes = [lab.agents[f"size-mult:{i}"].positions["ETH"][0] * 3000 for i in range(3)]
+    assert sizes[0] == pytest.approx(11.0, rel=0.01)                   # 1x: a $6 copy, lifted to the $11 minimum
+    assert sizes[1] == pytest.approx(18.0, rel=0.01) and sizes[2] == pytest.approx(30.0, rel=0.01)
+    assert [v["mult"] for v in lab.public()[0]["variants"]] == [1.0, 3.0, 5.0]

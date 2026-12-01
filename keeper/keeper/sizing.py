@@ -127,6 +127,30 @@ def plan_orders(
     return plans
 
 
+def scale_targets(target: dict[str, float], mult: float, mids: dict[str, float], caps: Caps, equity: float,
+                  coin_max_leverage: dict[str, int] | None = None) -> dict[str, float]:
+    """Copy at `mult` times the traders' relative exposure, inside the same caps target_positions applies
+    (per-coin cap, the coin's exchange max leverage, and the gross cap). mult 1 returns the targets unchanged."""
+    if mult == 1 or equity <= 0:
+        return dict(target)
+    per_coin_cap = equity * caps.max_position_bps / BPS * caps.max_leverage
+    out: dict[str, float] = {}
+    for coin, size in target.items():
+        px = mids.get(coin)
+        if not px or not size:
+            continue
+        limit = per_coin_cap
+        if coin_max_leverage and coin in coin_max_leverage:
+            limit = min(limit, equity * min(caps.max_leverage, coin_max_leverage[coin]))
+        n = max(-limit, min(limit, size * px * mult))
+        out[coin] = n
+    gross = sum(abs(n) for n in out.values())
+    gross_cap = equity * caps.max_leverage
+    if gross > gross_cap > 0:
+        out = {c: n * gross_cap / gross for c, n in out.items()}
+    return {c: n / mids[c] for c, n in out.items() if n}
+
+
 def floor_small(current: dict[str, float], target: dict[str, float], mids: dict[str, float], caps: Caps,
                 equity: float, min_usd: float = MIN_BUMP_USD) -> tuple[dict[str, float], set[str]]:
     """Lift copies too small to place up to the minimum order, within the agent's caps.

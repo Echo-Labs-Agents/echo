@@ -32,7 +32,7 @@ CREATE INDEX IF NOT EXISTS lab_shadow_ts ON lab_shadow(ts);
 # numeric features the summary ranks (bucketed into thirds); categorical ones are grouped as they are
 NUMERIC = ["entry_dist_pct", "lag_s", "leader_score", "leader_exposure", "funding_1h_pct", "chg24h_pct", "chg4h_pct",
            "chg1h_pct", "vol24h_musd", "oi_musd", "premium_pct", "hour_utc", "lev", "stop_dist_pct", "target_dist_pct"]
-CATEGORICAL = ["source", "coin", "side", "tier", "tp", "style", "open_reason", "close_reason", "weekday"]
+CATEGORICAL = ["source", "coin", "side", "tier", "tp", "mult", "style", "open_reason", "close_reason", "weekday"]
 
 
 class Journal:

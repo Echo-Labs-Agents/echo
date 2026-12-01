@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from .controls import adjust_targets, exit_hit
-from .sizing import Caps, gate_targets, join_max_move_pct, plan_orders, target_positions
+from .sizing import Caps, floor_small, gate_targets, join_max_move_pct, plan_orders, scale_targets, target_positions
 
 log = logging.getLogger("paperlab")
 
@@ -64,6 +64,13 @@ def default_experiments() -> list[dict]:
          "setting": "risk tier",
          "variants": [{"name": "Conservative", "tier": "Conservative", "tp": 8.0}, {"name": "Balanced", "tier": "Balanced", "tp": 8.0},
                       {"name": "Degen", "tier": "Degen", "tp": 8.0}]},
+        {"id": "size-mult", "title": "Should agents copy bigger?",
+         "question": "Agents copy each trader in proportion to the trader's account, so most copies are a few dollars. "
+                     "What happens to return and drawdown at 3x or 5x the traders' exposure, inside the same Balanced caps?",
+         "setting": "size multiplier",
+         "variants": [{"name": "1x (today)", "tier": "Balanced", "tp": 8.0, "mult": 1.0},
+                      {"name": "3x", "tier": "Balanced", "tp": 8.0, "mult": 3.0},
+                      {"name": "5x", "tier": "Balanced", "tp": 8.0, "mult": 5.0}]},
     ]
 
 
@@ -76,6 +83,7 @@ class Paper:
     caps: Caps
     tp: float | None = None
     sl: float | None = None
+    mult: float = 1.0          # size multiplier on the traders' exposure (inside the tier's caps)
     cash: float = START_USD
     positions: dict[str, list[float]] = field(default_factory=dict)   # coin -> [size, entry, opened_ms, pnl_so_far]
     bench: dict[str, int] = field(default_factory=dict)
@@ -124,7 +132,7 @@ class PaperLab:
                 continue
             cfg, st = json.loads(r["config"]), json.loads(r["state"] or "{}")
             p = Paper(r["id"], r["experiment"], r["name"], json.loads(exps[r["experiment"]]["leaders"]),
-                      Caps(*cfg["caps"]), cfg.get("tp"), cfg.get("sl"))
+                      Caps(*cfg["caps"]), cfg.get("tp"), cfg.get("sl"), float(cfg.get("mult") or 1.0))
             for k, v in st.items():
                 setattr(p, k, v)
             self.agents[p.id] = p
@@ -138,11 +146,12 @@ class PaperLab:
                   (exp["id"], exp["title"], exp["question"], exp.get("setting", ""), json.dumps(leaders), int(self.now())))
         for i, v in enumerate(exp["variants"]):
             caps = TIERS[v.get("tier", "Balanced")]
-            p = Paper(f"{exp['id']}:{i}", exp["id"], v["name"], leaders, caps, v.get("tp"), v.get("sl"))
+            p = Paper(f"{exp['id']}:{i}", exp["id"], v["name"], leaders, caps, v.get("tp"), v.get("sl"),
+                      float(v.get("mult") or 1.0))
             self.db.x("INSERT INTO paper_agents(id, experiment, name, config, state) VALUES(?,?,?,?,?)",
                       (p.id, exp["id"], v["name"], json.dumps({"caps": [caps.max_leverage, caps.max_position_bps,
                                                                        caps.daily_stop_bps], "tier": v.get("tier", "Balanced"),
-                                                              "tp": p.tp, "sl": p.sl}), json.dumps(p.state())))
+                                                              "tp": p.tp, "sl": p.sl, "mult": p.mult}), json.dumps(p.state())))
             self.db.x("INSERT INTO paper_equity(agent, ts, equity) VALUES(?,?,?)", (p.id, int(self.now()), START_USD))
             self.agents[p.id] = p
         log.info("paper experiment %s started with %d variants on %s", exp["id"], len(exp["variants"]), ", ".join(leaders))
@@ -209,11 +218,13 @@ class PaperLab:
         if equity <= 0:
             return
         books = [self.leader_book(l) for l in p.leaders]
-        target = target_positions(equity, books, mids, p.caps, self.hl.coin_max_leverage())
+        cml = self.hl.coin_max_leverage()
+        target = scale_targets(target_positions(equity, books, mids, p.caps, cml), p.mult, mids, p.caps, equity, cml)
         target, release = adjust_targets(target, {}, p.bench)
         for c in release:
             p.bench.pop(c, None)
         current = {c: v[0] for c, v in p.positions.items()}
+        target, _small = floor_small(current, target, mids, p.caps, equity)   # same $11 minimum as live agents
         sides: set = set()
         if only:
             target = {only: target[only]} if only in target else {}
@@ -300,7 +311,7 @@ class PaperLab:
             eq = p.equity({coin: px}) or START_USD
             tier = next((k for k, v in TIERS.items() if v == p.caps), None)
             self.journal.open("paper", p.id, p.name, coin, long, px, notional, notional / eq if eq else None, reason,
-                              {**(self._entry_ctx or {}), "tier": tier, "tp": p.tp, "experiment": p.experiment})
+                              {**(self._entry_ctx or {}), "tier": tier, "tp": p.tp, "mult": p.mult, "experiment": p.experiment})
         except Exception as e:  # noqa: BLE001 - the journal must never stop the lab
             log.warning("journal open: %s", e)
 
@@ -382,7 +393,7 @@ class PaperLab:
                 wins = sum(1 for t in trades if t["pnl"] > 0)
                 step = max(1, len(curve) // 120)
                 variants.append({
-                    "name": r["name"], "tier": cfg.get("tier"), "tp": cfg.get("tp"), "sl": cfg.get("sl"),
+                    "name": r["name"], "tier": cfg.get("tier"), "tp": cfg.get("tp"), "sl": cfg.get("sl"), "mult": cfg.get("mult", 1.0),
                     "equity": round(eq, 2), "returnPct": round((eq / START_USD - 1) * 100, 2),
                     "maxDrawdownPct": round(dd * 100, 2), "trades": len(trades),
                     "winRate": round(wins / len(trades) * 100, 1) if trades else None,
