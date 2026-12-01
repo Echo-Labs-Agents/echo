@@ -188,7 +188,7 @@
       <h2>Withdrawing</h2>
       <p>Own-funds agents only. Press <b>Withdraw</b> on your agent's card, enter an amount (or leave it empty for everything that's free) and sign once.</p>
       <ul class="bul">
-        <li>Paid automatically to your own Hyperliquid account: the wallet that controls the agent (once agents are NFTs, its current holder). Nothing in the request can send it anywhere else.</li>
+        <li>Paid automatically to your own Hyperliquid account: the wallet that holds the agent's NFT. Nothing in the request can send it anywhere else.</li>
         <li>Any profit not yet settled is settled first: 20% of it (10% buybacks, 10% dev), so the fee is the same whether you withdraw or not. Deposits are counted before the fee, so money you just added is never charged as profit.</li>
         <li>Withdrawing while the agent is down doesn't reset its mark: the loss still has to be won back before any fee is due again.</li>
         <li>Only the free balance can leave. Money in open positions isn't free: pause the agent to close them, then withdraw everything.</li>
@@ -199,7 +199,7 @@
     <section id="nfts">
       <h2>Agents as NFTs</h2>
       <p>Every agent is an ERC-721 token on Elysium, minted to the wallet that deploys it. <b>Whoever holds the token controls the agent</b>: they change its leaders, pause it, fund it, withdraw from it, set its payments and receive its deployer share of profits. Sell or send the token and all of that moves with it.</p>
-      <p class="muted">This switches on with the v2 registry upgrade. Until then, agents stay tied to the wallet that deployed them.</p>
+      <p class="muted">Live since Nov 30, 2026: every agent that existed then kept its number and holder.</p>
       <ul class="bul">
         <li><b>Own-funds agents must be empty to transfer.</b> Every token starts locked (ERC-5192), and the keeper only unlocks it once it's safe to trade. An own-funds agent holding $1 or more (USDC or anything else in its account) stays locked, so nobody can buy an agent and walk off with the seller's deposit. Pause it, withdraw everything, and it unlocks within a minute or two. If money lands in it again, it locks again.</li>
         <li>Daily pool agents unlock within a minute or two of being deployed: their balance is treasury money that never leaves, so the buyer gets the agent and its future pool payouts and deployer share.</li>
@@ -209,7 +209,7 @@
         <li>Hold agents in a normal wallet. A smart-contract wallet or an escrow (for example NFT lending) can't sign Echo's requests, and profit shares credited to it can only be claimed if that contract can call the ProfitSplitter.</li>
         <li>Check the leaders and status on the agent's page before you buy: the holder can change leaders or retire the agent right up to the sale, and marketplaces can take a while to refresh.</li>
         <li>Resales pay a 5% royalty (ERC-2981) to the buyback wallet, so it goes into buying and burning $ECHO. Marketplaces that honor royalties pay it automatically.</li>
-        <li>The token's art and details (name, risk, status, leaders) live fully on-chain. Nothing is hosted elsewhere.</li>
+        <li>The art is the agent's own ASCII face, the same one it has on this site, drawn on-chain in its status colour (mint live, rose stopped, grey retired). It glows, floats and blinks. Name, risk, status and lock state are in the traits. Nothing is hosted elsewhere.</li>
         <li>The page for each agent shows who holds it, who created it, and whether it's tradeable or locked.</li>
       </ul>
     </section>
@@ -396,7 +396,7 @@
       <h2>Claiming</h2>
       <p>Each deployer payout unlocks 48 hours after it's credited. To claim:</p>
       <ol class="steps">
-        <li>Open the <a id="splitterLink" href="#contracts">ProfitSplitter</a> on the Elysium explorer and connect your deployer wallet. Payouts credited before the NFT upgrade stay claimable on the old ProfitSplitter.</li>
+        <li>Open the <a id="splitterLink" href="#contracts">ProfitSplitter</a> on the Elysium explorer and connect your deployer wallet. Payouts credited before agents became NFTs (Nov 30, 2026) stay claimable on the <a id="oldSplitterLink" href="#contracts">old ProfitSplitter</a>.</li>
         <li>Under <b>Read contract</b>, <code>pending(yourAddress)</code> shows what's unlocked and what's still locked.</li>
         <li>Under <b>Write contract</b>, call <code>claim(50)</code>. The number is how many payouts to collect in one transaction.</li>
       </ol>
@@ -435,13 +435,15 @@
       <table class="dt" id="contractTable">
         <thead><tr><th>Contract</th><th>Address</th><th>Does</th></tr></thead>
         <tbody>
-          <tr><td>AgentRegistry</td><td><a class="addr" data-addr="0x8C32b2760B067ef6403EebE230D1bdEa6b6A5b89">0x8C32b2760B067ef6403EebE230D1bdEa6b6A5b89</a></td><td>Deploys agents, stores leaders, caps, status and activity</td></tr>
-          <tr><td>DailyPool</td><td><a class="addr" data-addr="0xd9aD9EaEaa2Bb24AF364E095d6AF946a5b3DD5b7">0xd9aD9EaEaa2Bb24AF364E095d6AF946a5b3DD5b7</a></td><td>Holds the 40% and pays active agents once a day</td></tr>
+          <tr><td>AgentRegistryV2</td><td><a class="addr" data-addr="0xf00E6A514FCfB50406E63147a844Da1d698FD013">0xf00E6A514FCfB50406E63147a844Da1d698FD013</a></td><td>Deploys agents and mints each one as an NFT; stores leaders, caps, status and activity</td></tr>
+          <tr><td>AgentArt</td><td><a class="addr" data-addr="0x24dFd5CDf0dd26d4460B7A2B42c20278939918E8">0x24dFd5CDf0dd26d4460B7A2B42c20278939918E8</a></td><td>Draws each agent NFT's image on-chain</td></tr>
+          <tr><td>DailyPool</td><td><a class="addr" data-addr="0xfE9fA60A0F1CE3D8eE52Ae4Fec5fDeE783E469B5">0xfE9fA60A0F1CE3D8eE52Ae4Fec5fDeE783E469B5</a></td><td>Holds the 40% and pays active agents once a day</td></tr>
           <tr><td>FeeRouter</td><td><a class="addr" data-addr="0x75E2570Ec8D7724444Ab2a5d10f17cC2ff60C148">0x75E2570Ec8D7724444Ab2a5d10f17cC2ff60C148</a></td><td>Splits incoming fees 40% pool / 60% treasury</td></tr>
-          <tr><td>ProfitSplitter</td><td><a class="addr" data-addr="0x7183d2629d673F39C9e6eD76fAA25C3CFb2c378F">0x7183d2629d673F39C9e6eD76fAA25C3CFb2c378F</a></td><td>Splits settled profit, holds deployer claims</td></tr>
+          <tr><td>ProfitSplitter</td><td><a class="addr" data-addr="0x4be9575ca18577C26A43A94807428bC48F846Ee1">0x4be9575ca18577C26A43A94807428bC48F846Ee1</a></td><td>Splits settled profit, holds holder claims</td></tr>
           <tr><td>EchoBuyback</td><td><a class="addr" data-addr="0x70D587f509b18F696C50F5987e4D6F70103160fd">0x70D587f509b18F696C50F5987e4D6F70103160fd</a></td><td>Buys $ECHO from its pool and sends it to the dead address</td></tr>
         </tbody>
       </table>
+      <p class="muted">Before agents became NFTs on Nov 30, 2026 they lived on the v1 AgentRegistry (<a class="addr" data-addr="0x8C32b2760B067ef6403EebE230D1bdEa6b6A5b89">0x8C32b2760B067ef6403EebE230D1bdEa6b6A5b89</a>), now paused, with its own DailyPool and ProfitSplitter.</p>
       <h3>Useful functions</h3>
       <table class="dt">
         <thead><tr><th>Contract</th><th>Function</th><th>Who</th></tr></thead>
@@ -520,7 +522,8 @@
   const cfg = Echo.cfg;
   const exp = (cfg.explorer || "https://elysium.kinetiq.xyz").replace(/\/$/, "");
   document.querySelectorAll("a.addr").forEach((a) => { a.href = exp + "/address/" + a.dataset.addr; a.target = "_blank"; a.rel = "noopener"; });
-  document.getElementById("splitterLink").href = exp + "/address/0x7183d2629d673F39C9e6eD76fAA25C3CFb2c378F";
+  document.getElementById("splitterLink").href = exp + "/address/0x4be9575ca18577C26A43A94807428bC48F846Ee1";
+  document.getElementById("oldSplitterLink").href = exp + "/address/0x7183d2629d673F39C9e6eD76fAA25C3CFb2c378F";
   document.getElementById("apiBase").textContent = cfg.keeperUrl || "—";
   const st = await Echo.loadStatus();
   if (st) {
