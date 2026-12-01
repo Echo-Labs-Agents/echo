@@ -57,6 +57,7 @@
     <a href="#api">Public API</a>
     <a href="#risks">Risks</a>
     <a href="#faq">FAQ</a>
+    <a href="#changelog">Changelog · live</a>
   </nav>
 
   <article class="doc">
@@ -508,6 +509,14 @@
       <details><summary>What happens on a bad day?</summary><p>If the agent hits its daily stop, it closes all positions and pauses until the next UTC day.</p></details>
       <details><summary>Where does the buyback money go?</summary><p>To the buyback wallet on Elysium. Through the day, at random times, it buys $ECHO through the <code>EchoBuyback</code> contract, which sends every token it buys straight to the dead address. The same wallet also gets 40% of every daily pool payout and all of Echo's x402 data sales.</p></details>
     </section>
+
+    <section id="changelog">
+      <h2>Changelog</h2>
+      <p>Every change to Echo is a commit to the public repo, <a href="https://github.com/Echo-Labs-Agents/echo" target="_blank" rel="noopener">Echo-Labs-Agents/echo</a>. This list reads it straight from GitHub and checks for new commits every minute while the page is open.</p>
+      <div class="cl-head"><span class="cl-live"><span class="dot pulse"></span>LIVE</span><span id="clStatus" class="muted">checking GitHub…</span><a href="https://github.com/Echo-Labs-Agents/echo/commits/main" target="_blank" rel="noopener">All commits on GitHub ↗</a></div>
+      <ol class="cl" id="clList" aria-live="polite"></ol>
+      <button class="btn ghost" type="button" id="clMore" hidden>Show older commits</button>
+    </section>
   </article>
 </div>
 
@@ -520,6 +529,7 @@
 
 <script src="/js/common.js"></script>
 <script src="/js/bg.js"></script>
+<script src="/js/changelog.js"></script>
 <script>
 (async function () {
   const cfg = Echo.cfg;
