@@ -55,56 +55,6 @@
     <div class="stat" id="stPoolBox" hidden><span class="k">FROM THE POOL</span><span class="v" id="stPool">—</span><span class="s" id="stPoolS">&nbsp;</span></div>
   </div>
 
-  <section class="ap-why" id="apWhy" hidden>
-    <div class="ap-why-h"><span class="steplabel">WHERE THE PNL CAME FROM</span><span class="muted" id="whyNote"></span></div>
-    <div class="ap-why-row">
-      <div><span class="k">LEADERS' MOVES</span><span class="v" id="whyLead">—</span><span class="s">its trades at the prices its leaders got</span></div>
-      <div><span class="k">COPY GAP</span><span class="v" id="whyGap">—</span><span class="s" id="whyGapS">filling after the leader: lag + slippage</span></div>
-      <div><span class="k">FEES</span><span class="v" id="whyFee">—</span><span class="s">Hyperliquid trading fees</span></div>
-      <div class="eq"><span class="k">= TRADING PNL</span><span class="v" id="whyPnl">—</span><span class="s">same as PnL · all time</span></div>
-    </div>
-    <div class="ap-why-foot" id="whyFoot"></div>
-  </section>
-
-  <section class="ap-charts">
-    <div class="mk tp" id="mkBar">
-      <div class="mk-coin">
-        <button type="button" class="mk-coinbtn" id="coinBtn" aria-haspopup="listbox" aria-expanded="false">
-          <span class="mk-dot" aria-hidden="true"></span><b id="mkName">—</b><span class="mk-caret" aria-hidden="true">▾</span>
-        </button>
-        <div class="mk-menu" id="coinTabs" role="listbox" aria-label="Coin" hidden></div>
-      </div>
-      <span class="mk-lev" id="mkLev" hidden></span>
-      <div class="mk-stats">
-        <div class="mk-s"><span class="k" title="Hyperliquid mark price">Mark</span><span class="v" id="mkMark">—</span></div>
-        <div class="mk-s"><span class="k" title="Oracle price used for funding">Oracle</span><span class="v" id="mkOracle">—</span></div>
-        <div class="mk-s"><span class="k">24h Change</span><span class="v" id="mkChg">—</span></div>
-        <div class="mk-s"><span class="k">24h Volume</span><span class="v" id="mkVol">—</span></div>
-        <div class="mk-s"><span class="k" title="Open interest, in USD at the mark price">Open Interest</span><span class="v" id="mkOi">—</span></div>
-        <div class="mk-s"><span class="k" title="Hourly funding rate and time to the next payment">Funding / Countdown</span><span class="v"><span id="mkFund">—</span>&ensp;<span id="mkCd">—</span></span></div>
-        <span class="mk-sep" aria-hidden="true"></span>
-        <div class="mk-s"><span class="k">Account value</span><span class="v" id="eqLive">—</span></div>
-        <div class="mk-s"><span class="k" id="eqRangeK">PnL · 7D</span><span class="v" id="eqRange">—</span></div>
-      </div>
-    </div>
-    <div class="ap-panel tp">
-      <div class="tp-bar">
-        <div class="tp-utabs"><button type="button" class="on" tabindex="-1">Chart</button></div>
-        <div class="ap-tabs tp-seg" id="ivTabs" role="group" aria-label="Interval"></div>
-        <span class="tp-live"><i class="tp-pulse" aria-hidden="true"></i><span id="pxLive"></span></span>
-      </div>
-      <div class="ap-chart" id="pxChart"></div>
-      <div class="ap-legend"><span class="accent">▲ agent bought</span><span class="rose">▼ agent sold</span><span class="muted">- - entry · liquidation · ··· last price</span></div>
-    </div>
-    <div class="ap-panel tp">
-      <div class="tp-bar">
-        <div class="tp-utabs" id="eqKind" role="group" aria-label="Series"></div>
-        <div class="ap-tabs tp-seg" id="eqTabs" role="group" aria-label="Range"></div>
-      </div>
-      <div class="ap-chart" id="eqChart"></div>
-      <div class="ap-legend"><span class="muted">account value from Hyperliquid · dashed line = start of range</span></div>
-    </div>
-  </section>
 
   </div>
 
@@ -174,6 +124,60 @@
       </div>
     </div>
   </section>
+
+  <!-- terminal view, below the panels: where the PnL came from, market + equity charts -->
+  <div id="viewTerminalCharts" class="ap-view">
+  <section class="ap-why" id="apWhy" hidden>
+    <div class="ap-why-h"><span class="steplabel">WHERE THE PNL CAME FROM</span><span class="muted" id="whyNote"></span></div>
+    <div class="ap-why-row">
+      <div><span class="k">LEADERS' MOVES</span><span class="v" id="whyLead">—</span><span class="s">its trades at the prices its leaders got</span></div>
+      <div><span class="k">COPY GAP</span><span class="v" id="whyGap">—</span><span class="s" id="whyGapS">filling after the leader: lag + slippage</span></div>
+      <div><span class="k">FEES</span><span class="v" id="whyFee">—</span><span class="s">Hyperliquid trading fees</span></div>
+      <div class="eq"><span class="k">= TRADING PNL</span><span class="v" id="whyPnl">—</span><span class="s">same as PnL · all time</span></div>
+    </div>
+    <div class="ap-why-foot" id="whyFoot"></div>
+  </section>
+
+  <section class="ap-charts">
+    <div class="mk tp" id="mkBar">
+      <div class="mk-coin">
+        <button type="button" class="mk-coinbtn" id="coinBtn" aria-haspopup="listbox" aria-expanded="false">
+          <span class="mk-dot" aria-hidden="true"></span><b id="mkName">—</b><span class="mk-caret" aria-hidden="true">▾</span>
+        </button>
+        <div class="mk-menu" id="coinTabs" role="listbox" aria-label="Coin" hidden></div>
+      </div>
+      <span class="mk-lev" id="mkLev" hidden></span>
+      <div class="mk-stats">
+        <div class="mk-s"><span class="k" title="Hyperliquid mark price">Mark</span><span class="v" id="mkMark">—</span></div>
+        <div class="mk-s"><span class="k" title="Oracle price used for funding">Oracle</span><span class="v" id="mkOracle">—</span></div>
+        <div class="mk-s"><span class="k">24h Change</span><span class="v" id="mkChg">—</span></div>
+        <div class="mk-s"><span class="k">24h Volume</span><span class="v" id="mkVol">—</span></div>
+        <div class="mk-s"><span class="k" title="Open interest, in USD at the mark price">Open Interest</span><span class="v" id="mkOi">—</span></div>
+        <div class="mk-s"><span class="k" title="Hourly funding rate and time to the next payment">Funding / Countdown</span><span class="v"><span id="mkFund">—</span>&ensp;<span id="mkCd">—</span></span></div>
+        <span class="mk-sep" aria-hidden="true"></span>
+        <div class="mk-s"><span class="k">Account value</span><span class="v" id="eqLive">—</span></div>
+        <div class="mk-s"><span class="k" id="eqRangeK">PnL · 7D</span><span class="v" id="eqRange">—</span></div>
+      </div>
+    </div>
+    <div class="ap-panel tp">
+      <div class="tp-bar">
+        <div class="tp-utabs"><button type="button" class="on" tabindex="-1">Chart</button></div>
+        <div class="ap-tabs tp-seg" id="ivTabs" role="group" aria-label="Interval"></div>
+        <span class="tp-live"><i class="tp-pulse" aria-hidden="true"></i><span id="pxLive"></span></span>
+      </div>
+      <div class="ap-chart" id="pxChart"></div>
+      <div class="ap-legend"><span class="accent">▲ agent bought</span><span class="rose">▼ agent sold</span><span class="muted">- - entry · liquidation · ··· last price</span></div>
+    </div>
+    <div class="ap-panel tp">
+      <div class="tp-bar">
+        <div class="tp-utabs" id="eqKind" role="group" aria-label="Series"></div>
+        <div class="ap-tabs tp-seg" id="eqTabs" role="group" aria-label="Range"></div>
+      </div>
+      <div class="ap-chart" id="eqChart"></div>
+      <div class="ap-legend"><span class="muted">account value from Hyperliquid · dashed line = start of range</span></div>
+    </div>
+  </section>
+  </div>
 </main>
 
 <footer>

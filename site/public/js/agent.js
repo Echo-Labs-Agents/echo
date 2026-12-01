@@ -634,6 +634,7 @@
   function setView(v, push) {
     S.view = v;
     $("viewTerminal").hidden = v !== "terminal";
+    $("viewTerminalCharts").hidden = v !== "terminal";
     $("viewPayments").hidden = v !== "payments";
     $("termCol").hidden = v !== "terminal";
     $("payCol").hidden = v !== "payments";
