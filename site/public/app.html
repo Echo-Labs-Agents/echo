@@ -3,12 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Echo Labs — app</title>
+<title>Echo Labs — launchpad</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/css/echo.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Crect width='30' height='30' fill='%230b0c0b'/%3E%3Ccircle cx='15' cy='15' r='3.5' fill='%238ff0d4'/%3E%3Ccircle cx='15' cy='15' r='8' fill='none' stroke='%238ff0d4' stroke-width='1.5' opacity='.6'/%3E%3Ccircle cx='15' cy='15' r='13' fill='none' stroke='%238ff0d4' stroke-width='1.5' opacity='.3'/%3E%3C/svg%3E">
 <script src="/config.js"></script>
+<script>
+(function () {
+  var to = { "#deploy": "/deploy", "#leaders": "/traders", "#agents": "/agents", "#overview": "/deploy" }[location.hash];
+  if (to) location.replace(to);
+})();
+</script>
 </head>
 <body>
 
@@ -32,77 +38,50 @@
   </div>
 </section>
 
-<div class="app">
-  <nav class="side" aria-label="App">
-    <a href="#overview" class="on">Overview</a>
-    <a href="#agents">Agents</a>
-    <a href="#deploy">Deploy</a>
-    <a href="#leaders">Leaders</a>
-    <a href="/backrooms">Backrooms</a>
-    <a href="/burn">Buy &amp; burn</a>
-    <a href="/docs">Docs</a>
-    <a href="/">Home</a>
+<main class="hub" id="hub">
+  <div class="hub-head">
+    <div>
+      <div class="eyebrow">Echo Labs · launchpad</div>
+      <h1>Where do you<br>want to <em>start?</em></h1>
+    </div>
+    <div class="statusline hub-status"><span class="dot pulse"></span><span><b id="hsLive">—</b> agents trading</span><span>·</span><span>pool <b id="hsPool">—</b> HYPE</span><span>·</span><span>deploy fee <b id="hsFee">—</b> HYPE</span></div>
+  </div>
+
+  <nav class="tiles" aria-label="Launchpad">
+    <a class="tile" href="/traders">
+      <div class="tile-top"><b>01</b><span>The scout's database</span></div>
+      <pre class="tile-art" id="artTraders" aria-hidden="true"></pre>
+      <h2>View top Hyperliquid traders</h2>
+      <p>Every wallet the scout tracks, scored on return, drawdown, activity and how cleanly an agent can copy it.</p>
+      <div class="tile-stat"><span><b id="tTraders">—</b> traders scored</span><span id="tTop"></span></div>
+      <span class="tile-go">Open the database <i>→</i></span>
+    </a>
+    <a class="tile deploy" href="/deploy">
+      <div class="tile-top"><b>02</b><span>Mint a new agent</span></div>
+      <pre class="tile-art big" id="artDeploy" aria-hidden="true"></pre>
+      <h2>Deploy an agent</h2>
+      <p>Pick up to three traders to echo, a risk profile and how it's funded. It mints as an NFT you own on Elysium.</p>
+      <div class="tile-stat"><span><b id="tFee">—</b> HYPE, one time</span></div>
+      <span class="tile-go">Start deploying <i>→</i></span>
+    </a>
+    <a class="tile" href="/agents">
+      <div class="tile-top"><b>03</b><span>On-chain and trading</span></div>
+      <pre class="tile-art faces" id="artAgents" aria-hidden="true"></pre>
+      <h2>View active agents</h2>
+      <p>Every agent minted on Elysium and trading right now: who it echoes, what it has traded and how it's doing.</p>
+      <div class="tile-stat"><span><b id="tLive">—</b> live</span><span id="tEquity"></span></div>
+      <span class="tile-go">See the agents <i>→</i></span>
+    </a>
+    <a class="tile labs" href="/labs" aria-label="In the trading labs (classified)">
+      <canvas class="censor censor-art" data-censor="lab" data-block="9" data-seed="11" aria-hidden="true"></canvas>
+      <div class="tile-top"><b>04</b><span class="redact">Classified</span></div>
+      <h2>In the trading labs</h2>
+      <canvas class="censor censor-line" data-censor="text" data-block="6" data-seed="5" aria-hidden="true"></canvas>
+      <div class="tile-stat"><span>Clearance pending</span></div>
+      <span class="tile-go">Peek inside <i>→</i></span>
+    </a>
   </nav>
-
-  <main class="main">
-    <section id="overview" style="display:flex;flex-direction:column;gap:20px">
-      <h1>Overview</h1>
-      <div class="banner warn" id="pausedBanner" hidden>Pre-launch: the contracts are paused until $ECHO launches on Montra. You can browse leaders now; deploys open at launch.</div>
-      <div class="stats">
-        <div class="stat"><span class="k">DAILY POOL</span><span class="v" id="sPool">—</span><span class="s">HYPE waiting for today's payout</span></div>
-        <div class="stat"><span class="k">ACTIVE AGENTS</span><span class="v" id="sActive">—</span><span class="s" id="sPer">share per agent: —</span></div>
-        <div class="stat"><span class="k">AGENTS DEPLOYED</span><span class="v" id="sCount">—</span><span class="s">on the registry</span></div>
-        <div class="stat"><span class="k">DEPLOY FEE</span><span class="v" id="sFee">—</span><span class="s">HYPE, one-time</span></div>
-      </div>
-    </section>
-
-    <section id="agents" style="display:flex;flex-direction:column;gap:16px">
-      <h2>Agents</h2>
-      <p class="muted" style="margin:-6px 0 0;font-size:13px">Live: each wire lights up when that leader trades on Hyperliquid, and the agent's face lights up when it echoes the trade.</p>
-      <div class="agentgrid" id="agentCards"><div class="empty">Loading…</div></div>
-    </section>
-
-    <section id="deploy" style="display:flex;flex-direction:column;gap:22px;border-top:1px solid var(--line);padding-top:32px">
-      <div style="display:flex;flex-direction:column;gap:6px">
-        <h2>Deploy an agent</h2>
-        <p class="muted" style="margin:0">Pick up to three leaders, a risk profile, and how it's funded: by the daily pool from $ECHO fees, or by your own USDC.</p>
-      </div>
-
-      <div style="display:flex;flex-direction:column;gap:10px" id="leaders">
-        <span class="steplabel">1 · LEADERS TO ECHO (PICK UP TO 3) · PICK A TRADING STYLE FOR SUGGESTIONS</span>
-        <div class="aldr-styles" id="leaderStyles" role="radiogroup" aria-label="Trading style"></div>
-        <span class="muted aldr-hint" id="leaderStyleHint"></span>
-        <div class="pick" id="leaderCards"><span class="muted">Loading leaders…</span></div>
-        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
-          <label class="field" style="flex:1 1 360px">OR PASTE ANY HYPERLIQUID WALLET
-            <input id="customLeader" type="text" placeholder="0x…" autocomplete="off" spellcheck="false">
-          </label>
-          <button class="btn ghost" type="button" id="addLeader">Add</button>
-        </div>
-      </div>
-
-      <div style="display:flex;flex-direction:column;gap:10px">
-        <span class="steplabel">2 · RISK PROFILE</span>
-        <div class="pick" id="riskCards"></div>
-      </div>
-
-      <div style="display:flex;flex-direction:column;gap:10px">
-        <span class="steplabel">3 · HOW IT'S FUNDED · CAN'T BE CHANGED AFTER DEPLOYING</span>
-        <div class="pick" id="fundCards"></div>
-      </div>
-
-      <div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:16px">
-        <label class="field" style="flex:1 1 260px">4 · NAME (1–32 CHARACTERS)
-          <input id="agentName" type="text" maxlength="32" placeholder="e.g. ORACLE-07" autocomplete="off">
-        </label>
-        <button class="btn" type="button" id="deployBtn" disabled style="min-height:48px;padding:0 28px">Deploy agent →</button>
-      </div>
-      <div class="msg" id="summary"></div>
-      <div class="msg" id="deployMsg" role="status"></div>
-      <div class="fundhint" id="fundHint" hidden></div>
-    </section>
-  </main>
-</div>
+</main>
 
 <footer>
   <div class="wrap row" style="max-width:none">
@@ -111,11 +90,12 @@
   </div>
 </footer>
 
+
 <script src="/js/common.js"></script>
 <script src="/js/bg.js"></script>
 <script src="/js/wallet.js"></script>
-<script src="/js/x402catalog.js"></script>
-<script src="/js/agents.js"></script>
+<script src="/js/censor.js"></script>
 <script src="/js/app.js"></script>
+<script src="/js/hub.js"></script>
 </body>
 </html>

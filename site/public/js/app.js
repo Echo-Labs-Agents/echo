@@ -1,6 +1,10 @@
 (function () {
   const $ = (id) => document.getElementById(id);
   const cfg = Echo.cfg;
+  // app.js runs on /deploy (the deploy form) and /agents (the live cards): each part only where its elements are
+  const HAS_DEPLOY = !!$("deployBtn");
+  const HAS_CARDS = !!$("agentCards");
+  const setText = (id, t) => { const el = $(id); if (el) el.textContent = t; };
   const RISKS = [
     { id: 0, label: "Conservative", caps: "2x max · 5% per position · 3% daily stop" },
     { id: 1, label: "Balanced", caps: "5x max · 10% per position · 6% daily stop" },
@@ -15,40 +19,31 @@
   ];
   const DEPLOYED_TOPIC = "0x1a53901dd4c1833b4f92463ba3ca4866a120b24f9115aa58305fd78d54426753"; // AgentDeployed
 
-  Echo.mountTicker($("ticker"));
+  if ($("ticker")) Echo.mountTicker($("ticker"));
   Echo.startFeed();
-  if (cfg.explorer && cfg.registry) $("regLink").href = cfg.explorer + "/address/" + cfg.registry;
-
-  // ------------------------------------------------------------ side nav highlight
-  const links = document.querySelectorAll(".side a[href^='#']");
-  function onScroll() {
-    let cur = "overview";
-    ["overview", "agents", "deploy", "leaders"].forEach((id) => {
-      const el = $(id);
-      if (el && el.getBoundingClientRect().top < 140) cur = id;
-    });
-    links.forEach((a) => a.classList.toggle("on", a.getAttribute("href") === "#" + cur));
-  }
-  document.addEventListener("scroll", onScroll, { passive: true });
+  if (cfg.explorer && cfg.registry && $("regLink")) $("regLink").href = cfg.explorer + "/address/" + cfg.registry;
 
   // ------------------------------------------------------------ status + agents
   async function loadStatus() {
     const st = (state.status = await Echo.loadStatus());
     if (!st) {
-      $("deployMsg").textContent = "Can't reach the keeper right now.";
-      $("deployMsg").className = "msg err";
+      if (HAS_DEPLOY) {
+        $("deployMsg").textContent = "Can't reach the keeper right now.";
+        $("deployMsg").className = "msg err";
+      }
       return;
     }
-    $("pausedBanner").hidden = !st.registryPaused;
-    $("sPool").textContent = Echo.hype(st.poolBalanceWei, 4);
-    $("sActive").textContent = st.poolActiveAgents;
-    $("sPer").textContent = "share per agent: " + (st.poolActiveAgents ? Echo.hype(st.poolPerAgentWei, 4) + " HYPE" : "—");
-    $("sCount").textContent = st.agentCount;
-    $("sFee").textContent = Echo.hype(st.deployFeeWei, 4);
-    updateButton();
+    if ($("pausedBanner")) $("pausedBanner").hidden = !st.registryPaused;
+    setText("sPool", Echo.hype(st.poolBalanceWei, 4));
+    setText("sActive", st.poolActiveAgents);
+    setText("sPer", "share per agent: " + (st.poolActiveAgents ? Echo.hype(st.poolPerAgentWei, 4) + " HYPE" : "—"));
+    setText("sCount", st.agentCount);
+    setText("sFee", Echo.hype(st.deployFeeWei, 4));
+    if (HAS_DEPLOY) updateButton();
   }
 
   async function loadAgents() {
+    if (!HAS_CARDS) return;
     let list = [];
     try {
       list = await Echo.api("/agents");
@@ -64,8 +59,20 @@
     } catch (_) {
       state.leaders = [];
     }
+    preselect();
     renderStyles();
     renderLeaders();
+  }
+
+  // /deploy?leader=0x… (from the traders page): start with those leaders picked
+  let preselected = false;
+  function preselect() {
+    if (preselected) return;
+    preselected = true;
+    const want = new URLSearchParams(location.search).getAll("leader")
+      .map((a) => a.trim().toLowerCase()).filter((a) => EchoWallet.isAddress(a));
+    want.slice(0, 3).forEach((a) => { if (!state.picked.includes(a)) state.picked.push(a); });
+    if (want.length) setTimeout(() => $("leaders").scrollIntoView({ behavior: "smooth", block: "start" }), 300);
   }
 
   function pct(x) {
@@ -102,7 +109,7 @@
     const known = new Set(shown.map((l) => l.address));
     const extra = state.picked.filter((a) => !known.has(a)).map((a) =>
       state.leaders.find((l) => l.address === a) || { address: a, custom: true });
-    const all = [...shown, ...extra];
+    const all = [...extra, ...shown]; // picks from elsewhere (pasted, or /deploy?leader=) lead the list
     if (!all.length) {
       box.innerHTML = `<span class="muted">No scored leaders yet. Paste a wallet below.</span>`;
       return;
@@ -139,7 +146,7 @@
     renderLeaders();
   }
 
-  $("addLeader").addEventListener("click", () => {
+  if (HAS_DEPLOY) $("addLeader").addEventListener("click", () => {
     const v = $("customLeader").value.trim();
     if (!EchoWallet.isAddress(v)) return flash("That doesn't look like a wallet address.", true);
     $("customLeader").value = "";
@@ -215,16 +222,16 @@
       ? `${(name || "Your agent").toUpperCase()} will echo ${state.picked.map(Echo.short).join(", ")} · ${risk.label} (${risk.caps})`
       : "Pick at least one leader.";
   }
-  $("agentName").addEventListener("input", updateButton);
+  if (HAS_DEPLOY) $("agentName").addEventListener("input", updateButton);
 
   async function connect() {
     try {
       const a = await EchoWallet.connect();
       $("connect").textContent = Echo.short(a) + (EchoWallet.privy ? " ▾" : "");
-      updateButton();
+      if (HAS_DEPLOY) updateButton();
       return a;
     } catch (e) {
-      flash(e.message || String(e), true);
+      if (HAS_DEPLOY) flash(e.message || String(e), true);
       return null;
     }
   }
@@ -235,6 +242,7 @@
   async function renderFundHint() {
     const el = $("fundHint");
     clearInterval(fundTimer);
+    if (!el) return;
     if (EchoWallet.kind !== "privy-embedded" || !EchoWallet.account) { el.hidden = true; return; }
     const addr = EchoWallet.account;
     const fee = BigInt((state.status && state.status.deployFeeWei) || 0);
@@ -257,7 +265,7 @@
 
   document.addEventListener("echo:wallet", () => {
     $("connect").textContent = EchoWallet.account ? Echo.short(EchoWallet.account) + (EchoWallet.privy ? " ▾" : "") : "Sign in";
-    updateButton();
+    if (HAS_DEPLOY) updateButton();
     renderFundHint();
   });
 
@@ -298,10 +306,10 @@
           <dt>Deploy tx</dt><dd><a href="${exp}/tx/${Echo.esc(d.hash)}" target="_blank" rel="noopener">${Echo.esc(Echo.short(d.hash))} ↗</a></dd>
         </dl>
         <div class="dmodal-ctas">
-          <a class="btn-blue" href="${d.id ? "/agent/" + d.id + "?new" : "/app#agents"}">${d.id ? "Open trading terminal →" : "See my agents →"}</a>
+          <a class="btn-blue" href="${d.id ? "/agent/" + d.id + "?new" : "/agents"}">${d.id ? "Open trading terminal →" : "See my agents →"}</a>
           <button class="btn ghost dmodal-stay" type="button">Stay here</button>
         </div>
-        <p class="dmodal-note muted">${d.id ? "Fund it, pause it, change leaders and watch every trade live from its terminal." : "Your agent's card will appear under Agents in a moment."}</p>
+        <p class="dmodal-note muted">${d.id ? "Fund it, pause it, change leaders and watch every trade live from its terminal." : "Your agent's card will appear under Active agents in a moment."}</p>
       </div>`;
     const close = () => { el.remove(); document.removeEventListener("keydown", onKey); };
     const onKey = (e) => { if (e.key === "Escape") close(); };
@@ -314,7 +322,7 @@
   }
   window.EchoDeployed = showDeployed; // handy for testing the pop-up
 
-  $("deployBtn").addEventListener("click", async () => {
+  if (HAS_DEPLOY) $("deployBtn").addEventListener("click", async () => {
     const st = state.status;
     if (!st || st.registryPaused) return;
     if (!EchoWallet.account && !(await connect())) return;
@@ -335,10 +343,10 @@
           try {
             await setMode(id, "own");
             shown.modeOk = true;
-            $("deployMsg").innerHTML = `Deployed agent #${id} on your own funds. It shows as “Setting up” until its Hyperliquid account is ready; then use <b>Fund</b> on its card to add USDC. <span class="muted">tx ${Echo.esc(Echo.short(hash))}</span>`;
+            $("deployMsg").innerHTML = `Deployed agent #${id} on your own funds. It shows as “Setting up” until its Hyperliquid account is ready; then use <b>Fund</b> in its <a href="/agent/${id}">terminal</a> to add USDC. <span class="muted">tx ${Echo.esc(Echo.short(hash))}</span>`;
           } catch (e) {
             shown.modeErr = (e && e.message) || "not signed";
-            $("deployMsg").innerHTML = `Deployed agent #${id}, but its funding isn't set yet (${Echo.esc(e.message || "not signed")}). Use <b>Use my own funds</b> on its card to finish. <span class="muted">tx ${Echo.esc(Echo.short(hash))}</span>`;
+            $("deployMsg").innerHTML = `Deployed agent #${id}, but its funding isn't set yet (${Echo.esc(e.message || "not signed")}). Use <b>Use my own funds</b> in its <a href="/agent/${id}">terminal</a> to finish. <span class="muted">tx ${Echo.esc(Echo.short(hash))}</span>`;
           }
         } else {
           $("deployMsg").innerHTML = `Deployed${id ? " agent #" + id : ""}. It shows as “Setting up” until its Hyperliquid account is created, then the daily pool starts funding it. <span class="muted">tx ${Echo.esc(Echo.short(hash))}</span>`;
@@ -357,11 +365,13 @@
   });
 
   // ------------------------------------------------------------ boot
-  renderRisks();
-  renderModes();
+  if (HAS_DEPLOY) {
+    renderRisks();
+    renderModes();
+    loadLeaders();
+  }
   window.EchoApp = { reloadAgents: () => loadAgents() };
   loadStatus().then(loadAgents);
-  loadLeaders();
   setInterval(() => { loadStatus(); loadAgents(); }, 30000);
   if (window.ethereum) {
     window.ethereum.request({ method: "eth_accounts" }).then((a) => {

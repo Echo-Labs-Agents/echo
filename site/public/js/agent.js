@@ -137,7 +137,7 @@
     INIT.on = false;
     $("apChips").innerHTML = "";
     $("apName").textContent = `Agent #${id || "?"} not found`;
-    $("apMeta").innerHTML = `It may not be deployed yet. <a href="/app#agents">See all agents</a>.`;
+    $("apMeta").innerHTML = `It may not be deployed yet. <a href="/agents">See all agents</a>.`;
     document.querySelectorAll(".stats, .ap-charts, .ap-grid, .ap-face, .ap-side, .ap-viewtabs").forEach((el) => (el.style.display = "none"));
   }
 

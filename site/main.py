@@ -31,7 +31,9 @@ CONFIG_JS = ("window.ECHO_CONFIG = " + json.dumps(CONFIG) + ";\n").encode()
 
 ROUTES = {"/app": "/app.html", "/app/": "/app.html", "/docs": "/docs.html", "/docs/": "/docs.html",
           "/backrooms": "/backrooms.html", "/backrooms/": "/backrooms.html",
-          "/burn": "/burn.html", "/burn/": "/burn.html", "/blog": "/blog.html", "/blog/": "/blog.html"}
+          "/burn": "/burn.html", "/burn/": "/burn.html", "/blog": "/blog.html", "/blog/": "/blog.html",
+          "/deploy": "/deploy.html", "/deploy/": "/deploy.html", "/agents": "/agents.html", "/agents/": "/agents.html",
+          "/traders": "/traders.html", "/traders/": "/traders.html", "/labs": "/labs.html", "/labs/": "/labs.html"}
 BLOG_POST = re.compile(r"^/blog/([a-z0-9-]{1,80})/?$")  # /blog/x402-agent-economy -> blog/x402-agent-economy.html
 AGENT_PAGE = re.compile(r"^/agent/\d{1,9}(/payments)?/?$")  # /agent/4, /agent/4/payments -> agent.html
 

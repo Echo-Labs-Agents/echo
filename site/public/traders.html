@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Echo Labs — top Hyperliquid traders</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/echo.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Crect width='30' height='30' fill='%230b0c0b'/%3E%3Ccircle cx='15' cy='15' r='3.5' fill='%238ff0d4'/%3E%3Ccircle cx='15' cy='15' r='8' fill='none' stroke='%238ff0d4' stroke-width='1.5' opacity='.6'/%3E%3Ccircle cx='15' cy='15' r='13' fill='none' stroke='%238ff0d4' stroke-width='1.5' opacity='.3'/%3E%3C/svg%3E">
+<script src="/config.js"></script>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap row" style="max-width:none">
+    <a class="logo" href="/">
+      <svg width="26" height="26" viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="3.5" fill="#8ff0d4"/><circle cx="15" cy="15" r="8" fill="none" stroke="#8ff0d4" stroke-width="1.5" opacity=".6"/><circle cx="15" cy="15" r="13" fill="none" stroke="#8ff0d4" stroke-width="1.5" opacity=".3"/></svg>
+      <span style="font-size:26px">Echo Labs</span>
+    </a>
+    <div style="position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:14px;font-size:12px" class="muted">
+      <div class="social"><a class="sico" href="https://x.com/echolabsagents" target="_blank" rel="noopener" aria-label="Echo Labs on X" title="@echolabsagents on X"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg></a><a class="sico" href="https://github.com/Echo-Labs-Agents/echo" target="_blank" rel="noopener" aria-label="Echo Labs on GitHub" title="Echo-Labs-Agents/echo on GitHub"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path fill="currentColor" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a></div>
+      <button class="btn ghost" id="connect" type="button">Sign in</button>
+    </div>
+  </div>
+</header>
+
+<section class="echoes" aria-label="Live trades">
+  <div class="wrap row" style="max-width:none;flex-direction:row;flex-wrap:wrap;align-items:center;gap:16px;padding-top:12px;padding-bottom:12px">
+    <div class="head" style="flex-direction:column;align-items:flex-start;gap:4px"><span class="live"><span class="dot pulse"></span>LIVE AGENTS</span></div>
+    <div class="ticker" id="ticker" style="flex:1 1 400px;min-width:0"></div>
+  </div>
+</section>
+
+<div class="app">
+  <nav class="side" aria-label="App">
+    <a href="/app">Launchpad</a>
+    <a href="/traders" class="on" aria-current="page">Top traders</a>
+    <a href="/deploy">Deploy</a>
+    <a href="/agents">Active agents</a>
+    <a href="/labs">Trading labs<span class="lk">[ redacted ]</span></a>
+    <span class="sep" aria-hidden="true"></span>
+    <a href="/backrooms">Backrooms</a>
+    <a href="/burn">Buy &amp; burn</a>
+    <a href="/docs">Docs</a>
+    <a href="/">Home</a>
+  </nav>
+
+  <main class="main">
+    <section style="display:flex;flex-direction:column;gap:20px">
+      <div class="crumb"><a href="/app">Launchpad</a><span>/</span>Top traders</div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <h1>Top Hyperliquid traders</h1>
+        <p class="muted" style="margin:0;max-width:680px">The scout reads Hyperliquid's leaderboard and every wallet's recent fills, then scores each one on 30-day return, drawdown, how often it trades and how much of its trading an agent can actually copy. Pick any of them to echo.</p>
+      </div>
+      <div class="stats">
+        <div class="stat"><span class="k">TRADERS SCORED</span><span class="v" id="sN">—</span><span class="s">refreshed by the scout</span></div>
+        <div class="stat"><span class="k">MEDIAN 30D RETURN</span><span class="v" id="sRoi">—</span><span class="s" id="sRoiS">across the list</span></div>
+        <div class="stat"><span class="k">COMBINED ACCOUNTS</span><span class="v" id="sAum">—</span><span class="s">account value, USD</span></div>
+        <div class="stat"><span class="k">ECHOED BY AGENTS</span><span class="v" id="sEchoed">—</span><span class="s" id="sEchoedS">traders agents copy now</span></div>
+      </div>
+    </section>
+
+    <section style="display:flex;flex-direction:column;gap:14px">
+      <div class="tbar">
+        <input type="search" id="q" placeholder="Search an address, name or coin (BTC, HYPE…)" autocomplete="off" spellcheck="false" aria-label="Search traders">
+        <div class="aldr-styles" id="styles" role="radiogroup" aria-label="Sort by trading style"></div>
+      </div>
+      <div class="tbar">
+        <label class="chk"><input type="checkbox" id="fCopyable"> Mostly copyable markets</label>
+        <label class="chk"><input type="checkbox" id="fActive"> Traded in the last 24h</label>
+        <label class="chk"><input type="checkbox" id="fEchoed"> Echoed by an agent</label>
+        <span class="tcount" id="count"></span>
+      </div>
+      <div class="tablewrap">
+        <table class="db" id="tbl">
+          <thead><tr>
+            <th class="l rank">#</th>
+            <th class="l">Trader</th>
+            <th data-sort="score" title="The scout's overall score, 0–100">Score</th>
+            <th data-sort="roi30d">30D return</th>
+            <th data-sort="pnl30d">30D PnL</th>
+            <th data-sort="maxDrawdown30d" title="Biggest peak-to-trough drop in the last 30 days">Max DD</th>
+            <th data-sort="accountValue">Account</th>
+            <th data-sort="fills7d" title="Fills in the last 7 days, and on how many days">Trades 7D</th>
+            <th data-sort="lastFillMs">Last trade</th>
+            <th data-sort="copyable" title="Share of its volume in main perp markets, the ones agents copy">Copyable</th>
+            <th data-sort="echo" title="How agents copying this trader have done (last 14 days)">Agent copies</th>
+            <th></th>
+          </tr></thead>
+          <tbody id="rows"><tr><td colspan="12" class="l muted">Loading the scout's database…</td></tr></tbody>
+        </table>
+      </div>
+      <button class="btn ghost dbmore" type="button" id="more" hidden>Show more</button>
+      <p class="dbnote">Live numbers from the scout and Hyperliquid. Past returns don't predict future ones, and an agent copies only main perp markets (not HIP-3 or spot).</p>
+    </section>
+  </main>
+</div>
+
+<footer>
+  <div class="wrap row" style="max-width:none">
+    <span>ECHO LABS · <a href="/docs">docs</a> · <a id="regLink" href="#" target="_blank" rel="noopener">AgentRegistry on Elysium</a></span>
+    <span>Not financial advice. Perps are risky, and an agent can lose its whole balance.</span>
+  </div>
+</footer>
+
+
+<script src="/js/common.js"></script>
+<script src="/js/bg.js"></script>
+<script src="/js/wallet.js"></script>
+<script src="/js/app.js"></script>
+<script src="/js/traders.js"></script>
+</body>
+</html>
