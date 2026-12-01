@@ -335,6 +335,25 @@
       if (L.icon && !reduce) L.icon.textContent = " .-.\n | |\n[" + (Math.random() < 0.15 ? noise() + noise() + noise() : "###") + "]";
     });
   }
+  // an unlocked block decodes out of the noise once, the first time it scrolls into view
+  document.querySelectorAll("[data-decode] [data-text]").forEach((el) => {
+    if (reduce) return;
+    const text = el.dataset.text;
+    el.textContent = [...text].map((ch) => (ch === " " ? " " : noise())).join("");
+    const io = new IntersectionObserver((es) => {
+      if (!es.some((e) => e.isIntersecting)) return;
+      io.disconnect();
+      const t0 = performance.now(), dur = 900 + text.length * 8;
+      const step = () => {
+        const p = Math.min(1, (performance.now() - t0) / dur);
+        el.textContent = [...text].map((ch, i) => (ch === " " || i / text.length < p ? ch : noise())).join("");
+        if (p < 1) requestAnimationFrame(step);
+      };
+      setTimeout(step, 250);
+    }, { threshold: 0.6 });
+    io.observe(el);
+  });
+
   if (locks.length) {
     lockFrame();
     if (!reduce) {
