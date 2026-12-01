@@ -793,7 +793,6 @@ table.db .sub { display: block; font-size: 10.5px; color: var(--dim); }
 /* ---------- trading labs (/labs) ---------- */
 .labs-stage { position: relative; border: 1px solid var(--line); background: #090a09; overflow: hidden; }
 .labs-stage .censor { height: clamp(320px, 52vh, 560px); }
-.labs-stage .stamp-big { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(-4deg); padding: 10px 20px; border: 2px solid var(--rose); color: var(--rose); background: rgba(11, 12, 11, .82); font-size: 13px; font-weight: 600; letter-spacing: .26em; text-transform: uppercase; white-space: nowrap; }
 .labs-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); }
 .labs-grid > div { background: var(--bg); padding: 18px 18px 20px; display: flex; flex-direction: column; gap: 12px; }
 .labs-grid .k { font-size: 11px; letter-spacing: .14em; color: var(--muted); }
