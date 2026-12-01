@@ -840,3 +840,19 @@ table.db td:last-child { padding-right: 14px; }
 .cl { max-height: 560px; overflow-y: auto; }
 .doc .cl details { border: 0; background: none; padding: 0; margin: 6px 0 0; }
 .doc .cl summary { padding: 0; }
+
+/* ---------- scrollbars: thin and square, dark track, line-grey thumb that turns mint ---------- */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: var(--panel); border-left: 1px solid var(--line); }
+::-webkit-scrollbar-thumb { background: var(--line2); border: 3px solid var(--panel); border-radius: 0; }
+::-webkit-scrollbar-thumb:hover { background: var(--dim); }
+::-webkit-scrollbar-thumb:active { background: var(--accent); }
+::-webkit-scrollbar-corner { background: var(--panel); }
+::-webkit-scrollbar-button { display: none; }
+html::-webkit-scrollbar-track { background: var(--bg); border-left-color: var(--panel); }
+html::-webkit-scrollbar-thumb { border-color: var(--bg); }
+/* Firefox (no ::-webkit-scrollbar): the standard properties */
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: var(--line2) var(--panel); }
+  html { scrollbar-color: var(--line2) var(--bg); }
+}
