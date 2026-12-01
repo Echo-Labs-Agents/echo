@@ -320,7 +320,14 @@
   const money = (n) => (n >= 1e6 ? "$" + (n / 1e6).toFixed(1) + "M" : "$" + Math.round(n / 1e3) + "k");
   const dd = (l) => (l.maxDrawdown30d == null ? 0.2 : l.maxDrawdown30d);
   // each style: who fits (fit) and how to rank them (key, higher first), plus the numbers that explain the pick
+  const majors = (l) => (l.markets && l.markets.kinds && l.markets.kinds.majors) || 0;
+  const newTrades = (l) => (l.copyableOpens7d != null ? l.copyableOpens7d : l.opens7d || 0);
   Echo.LEADER_STYLES = [
+    // the default: BTC/ETH/SOL traders who open often, the best fit for agents so far
+    { id: "majors", label: "Majors", hint: "Mostly BTC, ETH and SOL, opening new trades often. The cleanest fit for agents so far",
+      fit: (l) => majors(l) >= 0.5 && newTrades(l) >= 10,
+      key: (l) => 0.45 * (l.score || 0) / 100 + 0.3 * majors(l) + 0.25 * C(newTrades(l) / 60),
+      why: (l) => `${pct(majors(l))} majors · ${newTrades(l)} new trades/7d` },
     { id: "best", label: "Top score", hint: "Highest overall score: return, drawdown, activity and copyability together",
       key: (l) => l.score, why: (l) => `score ${l.score} · max DD ${pct(l.maxDrawdown30d)}` },
     { id: "steady", label: "Steady", hint: "Shallow drawdowns and a smooth climb. Slower, calmer",
