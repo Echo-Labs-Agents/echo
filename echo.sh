@@ -203,7 +203,7 @@ cmd_v2_switch() {
     if [ "$s1" != "$s2" ]; then fixes+=("$i:$s1:$s2"); fi
   done
   echo "  statuses changed on v1 since the import: ${#fixes[@]} (0=pending 1=live 2=stopped 3=retired)"
-  for f in "${fixes[@]}"; do echo "    agent ${f%%:*}: v2 ${f##*:} -> v1 $(echo "$f" | cut -d: -f2)"; done
+  for f in ${fixes[@]+"${fixes[@]}"}; do echo "    agent ${f%%:*}: v2 ${f##*:} -> v1 $(echo "$f" | cut -d: -f2)"; done
   echo "  then: keeper + site move to v2, and v2 is unpaused"
   if [ "${1:-}" != "--execute" ]; then
     [ "$done_today" = "true" ] || echo "  ! wait for today's payout (00:00 UTC) before --execute"
@@ -213,7 +213,7 @@ cmd_v2_switch() {
   read -r -p "Type SWITCH to continue: " ok; [ "$ok" = SWITCH ] || die "cancelled"
 
   say "1/3 Copying status changes to v2"
-  for f in "${fixes[@]}"; do
+  for f in ${fixes[@]+"${fixes[@]}"}; do
     i=${f%%:*}; s1=$(echo "$f" | cut -d: -f2); s2=${f##*:}
     if [ "$s2" = "0" ] || [ "$s2" = "3" ] || [ "$s1" = "0" ]; then
       echo "  agent $i: v2 is ${s2}, v1 is ${s1}: the keeper settles this one (activation) or it's already final"; continue
