@@ -1,19 +1,13 @@
-// "The floor": top-scored leaders on the left (real fills, live from Hyperliquid's public
-// websocket), agents on the right. Constant motion comes from real data too:
-//   · the pit in the middle sparks with every live market trade (green buys, red sells)
-//   · wires carry a slow flowing signal; a leader's fill fires bright packets + a ripple
-//   · a price tape scrolls along the bottom from live mids
-// Until launch the agents are labelled previews; once real agents are live they take over.
+// "The floor": how an agent trades, as a live 3D ASCII scene plus a six-step walkthrough.
+//   · left: the scout's scored wallets (a cloud) and the traders live agents copy (spheres)
+//   · middle: the three gates every signal passes (fresh trade · within 2% of entry · sized + capped)
+//   · right: live agents (cubes), each wrapped in its exit rules
+// Motion is driven by real data: a trader's live fill on Hyperliquid sends a signal into the gates,
+// a real agent fill (keeper feed) travels all the way through to that agent. The steps on the right
+// explain each stage and show a live number for it. Agents are shown by number only.
 (function () {
   const HL_WS = "wss://api.hyperliquid.xyz/ws";
   const HL_INFO = "https://api.hyperliquid.xyz/info";
-  const COLS = 84, ROWS = 24;
-  const BOX_W = 18, AGENT_X = 64;
-  const LEADER_ROWS = [1, 8, 15];
-  const AGENT_ROWS = [2, 9, 16];
-  const PIT = { x0: 22, x1: 58, y0: 1, y1: 19 };
-  const TAPE_ROW = 22;
-  const TAPE_COINS = ["BTC", "ETH", "SOL", "HYPE", "XRP", "DOGE", "SUI", "AVAX", "LINK", "ARB"];
   const SPARK_COINS = ["BTC", "ETH", "SOL", "HYPE"];
   const PREVIEW_EQUITY = 1000;
   const SAMPLES = [
@@ -21,45 +15,49 @@
     { id: 102, name: "MID-02", caps: { lev: 5, pos: 0.10 }, label: "5x · 10%/pos" },
     { id: 103, name: "DEGEN-03", caps: { lev: 10, pos: 0.20 }, label: "10x · 20%/pos" },
   ];
-  const SPIN = ["|", "/", "-", "\\"];
+  const STEP_MS = 8000;
+
+  // ------------------------------------------------------------ the six steps
+  const STEPS = [
+    { title: "Scout", head: "The scout scores every wallet.",
+      body: "Every 3 hours the scout re-scores Hyperliquid's top perps traders on 30-day return, drawdown, activity, consistency and copyability. Wallets that trade mostly spot or HIP-3, or open fewer than 10 copyable trades a week, are benched.",
+      lit: ["cloud", "leaders"], ay: -0.55, ax: 0.3 },
+    { title: "Pick", head: "You choose who it copies.",
+      body: "Deploying an agent means picking 1–3 scored traders and a risk profile. The agent splits its equity into one sleeve per trader, and its holder can swap traders later.",
+      lit: ["leaders", "agents", "wires"], ay: -0.3, ax: 0.24 },
+    { title: "Watch", head: "It hears every fill.",
+      body: "The keeper subscribes to each trader's fills on Hyperliquid's live feed. When a trader opens, adds, trims or closes, every agent copying them is re-checked right away.",
+      lit: ["leaders", "wires"], ay: -0.12, ax: 0.2 },
+    { title: "Check", head: "Every signal passes three gates.",
+      body: "It opens only on a trader's fresh trade, never an old position, and only while the price is within 2% of the trader's entry, so it doesn't chase. The size matches the trader's exposure on that sleeve, then the risk profile caps leverage, size per position and total exposure. Orders under $10 are skipped.",
+      lit: ["gates"], ay: 0.1, ax: 0.16 },
+    { title: "Trade", head: "The agent places the order itself.",
+      body: "Each agent trades from its own Hyperliquid account through a trade-only API key: it can place orders but never withdraw. Every fill is public, and shows on the agent's terminal.",
+      lit: ["agents", "wires"], ay: 0.3, ax: 0.22 },
+    { title: "Exit", head: "It knows when to get out.",
+      body: "When the trader trims or closes, the agent follows. A stop loss, take profit or agent-wide target can close earlier, and pool agents bank wins at +8%. A daily stop closes everything and pauses the agent until the next UTC day. Holders can change any of it in chat.",
+      lit: ["agents", "shields"], ay: 0.5, ax: 0.28 },
+  ];
 
   const S = {
+    scored: [],
     leaders: [],
     tapeLeaders: [],
     tapeKeys: new Set(),
     agents: SAMPLES.map((a) => ({ ...a, hotUntil: 0, last: null, pos: {} })),
     realAgents: false,
+    liveAgents: 0,
+    followedCount: 0,
+    poolTp: 8,
     mids: {},
-    prevMids: {},
     midDir: {},
     packets: [],
-    ripples: [],
-    sparks: [],
     tape: [],
     echoes: [],
-    paths: {},
     status: "connecting",
     tradeCount: 0,
+    step: 0,
   };
-
-  // ------------------------------------------------------------ geometry
-  function line(x0, y0, x1, y1) {
-    const pts = [];
-    const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0);
-    const sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
-    let err = dx + dy, x = x0, y = y0;
-    for (;;) {
-      pts.push([x, y]);
-      if (x === x1 && y === y1) break;
-      const e2 = 2 * err;
-      if (e2 >= dy) { err += dy; x += sx; }
-      if (e2 <= dx) { err += dx; y += sy; }
-    }
-    return pts;
-  }
-  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
-    S.paths[i + "-" + j] = line(BOX_W + 1, LEADER_ROWS[i] + 2, AGENT_X - 2, AGENT_ROWS[j] + 1);
-  }
 
   // ------------------------------------------------------------ data
   async function info(body) {
@@ -126,9 +124,6 @@
     const a = Math.abs(n);
     return "$" + (a >= 1e6 ? (a / 1e6).toFixed(a >= 1e7 ? 0 : 1) + "M" : a >= 1e3 ? (a / 1e3).toFixed(a >= 1e4 ? 0 : 1) + "K" : a.toFixed(0));
   }
-  function price(p) {
-    return p >= 1000 ? p.toLocaleString(undefined, { maximumFractionDigits: 0 }) : p >= 1 ? p.toFixed(2) : p.toPrecision(3);
-  }
   function dirOf(fill) {
     const d = fill.dir || "";
     if (d.startsWith("Open Long")) return "LONG";
@@ -137,6 +132,7 @@
     if (d.startsWith("Close Short")) return "CLOSE S";
     return fill.side === "B" ? "BUY" : "SELL";
   }
+  const agentLabel = (a) => (S.realAgents ? "Agent #" + a.id : a.name);
 
   // ------------------------------------------------------------ events
   // Tape: newest leader fills across every followed + top active leader, newest first.
@@ -158,7 +154,7 @@
     }
     S.tape.sort((a, b) => b.t - a.t);
     S.tape = S.tape.slice(0, 60);
-    if (!quiet) renderLogs();
+    if (!quiet) { renderLogs(); renderLive(); }
   }
   function tapeView() {
     const per = {};
@@ -179,32 +175,30 @@
     };
     // a few at a time: Hyperliquid rate-limits bursts
     const queue = addresses.slice();
-    await Promise.all([0, 1, 2].map(async () => { while (queue.length) { await load(queue.shift()); renderLogs(); } }));
+    await Promise.all([0, 1, 2].map(async () => { while (queue.length) { await load(queue.shift()); renderLogs(); renderLive(); } }));
   }
 
-  function pushEcho(item) { S.echoes.unshift(item); S.echoes = S.echoes.slice(0, 8); renderLogs(); }
+  function pushEcho(item) {
+    const key = `${item.id}|${item.t}|${item.coin}|${item.side}|${Math.round(item.usd)}`;
+    if (S.echoes.some((e) => e.key === key)) return;
+    S.echoes.push({ ...item, key });
+    S.echoes.sort((a, b) => b.t - a.t);
+    S.echoes = S.echoes.slice(0, 8);
+    renderLogs(); renderLive();
+  }
 
-  function fire(i, buy, label) {
-    const now = Date.now();
+  // A trader's live fill: a signal leaves their sphere and runs into the gates. Only a real agent
+  // fill (below) travels all the way through to an agent.
+  function signal(i, buy, label) {
+    const now = performance.now();
     const L = S.leaders[i];
-    L.flashUntil = now + 1800;
+    if (!L) return;
+    L.flashUntil = now + 2000;
     L.flashLabel = label;
-    S.ripples.push({ x: BOX_W + 1, y: LEADER_ROWS[i] + 2, t0: now, buy });
-    for (let j = 0; j < 3; j++) S.packets.push({ from: i, to: j, t0: now + j * 140, dur: 1200, buy, label: j === 1 ? label : null });
+    S.agents.forEach((_, j) => S.packets.push({ from: i, to: j, t0: now + j * 120, dur: 1500, upto: 0.62, buy, kind: "signal" }));
   }
-
-  function spark(trade) {
-    if (S.sparks.length > 70) return;
-    const usd = Number(trade.px) * Number(trade.sz);
-    S.tradeCount++;
-    S.sparks.push({
-      x: PIT.x0 + Math.floor(Math.random() * (PIT.x1 - PIT.x0)),
-      y: PIT.y0 + Math.floor(Math.random() * (PIT.y1 - PIT.y0)),
-      t0: Date.now(),
-      buy: trade.side === "B",
-      big: usd > 100000,
-      mid: usd > 10000,
-    });
+  function trade(fromIdx, j, buy, label) {
+    S.packets.push({ from: fromIdx, to: j, t0: performance.now(), dur: 1700, upto: 1, buy, label, kind: "trade" });
   }
 
   async function onLeaderFills(i, fills, live) {
@@ -213,28 +207,27 @@
     if (live) fills.filter((f) => !String(f.coin).startsWith("@")).forEach((f) => {
       pushTape({ leader: L.address, dir: dirOf(f), coin: f.coin, usd: Number(f.px) * Number(f.sz), t: Number(f.time), live });
     });
-    L.lastFill = Math.max(L.lastFill || 0, ...fills.map((f) => Number(f.time)));
     if (!live) return;
-
     if (L.book && L.book.approx) {
       fills.forEach((x) => { L.book.pos[x.coin] = (L.book.pos[x.coin] || 0) + (x.side === "B" ? 1 : -1) * Number(x.sz); });
     }
     const f = fills[fills.length - 1];
     const buy = f.side === "B";
-    fire(i, buy, `${buy ? "BUY" : "SELL"} ${f.coin} ${moneyShort(Number(f.px) * Number(f.sz))}`);
+    signal(i, buy, `${buy ? "BUY" : "SELL"} ${f.coin} ${moneyShort(Number(f.px) * Number(f.sz))}`);
     if (S.realAgents) return;
 
+    // before launch: three sample agents show what they'd copy (labelled as previews)
     if (!(L.book && L.book.approx)) await loadBook(L);
     setTimeout(() => {
-      S.agents.forEach((a) => {
+      S.agents.forEach((a, j) => {
         const tgt = previewTarget(a, f.coin);
         const delta = tgt - (a.pos[f.coin] || 0);
         a.pos[f.coin] = tgt;
-        a.hotUntil = Date.now() + 1800;
-        if (Math.abs(delta) < 10) { a.last = `holds ${f.coin}`; return; }
+        if (Math.abs(delta) < 10) return;
         const side = delta > 0 ? "BUY" : "SELL";
+        a.hotUntil = performance.now() + 2600;
         a.last = `${side} ${f.coin} ${money(delta)}`;
-        a.lastSide = side;
+        trade(i, j, side === "BUY", a.last);
         pushEcho({ agent: a.name, id: a.id, side, coin: f.coin, usd: Math.abs(delta), leader: L.address, t: Date.now(), preview: true });
       });
     }, 1300);
@@ -263,7 +256,7 @@
           S.mids[k] = n;
         }
       } else if (msg.channel === "trades" && Array.isArray(msg.data)) {
-        msg.data.slice(-6).forEach(spark);
+        S.tradeCount += msg.data.length;
       } else if (msg.channel === "userFills" && msg.data) {
         const user = (msg.data.user || "").toLowerCase();
         const i = S.leaders.findIndex((l) => l.address === user);
@@ -280,175 +273,335 @@
     pingTimer = setInterval(() => { if (ws.readyState === 1) ws.send(JSON.stringify({ method: "ping" })); }, 30000);
   }
 
-  // ------------------------------------------------------------ real agents (after launch)
+  // ------------------------------------------------------------ real agents
   async function checkRealAgents() {
     try {
-      const list = await Echo.api("/agents");
+      const all = (await Echo.api("/agents")).filter((a) => a.status === "Live");
+      S.liveAgents = all.length;
+      const tp = all.map((a) => a.defaultTpPct).find((x) => x != null);
+      if (tp != null) S.poolTp = tp;
       // newest agents first (higher id = deployed later)
-      const live = list.filter((a) => a.status === "Live").sort((x, y) => y.id - x.id).slice(0, 3);
+      const live = all.sort((x, y) => y.id - x.id).slice(0, 3);
       if (live.length) {
         S.realAgents = true;
         const prev = new Map(S.agents.map((a) => [a.id, a]));
-        S.agents = live.map((a) => prev.get(a.id) || { id: a.id, name: a.name.toUpperCase().slice(0, 10), label: "live agent", hotUntil: 0, last: null, pos: {} });
-        document.getElementById("floorNote").textContent =
-          "Left: top-scored traders, trades live from Hyperliquid. Middle: every live market trade. Right: live Echo Labs agents and their real trades.";
+        S.agents = live.map((a) => prev.get(a.id) || { id: a.id, hotUntil: 0, last: null, pos: {} });
+        buildScene();
       }
+      renderLive();
     } catch (_) {}
   }
   Echo.onFeed((ev, live) => {
-    if (!S.realAgents || !live || ev.type !== "fill") return;
-    const a = S.agents.find((x) => x.id === ev.agentId);
-    if (!a) return;
-    a.hotUntil = Date.now() + 1800;
+    if (!S.realAgents || ev.type !== "fill") return;
+    pushEcho({ id: ev.agentId, side: ev.side, coin: ev.coin, usd: ev.notional, leader: ev.leader, t: ev.time || Date.now(), preview: false });
+    if (!live) return;
+    const j = S.agents.findIndex((x) => x.id === ev.agentId);
+    if (j < 0) return;
+    const a = S.agents[j];
+    a.hotUntil = performance.now() + 2600;
     a.last = `${ev.side} ${ev.coin} ${money(ev.notional)}`;
-    a.lastSide = ev.side === "SHORT" ? "SELL" : "BUY";
     const i = S.leaders.findIndex((l) => l.address === (ev.leader || "").toLowerCase());
-    if (i >= 0) S.packets.push({ from: i, to: S.agents.indexOf(a), t0: Date.now() - 1000, dur: 1200, buy: ev.side !== "SHORT" });
-    pushEcho({ agent: a.name, id: a.id, side: ev.side, coin: ev.coin, usd: ev.notional, leader: ev.leader, t: ev.time || Date.now(), preview: false });
+    trade(i, j, ev.side !== "SHORT" && ev.side !== "SELL", a.last);
   });
 
-  // ------------------------------------------------------------ render
-  function render() {
-    const now = Date.now(), t = Echo.tick;
-    const g = () => Array.from({ length: ROWS }, () => Array(COLS).fill(" "));
-    const dim = g(), txt = g(), acc = g(), rose = g();
-    const layers = [dim, txt, acc, rose];
-    const put = (L, x, y, s) => {
-      for (let k = 0; k < s.length; k++) {
-        const xx = x + k;
-        if (xx < 0 || xx >= COLS || y < 0 || y >= ROWS) continue;
-        layers.forEach((l) => { if (l !== L) l[y][xx] = " "; });
-        L[y][xx] = s[k];
+  // ------------------------------------------------------------ 3D ASCII renderer
+  const RAMP = ".,-~:;=!*#$@";
+  const LIGHT = (() => { const v = [-0.45, 0.65, -0.62]; const n = Math.hypot(...v); return v.map((x) => x / n); })();
+  const SHIFT = 0.75;   // the scene's centre sits a little right of x=0 (the cloud reaches further left)
+  const G = { cloud: [], leaders: [], gates: [], agents: [], shields: [], wires: [] };
+  const POS = { leaders: [], agents: [] };
+  const GATE_X = [-1.25, 0, 1.25];
+  const GATE_NAMES = ["FRESH TRADE", "WITHIN 2%", "SIZED + CAPPED"];
+  const LEADER_X = -3.05, AGENT_X = 3.05;
+
+  const ys = (n) => (n <= 1 ? [0] : n === 2 ? [0.75, -0.75] : [1.35, 0, -1.35]);
+  function sphere(c, R, step) {
+    const out = [];
+    for (let t = step / R / 2; t < Math.PI; t += step / R) {
+      const st = Math.sin(t);
+      for (let s = 0; s < Math.PI * 2; s += step / R / Math.max(0.25, st)) {
+        const n = [st * Math.cos(s), Math.cos(t), st * Math.sin(s)];
+        out.push({ p: [c[0] + R * n[0], c[1] + R * n[1], c[2] + R * n[2]], n });
       }
-    };
-    const soft = (L, x, y, ch) => {  // only draw on empty cells
-      if (x < 0 || x >= COLS || y < 0 || y >= ROWS) return;
-      if (layers.every((l) => l[y][x] === " ")) L[y][x] = ch;
-    };
-
-    // 1. the pit: a spark per live market trade, fading * + . over ~1.5s
-    S.sparks = S.sparks.filter((s) => now - s.t0 < 1600);
-    S.sparks.forEach((s) => {
-      const age = (now - s.t0) / 1600;
-      const ch = s.big ? (age < 0.3 ? "#" : age < 0.6 ? "*" : "+") : s.mid ? (age < 0.4 ? "*" : age < 0.7 ? "+" : ".") : (age < 0.5 ? "+" : ".");
-      const L = age > 0.75 ? dim : s.buy ? acc : rose;
-      soft(L, s.x, s.y, ch);
-      if (s.big && age < 0.5) { soft(L, s.x - 1, s.y, "-"); soft(L, s.x + 1, s.y, "-"); }
+    }
+    return out;
+  }
+  function cube(c, h, step) {
+    const out = [];
+    for (let a = -h; a <= h + 1e-6; a += step) for (let b = -h; b <= h + 1e-6; b += step) {
+      out.push({ p: [c[0] + a, c[1] + b, c[2] - h], n: [0, 0, -1] }, { p: [c[0] + a, c[1] + b, c[2] + h], n: [0, 0, 1] },
+        { p: [c[0] - h, c[1] + a, c[2] + b], n: [-1, 0, 0] }, { p: [c[0] + h, c[1] + a, c[2] + b], n: [1, 0, 0] },
+        { p: [c[0] + a, c[1] + h, c[2] + b], n: [0, 1, 0] }, { p: [c[0] + a, c[1] - h, c[2] + b], n: [0, -1, 0] });
+    }
+    return out;
+  }
+  function ring(c, R, r, step) {   // a torus around the x axis (facing the flow)
+    const out = [];
+    for (let a = 0; a < Math.PI * 2; a += step / R) for (let b = 0; b < Math.PI * 2; b += Math.PI / 3) {
+      const n = [Math.sin(b), Math.cos(b) * Math.cos(a), Math.cos(b) * Math.sin(a)];
+      out.push({ p: [c[0] + r * n[0], c[1] + (R + r * Math.cos(b)) * Math.cos(a), c[2] + (R + r * Math.cos(b)) * Math.sin(a)], n });
+    }
+    return out;
+  }
+  function buildScene() {
+    const ly = ys(Math.max(1, S.leaders.length || 3)), ay = ys(Math.max(1, S.agents.length));
+    POS.leaders = ly.map((y) => [LEADER_X, y, 0]);
+    POS.agents = ay.map((y) => [AGENT_X, y, 0]);
+    G.leaders = POS.leaders.map((c) => sphere(c, 0.32, 0.045));
+    G.agents = POS.agents.map((c) => cube(c, 0.27, 0.04));
+    G.shields = POS.agents.map((c) => {   // a halo facing the viewer
+      const out = [];
+      for (let t = 0; t < Math.PI * 2; t += 0.035) for (const dr of [0, 0.03]) {
+        const n = [Math.cos(t), Math.sin(t), -0.6];
+        out.push({ p: [c[0] + (0.6 + dr) * Math.cos(t), c[1] + (0.6 + dr) * Math.sin(t), c[2]], n, t });
+      }
+      return out;
     });
+    G.gates = GATE_X.map((x) => ring([x, 0, 0], 1.9, 0.06, 0.045));
+    G.wires = [];
+    POS.leaders.forEach((a, i) => POS.agents.forEach((b, j) => {
+      const pts = [];
+      for (let k = 0; k <= 60; k++) { const u = k / 60; pts.push({ p: [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, 0], flat: k % 3 === 0 ? "." : null }); }
+      G.wires.push({ i, j, pts: pts.filter((q) => q.flat) });
+    }));
+    // the scout's cloud: every scored wallet, top scores closest; benched ones in rose
+    const list = S.scored.slice(0, 48);
+    G.cloud = list.map((l, k) => {
+      const a = k * 2.399963, r = 0.35 + 1.55 * Math.sqrt((k + 0.5) / Math.max(list.length, 1));
+      const off = !!(l.slipping || l.inactive);
+      return { p: [-4.6 - (off ? 0.5 : 0) - 0.35 * Math.sin(k * 1.7), r * Math.sin(a) * 0.95, r * Math.cos(a) * 1.15],
+        ch: (l.score || 0) >= 70 ? "@" : (l.score || 0) >= 50 ? "*" : "+", off };
+    });
+  }
 
-    // 2. wires: a slow signal always flowing leader -> agent; brighter right after a fill
-    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
-      const pts = S.paths[i + "-" + j];
+  let cv, ctx, CW = 7, CH = 13, FS = 11, cols = 0, rows = 0, Wpx = 0, Hpx = 0, fontFam = "monospace";
+  let zbuf, cell, colr;
+  const COL = {};
+  function readColors() {
+    const cs = getComputedStyle(document.documentElement);
+    ["text", "muted", "dim", "accent", "rose", "line2"].forEach((k) => (COL[k] = cs.getPropertyValue("--" + k).trim() || "#888"));
+    fontFam = getComputedStyle(document.body).fontFamily || "monospace";
+  }
+  function size() {
+    const r = cv.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+    Wpx = Math.max(200, r.width); Hpx = Math.max(160, r.height);
+    cv.width = Math.round(Wpx * dpr); cv.height = Math.round(Hpx * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    FS = Wpx < 520 ? 8 : Wpx < 760 ? 10 : 11;
+    ctx.font = `${FS}px ${fontFam}`;
+    CW = Math.max(4, ctx.measureText("M").width); CH = Math.round(FS * 1.18);
+    cols = Math.floor(Wpx / CW); rows = Math.floor(Hpx / CH);
+    zbuf = new Float32Array(cols * rows); cell = new Array(cols * rows); colr = new Array(cols * rows);
+  }
+
+  const cam = { ay: STEPS[0].ay, ax: STEPS[0].ax };
+  const lit = {};
+  let F = 1, DIST = 9.5;
+  function project(p) {
+    const x0 = p[0] + SHIFT, cy = Math.cos(cam.ay), sy = Math.sin(cam.ay), cx = Math.cos(cam.ax), sx = Math.sin(cam.ax);
+    const x1 = x0 * cy + p[2] * sy, z1 = -x0 * sy + p[2] * cy;
+    const y2 = p[1] * cx - z1 * sx, z2 = p[1] * sx + z1 * cx + DIST;
+    return [Wpx / 2 + (x1 * F) / z2, Hpx / 2 - (y2 * F) / z2, z2];
+  }
+  function rotN(n) {
+    const cy = Math.cos(cam.ay), sy = Math.sin(cam.ay), cx = Math.cos(cam.ax), sx = Math.sin(cam.ax);
+    const x1 = n[0] * cy + n[2] * sy, z1 = -n[0] * sy + n[2] * cy;
+    return [x1, n[1] * cx - z1 * sx, n[1] * sx + z1 * cx];
+  }
+  function plot(px, py, z, ch, c, force) {
+    const cx = Math.floor(px / CW), cy = Math.floor(py / CH);
+    if (cx < 0 || cy < 0 || cx >= cols || cy >= rows) return;
+    const k = cy * cols + cx, inv = 1 / z;
+    if (!force && inv <= zbuf[k]) return;
+    zbuf[k] = force ? 99 : inv; cell[k] = ch; colr[k] = c;
+  }
+  function solid(pts, color, glow) {
+    for (const q of pts) {
+      const [px, py, z] = project(q.p);
+      const n = rotN(q.n);
+      if (n[2] > 0.25) continue;                       // facing away
+      const L = Math.max(0, -(n[0] * LIGHT[0] + n[1] * LIGHT[1] + n[2] * LIGHT[2]));
+      const idx = Math.min(RAMP.length - 1, Math.floor((0.3 + 0.7 * L) * (RAMP.length - 1) * (glow || 1)));
+      plot(px, py, z, RAMP[idx], color);
+    }
+  }
+  function dim(name, color) { return lit[name] ? color : COL.dim; }
+
+  function packetPoint(pk, u) {
+    const a = pk.from >= 0 && POS.leaders[pk.from] ? POS.leaders[pk.from] : [GATE_X[0] - 0.6, 0, 0];
+    const b = POS.agents[pk.to] || [AGENT_X, 0, 0];
+    return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, 0];
+  }
+
+  let ambientAt = 0, lastFrame = 0, visible = true;
+  const labels = [];
+  function render(now) {
+    const st = STEPS[S.step];
+    // ease the camera toward the step's view, with a slow drift so it's always alive
+    const reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const drift = reduce ? 0 : Math.sin(now / 2600) * 0.08;
+    cam.ay += (st.ay + drift - cam.ay) * 0.06;
+    cam.ax += (st.ax - cam.ax) * 0.06;
+    Object.keys(G).forEach((k) => (lit[k] = st.lit.includes(k)));
+
+    F = Math.min(Wpx / (Wpx < 600 ? 9.4 : 10.6), Hpx / 5.7) * DIST;
+    zbuf.fill(0); cell.fill(null);
+
+    // ambient: a faint pulse runs down a random wire every couple of seconds (decoration, not data)
+    if (!reduce && now > ambientAt && G.wires.length) {
+      ambientAt = now + 1600 + Math.random() * 1400;
+      const w = G.wires[Math.floor(Math.random() * G.wires.length)];
+      S.packets.push({ from: w.i, to: w.j, t0: now, dur: 2600, upto: 1, kind: "ambient" });
+    }
+
+    // wires
+    G.wires.forEach((w) => w.pts.forEach((q) => { const [px, py, z] = project(q.p); plot(px, py, z, ".", lit.wires ? COL.line2 : COL.line2); }));
+    // cloud
+    G.cloud.forEach((q) => {
+      const [px, py, z] = project(q.p);
+      plot(px, py, z, q.ch, lit.cloud ? (q.off ? COL.rose : COL.accent) : COL.dim);
+    });
+    // gates, leaders, agents, shields
+    G.gates.forEach((g) => solid(g, dim("gates", COL.accent)));
+    G.leaders.forEach((g, i) => {
       const L = S.leaders[i];
       const hot = L && L.flashUntil > now;
-      pts.forEach(([x, y], k) => {
-        const ph = (k - t) % 6;
-        if (ph === 0) soft(hot ? txt : dim, x, y, hot ? ":" : ".");
-        else if (k % 3 === 0) soft(dim, x, y, ".");
+      solid(g, hot ? COL.accent : dim("leaders", COL.text), hot ? 1.1 : 1);
+    });
+    G.agents.forEach((g, j) => {
+      const a = S.agents[j];
+      const hot = a && a.hotUntil > now;
+      solid(g, hot ? COL.accent : dim("agents", COL.accent));
+    });
+    if (lit.shields) {
+      const spin = now / 900;
+      G.shields.forEach((g, j) => {
+        const pts = g.filter((q) => Math.cos((q.t - spin) * 3) > 0.1);
+        solid(pts, COL.rose);
       });
     }
 
-    // 3. ripples from a firing leader (ellipse, x stretched for character aspect)
-    S.ripples = S.ripples.filter((r) => now - r.t0 < 1100);
-    S.ripples.forEach((r) => {
-      const rad = 1 + ((now - r.t0) / 1100) * 6;
-      const L = r.buy ? acc : rose;
-      for (let a = -Math.PI / 2; a <= Math.PI / 2; a += 0.12) {
-        soft(L, Math.round(r.x + Math.cos(a) * rad * 2), Math.round(r.y + Math.sin(a) * rad), "o");
+    // packets: signals stop at the gates, trades go through
+    S.packets = S.packets.filter((pk) => now < pk.t0 + pk.dur + 300);
+    labels.length = 0;
+    S.packets.forEach((pk) => {
+      const f = (now - pk.t0) / pk.dur;
+      if (f < 0) return;
+      const u = Math.min(f, 1) * pk.upto;
+      const c = pk.kind === "ambient" ? COL.dim : pk.buy ? COL.accent : COL.rose;
+      const trail = pk.kind === "ambient" ? [":", "."] : ["@", "*", "+", "."];
+      const fade = pk.kind === "signal" && f > 1;   // the signal blinks out at the gate
+      if (fade) {
+        const [px, py, z] = project(packetPoint(pk, pk.upto));
+        if (Math.floor(now / 90) % 2) plot(px, py, z, "x", COL.dim, true);
+        return;
       }
+      if (f > 1) return;
+      trail.forEach((ch, d) => {
+        const uu = u - d * 0.022;
+        if (uu < 0) return;
+        const [px, py, z] = project(packetPoint(pk, uu));
+        plot(px, py, z, ch, c, true);
+      });
+      if (pk.label && f > 0.55) labels.push({ p: packetPoint(pk, u), s: pk.label, c });
     });
 
-    // 4. packets with a trail, the middle one carries the order label
-    S.packets = S.packets.filter((p) => now < p.t0 + p.dur + 200);
-    S.packets.forEach((p) => {
-      const pts = S.paths[p.from + "-" + p.to];
-      const f = (now - p.t0) / p.dur;
-      if (!pts || f < 0 || f > 1) return;
-      const k = Math.floor(f * (pts.length - 1));
-      const L = p.buy ? acc : rose;
-      ["@", "*", "+", "."].forEach((ch, d) => { const pt = pts[k - d * 2]; if (pt) put(L, pt[0], pt[1], ch); });
-      if (p.label && f > 0.15 && f < 0.85) {
-        const pt = pts[k];
-        put(L, Math.max(BOX_W + 2, Math.min(AGENT_X - p.label.length - 3, pt[0] - Math.floor(p.label.length / 2))), pt[1] - 1, p.label);
-      }
-    });
+    // draw the character grid, one colour at a time
+    ctx.clearRect(0, 0, Wpx, Hpx);
+    ctx.font = `${FS}px ${fontFam}`; ctx.textBaseline = "top"; ctx.textAlign = "left";
+    const byColor = {};
+    for (let k = 0; k < cell.length; k++) if (cell[k]) (byColor[colr[k]] = byColor[colr[k]] || []).push(k);
+    for (const c in byColor) {
+      ctx.fillStyle = c;
+      for (const k of byColor[c]) ctx.fillText(cell[k], (k % cols) * CW, Math.floor(k / cols) * CH);
+    }
 
-    // 5. leaders
-    for (let i = 0; i < 3; i++) {
+    // labels
+    const tag = (s, x, y, c, align) => {
+      ctx.font = `${FS}px ${fontFam}`;
+      const w = ctx.measureText(s).width + 10;
+      const bx = align === "right" ? x - w : align === "center" ? x - w / 2 : x;
+      ctx.fillStyle = "rgba(15,17,15,.86)"; ctx.fillRect(bx, y - 2, w, FS + 6);
+      ctx.fillStyle = c; ctx.fillText(s, bx + 5, y + 1);
+    };
+    GATE_X.forEach((x, k) => {
+      const [px, py] = project([x, 2.25, 0]);
+      tag(GATE_NAMES[k], px, py - FS, lit.gates ? COL.accent : COL.dim, "center");
+    });
+    POS.leaders.forEach((p, i) => {
       const L = S.leaders[i];
-      const y = LEADER_ROWS[i];
-      const flash = L && L.flashUntil > now;
-      const blink = flash && t % 4 < 2;
-      const edgeCh = flash ? (blink ? "=" : "~") : "-";
-      const edge = "+" + edgeCh.repeat(BOX_W - 2) + "+";
-      const frame = flash ? acc : txt;
-      put(frame, 0, y, edge);
-      put(frame, 0, y + 4, edge);
-      for (let r = 1; r <= 3; r++) { put(frame, 0, y + r, "|"); put(frame, BOX_W - 1, y + r, "|"); }
-      if (!L) { put(dim, 2, y + 2, ("loading " + SPIN[t % 4]).padEnd(14)); continue; }
-      put(txt, 2, y + 1, (L.address.slice(0, 6) + "…" + L.address.slice(-4)).padEnd(14));
-      if (flash && L.flashLabel) {
-        put(acc, 2, y + 2, L.flashLabel.slice(0, 14).padEnd(14));
-      } else {
-        put(dim, 2, y + 2, ((L.followed ? "copied" : Math.round(L.score ?? 0) + "pt") + (L.book ? " · " + money(L.book.av).replace(".0", "") : "")).slice(0, 14).padEnd(14));
+      const [px, py] = project([p[0], p[1] - 0.5, 0]);
+      if (!L) { tag("loading…", px, py, COL.dim, "center"); return; }
+      const hot = L.flashUntil > now;
+      tag(hot && L.flashLabel ? L.flashLabel : Echo.short(L.address), px, py, hot ? COL.accent : lit.leaders ? COL.text : COL.muted, "center");
+      if (lit.leaders && !hot) {
+        const tp = topPosition(L);
+        const sub = tp ? `${tp.coin} ${tp.exp >= 0 ? "long" : "short"} ${Math.abs(tp.exp).toFixed(1)}x` : L.book ? "flat" : "";
+        if (sub) tag(sub, px, py + FS + 6, tp ? (tp.exp >= 0 ? COL.accent : COL.rose) : COL.dim, "center");
       }
-      const tp = topPosition(L);
-      if (tp) {
-        const d = S.midDir[tp.coin] || 0;
-        const line3 = `${tp.coin} ${tp.exp >= 0 ? "^" : "v"} ${Math.abs(tp.exp).toFixed(1)}x`.slice(0, 12);
-        put(tp.exp >= 0 ? acc : rose, 2, y + 3, line3.padEnd(12));
-        if (d && t % 6 < 3) put(d > 0 ? acc : rose, BOX_W - 3, y + 3, d > 0 ? "+" : "-");
-      } else {
-        put(dim, 2, y + 3, (L.book ? "flat · watching" : "…").slice(0, 14));
-      }
-      put(flash ? acc : txt, BOX_W - 1, y + 2, flash ? ">" : "|");
-    }
-
-    // 6. agents: faces blink, idle agents scan, fresh echoes glow
-    S.agents.forEach((a, j) => {
-      const y = AGENT_ROWS[j];
-      if (y == null) return;
+    });
+    POS.agents.forEach((p, j) => {
+      const a = S.agents[j];
+      if (!a) return;
+      const [px, py] = project([p[0], p[1] - 0.5, 0]);
       const hot = a.hotUntil > now;
-      const face = Echo.avatar(a.id, hot).split("\n");
-      const faceL = hot ? (a.lastSide === "SELL" ? rose : acc) : txt;
-      face.forEach((ln, r) => put(faceL, AGENT_X - 1, y + r, ln));
-      put(hot ? acc : txt, AGENT_X + 5, y, a.name.slice(0, 15));
-      put(dim, AGENT_X + 5, y + 1, (a.label || "").slice(0, 15));
-      if (hot && a.last) put(a.lastSide === "SELL" ? rose : acc, AGENT_X + 5, y + 2, a.last.slice(0, 15));
-      else if (a.last) put(dim, AGENT_X + 5, y + 2, a.last.slice(0, 15));
-      else put(dim, AGENT_X + 5, y + 2, `${SPIN[(t + j) % 4]} watching`);
+      tag(agentLabel(a), px, py, hot ? COL.accent : lit.agents ? COL.text : COL.muted, "center");
     });
-
-    // 7. price tape: live mids scrolling right to left
-    const segs = [];
-    TAPE_COINS.forEach((c) => {
-      if (!S.mids[c]) return;
-      const d = S.midDir[c] || 0;
-      segs.push({ s: `${c} ${price(S.mids[c])} ${d > 0 ? "^" : d < 0 ? "v" : "-"}`, L: d > 0 ? acc : d < 0 ? rose : dim });
-      segs.push({ s: "   ·   ", L: dim });
-    });
-    if (segs.length) {
-      const flat = [];
-      segs.forEach((sg) => { for (const ch of sg.s) flat.push([ch, sg.L]); });
-      const off = Math.floor(t / 2) % flat.length;
-      for (let x = 0; x < COLS; x++) {
-        const [ch, L] = flat[(off + x) % flat.length];
-        put(L, x, TAPE_ROW, ch);
-      }
-      put(dim, 0, TAPE_ROW - 1, "-".repeat(COLS));
+    if (lit.cloud && G.cloud.length) {
+      const [px, py] = project([-4.7, 2.1, 0]);
+      const ok = S.scored.filter((l) => !l.slipping && !l.inactive).length;
+      tag(`${ok} COPYABLE · ${S.scored.length - ok} BENCHED`, px, py - FS, COL.accent, "center");
     }
-
-    const join = (L) => L.map((r) => r.join("")).join("\n");
-    els.dim.textContent = join(dim);
-    els.txt.textContent = join(txt);
-    els.acc.textContent = join(acc);
-    els.rose.textContent = join(rose);
+    labels.forEach((l) => { const [px, py] = project(l.p); tag(l.s, px, py - FS - 10, l.c, "center"); });
   }
 
+  function loop(now) {
+    requestAnimationFrame(loop);
+    if (!visible || document.hidden || now - lastFrame < 55) return;
+    lastFrame = now;
+    render(now);
+    if (autoplay && now - stepAt > STEP_MS) setStep((S.step + 1) % STEPS.length, false);
+    if (autoplay && els.tabs[S.step]) els.tabs[S.step].style.setProperty("--fill", Math.min(1, (now - stepAt) / STEP_MS).toFixed(3));
+  }
+
+  // ------------------------------------------------------------ steps + live lines
+  let autoplay = true, stepAt = 0;
+  function setStep(k, byUser) {
+    S.step = k; stepAt = performance.now();
+    if (byUser) autoplay = false;
+    els.tabs.forEach((b, i) => { b.setAttribute("aria-selected", i === k ? "true" : "false"); b.tabIndex = i === k ? 0 : -1; b.style.setProperty("--fill", autoplay ? 0 : i === k ? 1 : 0); });
+    const st = STEPS[k];
+    if (els.head) els.head.textContent = st.head;
+    if (els.body) els.body.textContent = st.body;
+    renderLive();
+  }
   function ago(ms) {
     const s = Math.max(0, Math.floor((Date.now() - ms) / 1000));
     return s < 60 ? s + "s" : s < 3600 ? Math.floor(s / 60) + "m" : s < 172800 ? Math.floor(s / 3600) + "h" : Math.floor(s / 86400) + "d";
   }
+  function liveLine() {
+    const k = S.step;
+    if (k === 0) {
+      if (!S.scored.length) return "Loading the scout's scores…";
+      const ok = S.scored.filter((l) => !l.slipping && !l.inactive).length;
+      return `Now: ${ok} of ${S.scored.length} scored traders are copyable`;
+    }
+    if (k === 1) {
+      if (!S.realAgents) return "Agents are previews until launch";
+      return `Now: ${S.liveAgents} live agent${S.liveAgents === 1 ? "" : "s"} copying ${S.followedCount} trader${S.followedCount === 1 ? "" : "s"}`;
+    }
+    if (k === 2) {
+      const x = tapeView()[0];
+      return x ? `Latest fill: ${x.dir} ${x.coin} ${money(x.usd)} · ${Echo.short(x.leader)} · ${ago(x.t)} ago` : "Waiting for the next trader fill…";
+    }
+    if (k === 3) return "Balanced profile: 5x max leverage · 10% of equity per position";
+    if (k === 4) {
+      const e = S.echoes.find((x) => !x.preview);
+      return e ? `Latest agent fill: ${e.side} ${e.coin} ${money(e.usd)} · Agent #${e.id} · ${ago(e.t)} ago` : "Waiting for the next agent fill…";
+    }
+    return `Pool take profit +${S.poolTp}% · daily stop −3% / −6% / −12% by profile`;
+  }
+  function renderLive() { if (els.live) els.live.textContent = liveLine(); }
 
   function renderLogs() {
     const tape = tapeView();
@@ -458,30 +611,51 @@
       : `<li class="muted">Waiting for the first fill…</li>`;
     els.echo.innerHTML = S.echoes.length
       ? S.echoes.map((e) => `<li><span class="${/LONG|BUY/.test(e.side) ? "up" : "down"}">${e.side}</span> ${Echo.esc(e.coin)} ${money(e.usd)}
-          <span class="muted">· ${e.preview || !e.id ? Echo.esc(e.agent) : `<a href="/agent/${e.id}">${Echo.esc(e.agent)}</a>`} · ${ago(e.t)}${e.preview ? " · preview" : ""}</span></li>`).join("")
-      : `<li class="muted">Echoes appear when a leader trades.</li>`;
+          <span class="muted">· ${e.preview ? Echo.esc(e.agent) : `<a href="/agent/${e.id}">Agent #${e.id}</a>`} · ${ago(e.t)}${e.preview ? " · preview" : ""}</span></li>`).join("")
+      : `<li class="muted">Agent fills appear here as they happen.</li>`;
   }
 
   // ------------------------------------------------------------ boot
   let els = {};
   window.EchoFloor = {
     async mount(root) {
+      cv = root.querySelector("canvas");
+      ctx = cv.getContext("2d");
       els = {
-        dim: root.querySelector(".l-dim"), txt: root.querySelector(".l-txt"),
-        acc: root.querySelector(".l-acc"), rose: root.querySelector(".l-rose"),
         tape: document.getElementById("floorTape"), echo: document.getElementById("floorEchoes"),
         stat: document.getElementById("floorStat"), rate: document.getElementById("floorRate"),
+        count: document.getElementById("floorCount"),
+        tabs: [...document.querySelectorAll("#floorSteps [role=tab]")],
+        head: document.getElementById("floorHead"), body: document.getElementById("floorBody"), live: document.getElementById("floorLive"),
       };
-      renderLogs();
-      let lastCount = 0, rate = 0;
-      setInterval(() => { rate = S.tradeCount - lastCount; lastCount = S.tradeCount; }, 1000);
-      document.addEventListener("echo:tick", () => {
-        render();
-        if (els.stat) els.stat.textContent = S.status === "live" ? "LIVE FROM HYPERLIQUID" : S.status.toUpperCase();
-        if (els.rate && Echo.tick % 5 === 0) els.rate.textContent = S.status === "live" ? `${rate} MARKET TRADES/S` : "";
-        if (Echo.tick % 20 === 0) renderLogs();
+      readColors(); size(); buildScene();
+      if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { readColors(); size(); });
+      window.addEventListener("resize", () => size());
+      if ("IntersectionObserver" in window) new IntersectionObserver((es) => { visible = es[0].isIntersecting; }).observe(cv);
+      els.tabs.forEach((b, i) => {
+        b.addEventListener("click", () => setStep(i, true));
+        b.addEventListener("keydown", (e) => {
+          const d = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+          if (!d) return;
+          e.preventDefault();
+          const n = (S.step + d + STEPS.length) % STEPS.length;
+          setStep(n, true); els.tabs[n].focus();
+        });
       });
-      // Leaders shown: the ones live agents actually copy first, then the top-scored to fill 3 slots.
+      if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) autoplay = false;
+      setStep(0, false);
+      renderLogs();
+      requestAnimationFrame(loop);
+
+      let lastCount = 0, rate = 0;
+      setInterval(() => {
+        rate = S.tradeCount - lastCount; lastCount = S.tradeCount;
+        if (els.stat) els.stat.textContent = S.status === "live" ? "LIVE FROM HYPERLIQUID" : S.status.toUpperCase();
+        if (els.rate) els.rate.textContent = S.status === "live" ? `${rate} MARKET TRADES/S` : "";
+      }, 1000);
+      setInterval(() => { renderLogs(); renderLive(); }, 15000);
+
+      // Traders shown: the ones live agents actually copy first, then the top-scored to fill 3 slots.
       let scored = [];
       try {
         scored = await Echo.api("/leaders");
@@ -489,6 +663,8 @@
         S.status = "keeper offline";
         return;
       }
+      S.scored = scored;
+      if (els.count) els.count.textContent = `${scored.filter((l) => !l.slipping && !l.inactive).length} TRADERS COPYABLE`;
       const byAddr = {};
       scored.forEach((l) => { byAddr[l.address.toLowerCase()] = l; });
       const followed = [];
@@ -499,7 +675,7 @@
           (a.leaderInfo || []).forEach((li) => { if (li.inactive || li.slipping) quiet.add(li.address.toLowerCase()); });
         });
       } catch (_) {}
-      // Wires: followed leaders that are actually trading, then top active scored, then idle followed.
+      S.followedCount = followed.length;
       const active = followed.filter((a) => !quiet.has(a));
       const picks = active.slice(0, 3).map((a) => ({ ...(byAddr[a] || {}), address: a, followed: true }));
       for (const l of scored) {
@@ -515,12 +691,14 @@
       S.tapeLeaders = [...new Set([...followed, ...picks.map((p) => p.address),
         ...scored.filter((l) => !l.slipping && !l.inactive).slice(0, 10).map((l) => l.address.toLowerCase())])].slice(0, 16);
       S.leaders = picks.map((l) => ({ ...l, book: null, flashUntil: 0 }));
+      buildScene();
+      renderLive();
       try {
         const mids = await info({ type: "allMids" });
         for (const [k, v] of Object.entries(mids)) S.mids[k] = Number(v);
       } catch (_) {}
-      await Promise.all([...S.leaders.map(loadBook), seedTape(S.tapeLeaders)]);
       await checkRealAgents();
+      await Promise.all([...S.leaders.map(loadBook), seedTape(S.tapeLeaders)]);
       setInterval(checkRealAgents, 60000); // newly deployed agents show up without a reload
       connect();
       setInterval(() => S.leaders.forEach(loadBook), 60000);

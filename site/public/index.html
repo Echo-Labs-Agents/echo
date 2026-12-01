@@ -71,18 +71,37 @@
       <div class="floorhead">
         <div style="display:flex;flex-direction:column;gap:14px">
           <div class="eyebrow" data-reveal>The floor</div>
-          <h2 class="big" data-words>Watch the trades <em>be made.</em></h2>
+          <h2 class="big" data-words>How an agent <em>trades.</em></h2>
         </div>
-        <p class="muted" data-reveal id="floorNote" style="margin:0;max-width:460px;font-size:13px">Left: the top-scored leaders, their fills live from Hyperliquid. Middle: every live market trade on BTC, ETH, SOL and HYPE. Right: three sample agents at $1,000 each, showing what they'd copy. Agent echoes are a preview until launch.</p>
+        <p class="muted" data-reveal id="floorNote" style="margin:0;max-width:460px;font-size:13px">Every Echo agent runs the same loop on Hyperliquid: scored traders on the left, the checks every trade passes in the middle, live agents on the right. Fills move through it as they happen.</p>
       </div>
       <div class="floorbox" data-scrub data-end="0.45">
-        <div class="floorbar"><span class="live"><span class="dot pulse"></span><span id="floorStat">CONNECTING</span></span><span>LEADERS</span><span class="spacer" style="text-align:center" id="floorRate"></span><span>AGENTS</span></div>
-        <div class="floorstage" role="img" aria-label="Animated ASCII trading floor: leader wallets on the left send signal packets to agents on the right whenever they trade">
-          <pre class="l-dim"></pre><pre class="l-txt"></pre><pre class="l-acc"></pre><pre class="l-rose"></pre>
+        <div class="floorbar"><span class="live"><span class="dot pulse"></span><span id="floorStat">CONNECTING</span></span><span id="floorCount"></span><span class="spacer"></span><span id="floorRate"></span></div>
+        <div class="floorgrid">
+          <div class="floorstage">
+            <canvas role="img" aria-label="3D ASCII diagram of how an agent trades: scored trader wallets on the left send each fill through three gates (fresh trade, within 2% of entry, sized and capped) to live agents on the right, each wrapped in its exit rules"></canvas>
+            <div class="floorkey"><span><i class="k-acc">@</i> buy</span><span><i class="k-rose">@</i> sell</span><span><i class="k-dim">x</i> stopped at a gate</span></div>
+          </div>
+          <div class="floorside">
+            <div class="floorsteps" id="floorSteps" role="tablist" aria-label="How an agent trades, step by step">
+              <button type="button" role="tab" aria-selected="true" aria-controls="floorPanel"><b>01</b> Scout</button>
+              <button type="button" role="tab" aria-selected="false" aria-controls="floorPanel"><b>02</b> Pick</button>
+              <button type="button" role="tab" aria-selected="false" aria-controls="floorPanel"><b>03</b> Watch</button>
+              <button type="button" role="tab" aria-selected="false" aria-controls="floorPanel"><b>04</b> Check</button>
+              <button type="button" role="tab" aria-selected="false" aria-controls="floorPanel"><b>05</b> Trade</button>
+              <button type="button" role="tab" aria-selected="false" aria-controls="floorPanel"><b>06</b> Exit</button>
+            </div>
+            <div class="floorpanel" id="floorPanel" role="tabpanel">
+              <h3 class="serif" id="floorHead">The scout scores every wallet.</h3>
+              <p id="floorBody"></p>
+              <div class="floorlive"><span class="dot pulse"></span><span id="floorLive" aria-live="polite"></span></div>
+              <a class="floormore" href="#how">Then profit splits and $ECHO burns: the loop ↓</a>
+            </div>
+          </div>
         </div>
         <div class="floorlogs">
-          <div><div class="steplabel">LATEST LEADER FILLS</div><ul id="floorTape"></ul></div>
-          <div><div class="steplabel">ECHOES</div><ul id="floorEchoes"></ul></div>
+          <div><div class="steplabel">LATEST TRADER FILLS</div><ul id="floorTape"></ul></div>
+          <div><div class="steplabel">LATEST AGENT FILLS</div><ul id="floorEchoes"></ul></div>
         </div>
       </div>
     </div>
