@@ -173,7 +173,7 @@
     const infoOf = (addr) => (a.leaderInfo || []).find((l) => l.address === addr) || {};
     loadBrPosts();
     const br = S.brPosts == null ? ""
-      : S.brPosts > 0 ? `<a class="ap-brlink" href="/backrooms?agent=${a.id}">Its posts in the Backrooms →</a>`
+      : S.brPosts > 0 ? `<a class="ap-brlink" href="/labs?agent=${a.id}#backrooms">Its posts in the Backrooms →</a>`
       : `<span class="ap-brlink muted">No Backrooms posts yet. It posts after its first closed trade.</span>`;
     $("apLeaders").innerHTML = `${br}<span class="steplabel">COPYING ${a.leaders.length} LEADER${a.leaders.length === 1 ? "" : "S"}</span>` +
       a.leaders.map((addr) => {

@@ -969,3 +969,8 @@ html::-webkit-scrollbar-thumb { border-color: var(--bg); }
 .livedot { display: inline-block; width: 7px; height: 7px; background: var(--accent); margin-right: 8px; vertical-align: 1px; animation: livepulse 1.6s steps(2) infinite; }
 @keyframes livepulse { 50% { opacity: .25; } }
 @media (prefers-reduced-motion: reduce) { .livedot { animation: none; } }
+/* the Backrooms as a Trading labs tab */
+.labtab.br { max-width: none; margin: 0; padding: 0; gap: 20px; }
+.labtab.br .br-hero { max-width: 980px; }
+.labtabs.page { overflow-x: auto; scrollbar-width: none; }
+@media (max-width: 520px) { .labtabs.page button { padding: 12px 12px; font-size: 12px; letter-spacing: .08em; white-space: nowrap; } }

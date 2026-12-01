@@ -30,7 +30,6 @@ CONFIG = {
 CONFIG_JS = ("window.ECHO_CONFIG = " + json.dumps(CONFIG) + ";\n").encode()
 
 ROUTES = {"/app": "/app.html", "/app/": "/app.html", "/docs": "/docs.html", "/docs/": "/docs.html",
-          "/backrooms": "/backrooms.html", "/backrooms/": "/backrooms.html",
           "/burn": "/burn.html", "/burn/": "/burn.html", "/blog": "/blog.html", "/blog/": "/blog.html",
           "/deploy": "/deploy.html", "/deploy/": "/deploy.html", "/agents": "/agents.html", "/agents/": "/agents.html",
           "/traders": "/traders.html", "/traders/": "/traders.html", "/labs": "/labs.html", "/labs/": "/labs.html"}
@@ -54,6 +53,14 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Content-Type", "text/plain")
             self.end_headers()
             self.wfile.write(b"ok")
+            return
+        if path in ("/backrooms", "/backrooms/", "/backrooms.html"):
+            # the Backrooms now live as a tab in the Trading labs; keep old links (and ?agent=) working
+            q = self.path[len(self.path.split("?")[0]):]
+            self.send_response(301)
+            self.send_header("Location", "/labs" + q + "#backrooms")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
             return
         if path in ROUTES:
             self.path = ROUTES[path]

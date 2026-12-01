@@ -75,7 +75,8 @@
   }
 
   Echo.startFeed = async function () {
-    if (!KEEPER) return;
+    if (!KEEPER || Echo._feedStarted) return;   // pages that mount several feed views share one stream
+    Echo._feedStarted = true;
     try {
       const recent = await Echo.api("/feed");
       recent.reverse().forEach((ev) => add(ev, false));
