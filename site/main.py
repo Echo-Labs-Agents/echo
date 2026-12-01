@@ -67,6 +67,9 @@ class Handler(SimpleHTTPRequestHandler):
         p = self.path.split("?")[0]
         if p.startswith("/css/") or p.startswith("/js/"):
             self.send_header("Cache-Control", "public, max-age=300")
+        elif p not in ("/config.js", "/health"):
+            # pages: always check for a new version, so a deploy shows up on the next visit
+            self.send_header("Cache-Control", "no-cache")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
         super().end_headers()
