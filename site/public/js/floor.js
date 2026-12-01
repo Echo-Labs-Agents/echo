@@ -195,7 +195,7 @@
     if (!L) return;
     L.flashUntil = now + 2000;
     L.flashLabel = label;
-    S.agents.forEach((_, j) => S.packets.push({ from: i, to: j, t0: now + j * 120, dur: 1500, upto: 0.62, buy, kind: "signal" }));
+    S.packets.push({ from: i, to: 0, t0: now, dur: 1300, upto: null, buy, kind: "signal" });
   }
   function trade(fromIdx, j, buy, label) {
     S.packets.push({ from: fromIdx, to: j, t0: performance.now(), dur: 1700, upto: 1, buy, label, kind: "trade" });
@@ -305,14 +305,15 @@
   });
 
   // ------------------------------------------------------------ 3D ASCII renderer
-  const RAMP = ".,-~:;=!*#$@";
+  const RAMP = ".:-=+*#@";
   const LIGHT = (() => { const v = [-0.45, 0.65, -0.62]; const n = Math.hypot(...v); return v.map((x) => x / n); })();
-  const SHIFT = 0.75;   // the scene's centre sits a little right of x=0 (the cloud reaches further left)
+  const SHIFT = 0.45;   // the scene's centre sits a little right of x=0 (the cloud reaches further left)
   const G = { cloud: [], leaders: [], gates: [], agents: [], shields: [], wires: [] };
   const POS = { leaders: [], agents: [] };
   const GATE_X = [-1.25, 0, 1.25];
   const GATE_NAMES = ["FRESH TRADE", "WITHIN 2%", "SIZED + CAPPED"];
-  const LEADER_X = -3.05, AGENT_X = 3.05;
+  const LEADER_X = -3.05, AGENT_X = 3.05, GATE_R = 1.15;
+  const IN = [GATE_X[0] - 0.55, 0, 0], OUT = [GATE_X[2] + 0.55, 0, 0];
 
   const ys = (n) => (n <= 1 ? [0] : n === 2 ? [0.75, -0.75] : [1.35, 0, -1.35]);
   function sphere(c, R, step) {
@@ -335,35 +336,28 @@
     }
     return out;
   }
-  function ring(c, R, r, step) {   // a torus around the x axis (facing the flow)
-    const out = [];
-    for (let a = 0; a < Math.PI * 2; a += step / R) for (let b = 0; b < Math.PI * 2; b += Math.PI / 3) {
-      const n = [Math.sin(b), Math.cos(b) * Math.cos(a), Math.cos(b) * Math.sin(a)];
-      out.push({ p: [c[0] + r * n[0], c[1] + (R + r * Math.cos(b)) * Math.cos(a), c[2] + (R + r * Math.cos(b)) * Math.sin(a)], n });
-    }
-    return out;
-  }
   function buildScene() {
     const ly = ys(Math.max(1, S.leaders.length || 3)), ay = ys(Math.max(1, S.agents.length));
     POS.leaders = ly.map((y) => [LEADER_X, y, 0]);
     POS.agents = ay.map((y) => [AGENT_X, y, 0]);
-    G.leaders = POS.leaders.map((c) => sphere(c, 0.32, 0.045));
-    G.agents = POS.agents.map((c) => cube(c, 0.27, 0.04));
+    G.leaders = POS.leaders.map((c) => sphere(c, 0.24, 0.05));
+    G.agents = POS.agents.map((c) => cube(c, 0.2, 0.045));
     G.shields = POS.agents.map((c) => {   // a halo facing the viewer
       const out = [];
-      for (let t = 0; t < Math.PI * 2; t += 0.035) for (const dr of [0, 0.03]) {
+      for (let t = 0; t < Math.PI * 2; t += 0.09) for (const dr of [0]) {
         const n = [Math.cos(t), Math.sin(t), -0.6];
-        out.push({ p: [c[0] + (0.6 + dr) * Math.cos(t), c[1] + (0.6 + dr) * Math.sin(t), c[2]], n, t });
+        out.push({ p: [c[0] + (0.42 + dr) * Math.cos(t), c[1] + (0.42 + dr) * Math.sin(t), c[2]], n, t });
       }
       return out;
     });
-    G.gates = GATE_X.map((x) => ring([x, 0, 0], 1.9, 0.06, 0.045));
-    G.wires = [];
-    POS.leaders.forEach((a, i) => POS.agents.forEach((b, j) => {
-      const pts = [];
-      for (let k = 0; k <= 60; k++) { const u = k / 60; pts.push({ p: [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, 0], flat: k % 3 === 0 ? "." : null }); }
-      G.wires.push({ i, j, pts: pts.filter((q) => q.flat) });
-    }));
+    G.gates = GATE_X.map((x) => {   // a thin ring the trade passes through
+      const out = [];
+      for (let a = 0; a < Math.PI * 2; a += 0.06) out.push({ p: [x, GATE_R * Math.cos(a), GATE_R * Math.sin(a)] });
+      return out;
+    });
+    // one pipeline: each trader feeds a shared trunk through the gates, which fans out to the agents
+    const dots = (a, b) => { const n = Math.max(2, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) / 0.2)); return Array.from({ length: n }, (_, k) => ({ p: [a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n, 0] })); };
+    G.wires = [...POS.leaders.map((a) => dots(a, IN)), dots(IN, OUT), ...POS.agents.map((b) => dots(OUT, b))].flat();
     // the scout's cloud: every scored wallet, top scores closest; benched ones in rose
     const list = S.scored.slice(0, 48);
     G.cloud = list.map((l, k) => {
@@ -428,45 +422,54 @@
   function dim(name, color) { return lit[name] ? color : COL.dim; }
 
   function packetPoint(pk, u) {
-    const a = pk.from >= 0 && POS.leaders[pk.from] ? POS.leaders[pk.from] : [GATE_X[0] - 0.6, 0, 0];
+    const a = pk.from >= 0 && POS.leaders[pk.from] ? POS.leaders[pk.from] : IN;
     const b = POS.agents[pk.to] || [AGENT_X, 0, 0];
-    return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, 0];
+    const pts = [a, IN, OUT, b], seg = [];
+    let total = 0;
+    for (let k = 0; k < 3; k++) { const d = Math.hypot(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1]); seg.push(d); total += d; }
+    let d = u * total;
+    for (let k = 0; k < 3; k++) {
+      if (d <= seg[k] || k === 2) { const f = seg[k] ? Math.min(1, d / seg[k]) : 0; return [pts[k][0] + (pts[k + 1][0] - pts[k][0]) * f, pts[k][1] + (pts[k + 1][1] - pts[k][1]) * f, 0]; }
+      d -= seg[k];
+    }
+    return b;
+  }
+  // how far along a trader's path the middle gate is (where signals stop)
+  function gateU(pk) {
+    const a = pk.from >= 0 && POS.leaders[pk.from] ? POS.leaders[pk.from] : IN;
+    const b = POS.agents[pk.to] || [AGENT_X, 0, 0];
+    const s1 = Math.hypot(IN[0] - a[0], IN[1] - a[1]), s2 = OUT[0] - IN[0], s3 = Math.hypot(b[0] - OUT[0], b[1] - OUT[1]);
+    return (s1 + (GATE_X[1] - IN[0])) / (s1 + s2 + s3);
   }
 
-  let ambientAt = 0, lastFrame = 0, visible = true;
+  let lastFrame = 0, visible = true;
   const labels = [];
   function render(now) {
     const st = STEPS[S.step];
-    // ease the camera toward the step's view, with a slow drift so it's always alive
+    // one steady view with a slow sway; the steps light up parts of the scene instead of moving it
     const reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const drift = reduce ? 0 : Math.sin(now / 2600) * 0.08;
-    cam.ay += (st.ay + drift - cam.ay) * 0.06;
-    cam.ax += (st.ax - cam.ax) * 0.06;
+    cam.ay = 0.36 + (reduce ? 0 : Math.sin(now / 3200) * 0.07);
+    cam.ax = 0.16;
     Object.keys(G).forEach((k) => (lit[k] = st.lit.includes(k)));
 
-    F = Math.min(Wpx / (Wpx < 600 ? 9.4 : 10.6), Hpx / 5.7) * DIST;
+    F = Math.min(Wpx / (Wpx < 600 ? 9.2 : 10.4), Hpx / 5.9) * DIST;
     zbuf.fill(0); cell.fill(null);
 
-    // ambient: a faint pulse runs down a random wire every couple of seconds (decoration, not data)
-    if (!reduce && now > ambientAt && G.wires.length) {
-      ambientAt = now + 1600 + Math.random() * 1400;
-      const w = G.wires[Math.floor(Math.random() * G.wires.length)];
-      S.packets.push({ from: w.i, to: w.j, t0: now, dur: 2600, upto: 1, kind: "ambient" });
-    }
-
-    // wires
-    G.wires.forEach((w) => w.pts.forEach((q) => { const [px, py, z] = project(q.p); plot(px, py, z, ".", lit.wires ? COL.line2 : COL.line2); }));
-    // cloud
-    G.cloud.forEach((q) => {
+    // the pipeline, faint unless this step is about it
+    G.wires.forEach((q) => { const [px, py, z] = project(q.p); plot(px, py, z, "·", lit.wires ? COL.muted : COL.dim); });
+    // the scout's cloud, only on its own step
+    if (lit.cloud) G.cloud.forEach((q) => { const [px, py, z] = project(q.p); plot(px, py, z, q.ch, q.off ? COL.rose : COL.accent); });
+    // gates: thin rings, front half solid
+    G.gates.forEach((g, k) => g.forEach((q) => {
       const [px, py, z] = project(q.p);
-      plot(px, py, z, q.ch, lit.cloud ? (q.off ? COL.rose : COL.accent) : COL.dim);
-    });
-    // gates, leaders, agents, shields
-    G.gates.forEach((g) => solid(g, dim("gates", COL.accent)));
+      const front = z < project([GATE_X[k], 0, 0])[2];
+      if (lit.gates) plot(px, py, z, front ? "o" : "·", front ? COL.accent : COL.dim);
+      else if (front) plot(px, py, z, "·", COL.dim);
+    }));
     G.leaders.forEach((g, i) => {
       const L = S.leaders[i];
       const hot = L && L.flashUntil > now;
-      solid(g, hot ? COL.accent : dim("leaders", COL.text), hot ? 1.1 : 1);
+      solid(g, hot ? COL.accent : dim("leaders", COL.text));
     });
     G.agents.forEach((g, j) => {
       const a = S.agents[j];
@@ -474,11 +477,12 @@
       solid(g, hot ? COL.accent : dim("agents", COL.accent));
     });
     if (lit.shields) {
-      const spin = now / 900;
-      G.shields.forEach((g, j) => {
-        const pts = g.filter((q) => Math.cos((q.t - spin) * 3) > 0.1);
-        solid(pts, COL.rose);
-      });
+      const spin = now / 1100;
+      G.shields.forEach((g) => g.forEach((q) => {
+        if (Math.cos((q.t - spin) * 3) < 0.2) return;
+        const [px, py, z] = project(q.p);
+        plot(px, py, z, "o", COL.rose);
+      }));
     }
 
     // packets: signals stop at the gates, trades go through
@@ -487,18 +491,19 @@
     S.packets.forEach((pk) => {
       const f = (now - pk.t0) / pk.dur;
       if (f < 0) return;
-      const u = Math.min(f, 1) * pk.upto;
-      const c = pk.kind === "ambient" ? COL.dim : pk.buy ? COL.accent : COL.rose;
-      const trail = pk.kind === "ambient" ? [":", "."] : ["@", "*", "+", "."];
+      const upto = pk.upto == null ? gateU(pk) : pk.upto;
+      const u = Math.min(f, 1) * upto;
+      const c = pk.buy ? COL.accent : COL.rose;
+      const trail = ["@", "*", "."];
       const fade = pk.kind === "signal" && f > 1;   // the signal blinks out at the gate
       if (fade) {
-        const [px, py, z] = project(packetPoint(pk, pk.upto));
+        const [px, py, z] = project(packetPoint(pk, upto));
         if (Math.floor(now / 90) % 2) plot(px, py, z, "x", COL.dim, true);
         return;
       }
       if (f > 1) return;
       trail.forEach((ch, d) => {
-        const uu = u - d * 0.022;
+        const uu = u - d * 0.03;
         if (uu < 0) return;
         const [px, py, z] = project(packetPoint(pk, uu));
         plot(px, py, z, ch, c, true);
@@ -524,17 +529,17 @@
       ctx.fillStyle = "rgba(15,17,15,.86)"; ctx.fillRect(bx, y - 2, w, FS + 6);
       ctx.fillStyle = c; ctx.fillText(s, bx + 5, y + 1);
     };
-    GATE_X.forEach((x, k) => {
-      const [px, py] = project([x, 2.25, 0]);
-      tag(GATE_NAMES[k], px, py - FS, lit.gates ? COL.accent : COL.dim, "center");
+    if (lit.gates) GATE_X.forEach((x, k) => {
+      const [px, py] = project([x, GATE_R + 0.32, 0]);
+      tag(GATE_NAMES[k], px, py - FS, COL.accent, "center");
     });
     POS.leaders.forEach((p, i) => {
       const L = S.leaders[i];
-      const [px, py] = project([p[0], p[1] - 0.5, 0]);
+      const [px, py] = project([p[0], p[1] - 0.4, 0]);
       if (!L) { tag("loading…", px, py, COL.dim, "center"); return; }
       const hot = L.flashUntil > now;
       tag(hot && L.flashLabel ? L.flashLabel : Echo.short(L.address), px, py, hot ? COL.accent : lit.leaders ? COL.text : COL.muted, "center");
-      if (lit.leaders && !hot) {
+      if (lit.leaders && !lit.wires && !hot) {
         const tp = topPosition(L);
         const sub = tp ? `${tp.coin} ${tp.exp >= 0 ? "long" : "short"} ${Math.abs(tp.exp).toFixed(1)}x` : L.book ? "flat" : "";
         if (sub) tag(sub, px, py + FS + 6, tp ? (tp.exp >= 0 ? COL.accent : COL.rose) : COL.dim, "center");
@@ -543,7 +548,7 @@
     POS.agents.forEach((p, j) => {
       const a = S.agents[j];
       if (!a) return;
-      const [px, py] = project([p[0], p[1] - 0.5, 0]);
+      const [px, py] = project([p[0], p[1] - 0.4, 0]);
       const hot = a.hotUntil > now;
       tag(agentLabel(a), px, py, hot ? COL.accent : lit.agents ? COL.text : COL.muted, "center");
     });
