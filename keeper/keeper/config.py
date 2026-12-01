@@ -77,6 +77,9 @@ class Config:
     copy_fresh_only: bool = True  # agents enter only with a leader's fresh trade, never join old positions
     copy_workers: int = 4  # agents rebalance in parallel on this many threads (one agent stays on one thread)
     paper_lab: bool = True  # simulated agents testing settings at live prices (never trades)
+    ai_lab: bool = True        # six AI paper traders ($10k paper each) making their own perps calls (needs ANTHROPIC_API_KEY)
+    ai_lab_every_min: int = 60  # how often each one decides
+    ai_lab_model: str = ""      # defaults to chat_model
     # Telegram alerts (@BotFather token; holders link their wallet from the site)
     telegram_bot_token: str = ""
     telegram_dump_pct: float = 3.0      # BTC / ETH / SOL down this much ...
@@ -188,6 +191,9 @@ def load(require_chain: bool = True) -> Config:
         copy_fresh_only=_opt("COPY_FRESH_ONLY", "true").lower() in ("1", "true", "yes"),
         copy_workers=max(1, min(32, int(_opt("COPY_WORKERS", "4")))),
         paper_lab=_opt("PAPER_LAB", "true").lower() in ("1", "true", "yes"),
+        ai_lab=_opt("AI_LAB", "true").lower() in ("1", "true", "yes"),
+        ai_lab_every_min=max(15, int(_opt("AI_LAB_EVERY_MIN", "60"))),
+        ai_lab_model=_opt("AI_LAB_MODEL", ""),
         telegram_bot_token=_opt("TELEGRAM_BOT_TOKEN", ""),
         telegram_dump_pct=float(_opt("TELEGRAM_DUMP_PCT", "3")),
         telegram_dump_mins=int(_opt("TELEGRAM_DUMP_MINS", "60")),

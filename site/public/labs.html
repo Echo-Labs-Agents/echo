@@ -57,8 +57,19 @@
         </div>
       </div>
       <div class="labpaper" id="labPaper" hidden>
-        <div class="labsec"><span class="k">RUNNING NOW · PAPER TRADING</span><p class="muted">Simulated agents copying real traders at live Hyperliquid prices, with the same copy rules as live agents, real fees, slippage and funding. $1,000 of paper money per variant. Nothing here trades real money.</p></div>
-        <div id="labPaperList"></div>
+        <div class="labsec"><span class="k">RUNNING NOW · PAPER TRADING</span><p class="muted">Simulated agents trading at live Hyperliquid prices, charged the fees, slippage and funding a real account would pay. Paper money only: nothing here trades real money.</p></div>
+        <div class="labtabs" role="tablist" aria-label="Paper trading">
+          <button type="button" role="tab" aria-selected="true" data-tab="ai">AI traders</button>
+          <button type="button" role="tab" aria-selected="false" data-tab="copy">Copy settings</button>
+        </div>
+        <div class="labtab" data-panel="ai">
+          <p class="muted labtab-note">Six AI agents with $10,000 of paper money each, making their own perps calls. Every hour each one reads the market (prices, moves, funding, open interest) and searches crypto and macro news, then decides in its own style. The lab enforces the rules: a stop on every trade, at most 5x per position and 10x in total.</p>
+          <div id="labAI"><p class="muted">Loading…</p></div>
+        </div>
+        <div class="labtab" data-panel="copy" hidden>
+          <p class="muted labtab-note">Paper agents copying the same real traders with the live agents' rules, differing in one setting each. $1,000 of paper money per variant.</p>
+          <div id="labPaperList"><p class="muted">No copy experiments running yet.</p></div>
+        </div>
       </div>
       <div class="labsec"><span class="k">THE RECORD</span></div>
       <div class="lablog" id="labLog"><p class="muted">Loading the lab record…</p></div>

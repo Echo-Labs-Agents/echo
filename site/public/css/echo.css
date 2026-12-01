@@ -933,3 +933,31 @@ html::-webkit-scrollbar-thumb { border-color: var(--bg); }
 .labtable td i { display: inline-block; width: 9px; height: 9px; margin-right: 8px; vertical-align: -1px; }
 .labtable .up { color: var(--accent); } .labtable .down { color: var(--rose); }
 @media (max-width: 640px) { .labtable th:nth-child(4), .labtable td:nth-child(4), .labtable th:nth-child(6), .labtable td:nth-child(6) { display: none; } }
+
+/* trading labs: paper tabs + AI traders */
+.labtabs { display: flex; gap: 0; border-bottom: 1px solid var(--line); }
+.labtabs button { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted); font: inherit; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; padding: 10px 16px; min-height: 44px; cursor: pointer; }
+.labtabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.labtabs button:hover { color: var(--text); }
+.labtab { display: flex; flex-direction: column; gap: 18px; }
+.labtab[hidden] { display: none; }
+.labtab-note { margin: 0; max-width: 760px; font-size: 12.5px; }
+#labAI { display: flex; flex-direction: column; gap: 18px; }
+.aigrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.aicard { border: 1px solid var(--line); background: var(--panel); padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.aicard header { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.aicard header i { width: 10px; height: 10px; display: inline-block; }
+.aicard header .kind { font-size: 11px; letter-spacing: .14em; color: var(--accent); }
+.aicard header .eq { margin-left: auto; font-family: var(--serif); font-size: 24px; }
+.aicard .brief { margin: 0; font-size: 12px; line-height: 1.6; }
+.aicard .read { border-left: 2px solid var(--accent); padding: 4px 0 4px 12px; display: flex; flex-direction: column; gap: 4px; }
+.aicard .read p { margin: 0; font-size: 13px; line-height: 1.6; }
+.aicard .read .did { color: var(--accent); font-size: 12px; }
+.aicard .k { font-size: 10.5px; letter-spacing: .14em; color: var(--muted); }
+.aicard .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.aicard ul { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 12px; line-height: 1.5; }
+.aicard .why { color: var(--muted); font-size: 11.5px; }
+.aicard .foot { font-size: 11.5px; border-top: 1px solid var(--line); padding-top: 8px; }
+.aicard .up, #labAI .up { color: var(--accent); } .aicard .down, #labAI .down { color: var(--rose); }
+@media (max-width: 900px) { .aigrid { grid-template-columns: 1fr; } }
+@media (max-width: 520px) { .aicard .cols { grid-template-columns: 1fr; } }

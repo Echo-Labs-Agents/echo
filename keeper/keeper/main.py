@@ -34,6 +34,7 @@ from .leader_perf import LeaderPerf
 from .dipbuy import DipBuyer, sell_message as dip_sell_message, validate_sell as validate_dip_sell
 from .telegram import TelegramAlerts, TelegramAPI
 from .paperlab import PaperLab, default_experiments
+from .ailab import AILab
 
 
 def main() -> None:
@@ -516,6 +517,13 @@ def main() -> None:
         threading.Thread(target=paper.loop, name="paper-lab", daemon=True).start()
         log.info("paper-trading lab on")
 
+    # AI paper traders: six personalities, $10k paper each, deciding their own perps trades from crypto + macro
+    ai = None
+    if cfg.ai_lab and cfg.anthropic_api_key:
+        ai = AILab(db, hl, ChatLLM(cfg.anthropic_api_key, cfg.ai_lab_model or cfg.chat_model),
+                   every_min=cfg.ai_lab_every_min, web_search=cfg.chat_web_search)
+        ai.start()
+
     def tg_link(body: dict):
         if not tg:
             raise ValueError("Telegram alerts aren't set up yet")
@@ -541,6 +549,7 @@ def main() -> None:
         "/agents": agents_view,
         "/tg": lambda: tg.public() if tg else {"enabled": False, "bot": None},
         "/paper": lambda: paper.public() if paper else [],
+        "/paper/ai": lambda: ai.public() if ai else None,
         "/status": status_view,
         "/payments": lambda: payments.history(500),
         "/backrooms": lambda: backrooms.public(200),

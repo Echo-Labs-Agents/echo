@@ -121,7 +121,7 @@
     const s = Math.max(0, (Date.now() - ms) / 1000);
     return s < 3600 ? Math.round(s / 60) + "m" : s < 172800 ? Math.round(s / 3600) + "h" : Math.round(s / 86400) + "d";
   }
-  function drawCurves(cv, e) {
+  function drawCurves(cv, e, pal = PAL) {
     const g = grid(cv, 8);
     const series = e.variants.map((v) => v.curve.map((p) => p[1]));
     const all = series.flat().concat([e.startUsd]);
@@ -138,7 +138,7 @@
         const pc = prev ? prev[0] : c;
         for (let cc = pc; cc <= c; cc++) {
           const rr = prev ? Math.round(prev[1] + ((r - prev[1]) * (cc - pc)) / Math.max(1, c - pc)) : r;
-          g.put(cc, rr, PAL[k % PAL.length]);
+          g.put(cc, rr, pal[k % pal.length]);
         }
         prev = [c, r];
       });
@@ -162,18 +162,71 @@
           <tbody>${rows}</tbody></table>
       </article>`;
   }
+  // ------------------------------------------------------------ AI traders (keeper /paper/ai)
+  const PAL6 = ["#8ff0d4", "#e8a3a0", "#f0d48f", "#c9dcff", "#d6b4f5", "#a3a79f"];
+  const AI_IDS = ["macro", "sentiment", "contrarian", "momentum", "carry", "catalyst"];   // colour stays with the agent as rankings move
+  const aiCol = (a, k) => { const i = AI_IDS.indexOf(a.id); return PAL6[i < 0 ? k % 6 : i]; };
+  const usd = (n) => (n < 0 ? "−$" : "$") + Math.abs(n).toLocaleString(undefined, { maximumFractionDigits: 2, minimumFractionDigits: 2 });
+  const px = (p) => (p == null ? "—" : p >= 1000 ? p.toLocaleString(undefined, { maximumFractionDigits: 0 }) : p >= 1 ? p.toFixed(2) : p.toPrecision(3));
+  const sgn = (x) => (x > 0 ? "+" : "") + x.toFixed(2) + "%";
+  function aiCard(a, k) {
+    const pos = a.positions.length ? a.positions.map((p) => `<li><b class="${p.side === "long" ? "up" : "down"}">${p.side.toUpperCase()}</b> ${esc(p.coin)} ${usd(p.sizeUsd)}
+        <span class="muted">· entry ${px(p.entry)} · stop ${px(p.stop)}${p.target ? " · target " + px(p.target) : ""} ·</span>
+        <span class="${p.pnl >= 0 ? "up" : "down"}">${usd(p.pnl)}</span>${p.reason ? `<div class="why">${esc(p.reason)}</div>` : ""}</li>`).join("")
+      : '<li class="muted">Flat right now.</li>';
+    const recent = a.recent.length ? a.recent.slice(0, 4).map((t) => `<li>${esc(t.coin)} ${t.side}
+        <span class="${t.pnl >= 0 ? "up" : "down"}">${usd(t.pnl)}</span> <span class="muted">· ${px(t.entry)} → ${px(t.exit)} · ${esc(t.exitWhy || "")}</span></li>`).join("")
+      : '<li class="muted">No closed trades yet.</li>';
+    const v = a.lastView;
+    const next = Math.max(0, Math.round((a.nextMs - Date.now()) / 60000));
+    return `<article class="aicard">
+        <header><i style="background:${aiCol(a, k)}"></i><b>${esc(a.name)}</b><span class="kind">${esc(a.style.toUpperCase())}</span>
+          <span class="eq ${a.returnPct >= 0 ? "up" : "down"}">${sgn(a.returnPct)}</span></header>
+        <p class="muted brief">${esc(a.brief)}</p>
+        ${v ? `<div class="read"><span class="k">LATEST READ · ${esc(ago(v.time))} AGO</span><p>${esc(v.view)}</p>${v.did && v.did.length ? `<p class="did">${v.did.map(esc).join(" · ")}</p>` : ""}</div>`
+            : '<div class="read"><span class="k">FIRST CALL SOON</span></div>'}
+        <div class="cols"><div><span class="k">OPEN</span><ul>${pos}</ul></div><div><span class="k">RECENT</span><ul>${recent}</ul></div></div>
+        <div class="foot muted">${usd(a.equity)} equity · ${a.trades} trade${a.trades === 1 ? "" : "s"}${a.busted ? " · retired" : ` · next call in ${next}m`}</div>
+      </article>`;
+  }
+  function renderAI(d) {
+    const el = document.getElementById("labAI");
+    if (!el) return;
+    if (!d || !d.agents || !d.agents.length) { el.innerHTML = '<p class="muted">The AI traders aren\'t running yet.</p>'; return; }
+    const e = { startedMs: d.startedMs, startUsd: d.startUsd, variants: d.agents.map((a) => ({ curve: a.curve })) };
+    const rows = d.agents.map((a, k) => `<tr><td>${k + 1}</td><td><i style="background:${aiCol(a, k)}"></i>${esc(a.name)} <span class="muted">${esc(a.style)}</span></td>
+        <td class="${a.returnPct > 0 ? "up" : a.returnPct < 0 ? "down" : ""}">${sgn(a.returnPct)}</td><td>${a.maxDrawdownPct.toFixed(2)}%</td>
+        <td>${a.trades}</td><td>${a.winRate == null ? "—" : a.winRate + "%"}</td><td>${a.positions.length}</td><td>${usd(a.equity)}</td></tr>`).join("");
+    el.innerHTML = `<div class="labviz"><canvas id="aiCurve" role="img" aria-label="Paper equity of the six AI traders"></canvas>
+        <div class="leg">${d.agents.map((a, k) => `<span><i style="background:${aiCol(a, k)}"></i>${esc(a.name.toUpperCase())}</span>`).join("")}</div>
+        <div class="cap">EQUITY OF EACH $${d.startUsd.toLocaleString()} AI TRADER SINCE ${new Date(d.startedMs).toLocaleDateString(undefined, { month: "short", day: "numeric" }).toUpperCase()} · DOTTED LINE = START</div></div>
+      <table class="labtable"><thead><tr><th>#</th><th>Agent</th><th>Return</th><th>Max drawdown</th><th>Trades</th><th>Win rate</th><th>Open</th><th>Equity</th></tr></thead><tbody>${rows}</tbody></table>
+      <div class="aigrid">${d.agents.map(aiCard).join("")}</div>`;
+    drawCurves(document.getElementById("aiCurve"), e, d.agents.map(aiCol));
+  }
+
   function loadPaper() {
     const base = (Echo.cfg.keeperUrl || "").replace(/\/$/, "");
     const wrap = document.getElementById("labPaper"), list = document.getElementById("labPaperList");
     if (!base || !wrap) return;
-    fetch(base + "/paper", { cache: "no-store" }).then((r) => r.json()).then((exps) => {
+    Promise.all([
+      fetch(base + "/paper", { cache: "no-store" }).then((r) => r.json()).catch(() => []),
+      fetch(base + "/paper/ai", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
+    ]).then(([exps, ai]) => {
       const live = (exps || []).filter((e) => !e.endedMs && e.variants && e.variants.length);
-      wrap.hidden = !live.length;
-      if (!live.length) return;
-      list.innerHTML = live.map(paperCard).join("");
-      list.querySelectorAll("canvas[data-p]").forEach((cv) => drawCurves(cv, live[+cv.dataset.p]));
-    }).catch(() => {});
+      wrap.hidden = !live.length && !(ai && ai.agents && ai.agents.length);
+      if (live.length) {
+        list.innerHTML = live.map(paperCard).join("");
+        list.querySelectorAll("canvas[data-p]").forEach((cv) => drawCurves(cv, live[+cv.dataset.p]));
+      }
+      renderAI(ai);
+    });
   }
+  document.querySelectorAll(".labtabs [role=tab]").forEach((b) => b.addEventListener("click", () => {
+    document.querySelectorAll(".labtabs [role=tab]").forEach((x) => x.setAttribute("aria-selected", x === b ? "true" : "false"));
+    document.querySelectorAll(".labtab").forEach((p) => (p.hidden = p.dataset.panel !== b.dataset.tab));
+    loadPaper();   // canvases in a hidden panel have no size: redraw once shown
+  }));
   loadPaper();
   setInterval(loadPaper, 60000);
 
