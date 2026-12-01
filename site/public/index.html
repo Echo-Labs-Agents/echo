@@ -211,7 +211,7 @@
         <div class="cell"><span class="n">DIPS</span><h3>One buy per real dip</h3><p>It buys when $HYPE is 10% or $KNTQ 15% under its 7-day high (your call), then waits for the next fresh dip instead of chasing a slide down.</p></div>
         <div class="cell"><span class="n">YOURS</span><h3>Hold, sell or claim</h3><p>Hold for the long term or let it sell each buy at your target (+30% by default). Sell or claim it all to your wallet any time.</p></div>
       </div>
-      <div class="x4live" data-reveal>
+      <div class="x4live" id="dpLive" data-reveal hidden>
         <div class="x4stats">
           <div><span class="k">AGENTS INVESTING</span><span class="v" id="dpOn">—</span></div>
           <div><span class="k">$HYPE HELD</span><span class="v" id="dpHype">—</span></div>
@@ -366,6 +366,8 @@
         kntq += (h.KNTQ && h.KNTQ.qty) || 0;
         cash += d.bucket || 0;
       });
+      // stays hidden until an agent has actually bought $HYPE or $KNTQ with its payout
+      document.getElementById("dpLive").hidden = !(hype > 0 || kntq > 0);
       const fmt = (n, dp) => Number(n).toLocaleString(undefined, { maximumFractionDigits: dp });
       document.getElementById("dpOn").textContent = on;
       document.getElementById("dpHype").textContent = fmt(hype, hype < 10 ? 3 : 1);
