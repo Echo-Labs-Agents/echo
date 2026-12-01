@@ -82,7 +82,7 @@ def test_take_profit_benches_until_the_trader_is_flat(lab):
 
 
 def test_no_late_joins(lab):
-    leader(lab, 100.0, entry=2900.0)             # their position is from 3.4% lower
+    leader(lab, 100.0, entry=2800.0)             # their position is from 7.1% lower: past Balanced's 5.5%
     lab.on_leader_fills(L, [{"coin": "ETH", "side": "B"}])
     lab.step()
     assert not lab.agents["t:0"].positions

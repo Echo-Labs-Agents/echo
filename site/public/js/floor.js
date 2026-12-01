@@ -293,7 +293,7 @@
   const PW = 2.55, PD = 0.7;              // a layer's half width (x) and half depth (z)
   const LANES = [-0.85, 0, 0.85];          // z of the traders / agents on a layer
   const TX = -1.75, AX = 1.75, GATE_X = [-0.95, 0, 0.95], GATE_R = 0.58, GATE_Y = 0.68;
-  const GATE_NAMES = ["FRESH TRADE", "WITHIN 2%", "SIZED + CAPPED"];
+  const GATE_NAMES = ["FRESH TRADE", "NEAR ITS ENTRY", "SIZED + CAPPED"];
   const SH = {};
 
   function sphere(R, step) {
@@ -496,7 +496,7 @@
             const front = z < project(W3(k, gx, GATE_Y, 0))[2];
             plot(px, py, z, front ? "o" : "·", on ? (front ? COL.accent : COL.dim) : COL.line2);
           }
-          tagAt(k, [gx, GATE_Y + GATE_R + 0.25, 0], Wpx < 560 ? ["FRESH", "≤2%", "CAPPED"][g] : GATE_NAMES[g], COL.accent);
+          tagAt(k, [gx, GATE_Y + GATE_R + 0.25, 0], Wpx < 560 ? ["FRESH", "NEAR", "CAPPED"][g] : GATE_NAMES[g], COL.accent);
         });
         S.packets.forEach((pk) => {
           const fr = (now - pk.t0) / pk.dur, c = pk.buy ? COL.accent : COL.rose;

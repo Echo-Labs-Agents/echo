@@ -113,3 +113,16 @@ def test_a_leader_adding_to_an_old_position_far_from_its_entry_is_not_joined(mon
 def test_a_fresh_position_near_the_leaders_entry_is_joined(monkeypatch):
     hl = _fresh_eth(monkeypatch, 2_985.0)                          # 0.5% from the leader's entry
     assert [o[0] for o in hl.orders] == ["ETH"] and hl.orders[0][1] > 0
+
+
+def test_join_window_widens_with_the_tier():
+    from keeper.sizing import join_max_move_pct
+    assert join_max_move_pct(Caps(2, 500, 300)) == 4.0
+    assert join_max_move_pct(Caps(5, 1000, 600)) == 5.5
+    assert join_max_move_pct(Caps(10, 2000, 1200)) == 7.0
+
+
+def test_a_balanced_agent_joins_within_5_5_percent_of_the_entry(monkeypatch):
+    hl = _fresh_eth(monkeypatch, 2_870.0)                          # ETH 3000 vs 2870: +4.5%, inside 5.5%
+    assert [o[0] for o in hl.orders] == ["ETH"]
+    assert _fresh_eth(monkeypatch, 2_800.0).orders == []          # +7.1%: outside

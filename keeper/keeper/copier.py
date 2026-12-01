@@ -26,16 +26,16 @@ from .feed import Feed
 from .hl import HL, direction, order_ok
 from .leader_perf import effective_leaders
 from .reasons import trade_reason
-from .sizing import MIN_ORDER_USD, Book, daily_stop_hit, floor_small, gate_targets, plan_orders, round_size, target_positions
+from .sizing import (MIN_ORDER_USD, Book, daily_stop_hit, floor_small, gate_targets, join_max_move_pct, plan_orders,
+                     round_size, target_positions)
 
 log = logging.getLogger("copier")
 
 LEADER_CACHE_SECS = 3.0
 FRESH_SECS = 60.0  # a leader trade older than this no longer counts as a fresh entry signal
 # A fresh trade can be a leader adding to a position opened long ago. Entering then would buy the whole old
-# position at today's price, so an agent only opens a coin while the price is still this close to that
-# leader's average entry.
-JOIN_MAX_MOVE_PCT = 2.0
+# position at today's price, so an agent only opens a coin while the price is still close to that leader's
+# average entry: within sizing.join_max_move_pct(caps) (4% Conservative, 5.5% Balanced, 7% Degen).
 PNL_CACHE_SECS = 30.0
 
 
@@ -451,8 +451,9 @@ class Copier:
         return None
 
     def _late_join(self, agent_id: int, coin: str, mids: dict) -> bool:
-        """True when the leader whose trade woke the agent has held this coin since the price was more than
-        JOIN_MAX_MOVE_PCT away: the trade adds to an old position, and the agent stays out of it."""
+        """True when the leader whose trade woke the agent has held this coin since the price was further away
+        than the agent's tier allows (join_max_move_pct): the trade adds to an old position, and the agent stays
+        out of it."""
         trig = self.trigger.get((agent_id, coin))
         if not trig:
             return False
@@ -460,11 +461,13 @@ class Copier:
         mid = mids.get(coin)
         if not entry or not mid:
             return False
+        a = self.agents.get(agent_id)
+        limit = join_max_move_pct(a.caps) if a else 5.5
         move = abs(mid / entry - 1) * 100
-        if move <= JOIN_MAX_MOVE_PCT:
+        if move <= limit:
             return False
-        log.info("agent %s: not joining %s, %s's position opened at %s and the price has moved %.1f%%",
-                 agent_id, coin, trig[0][:10], entry, move)
+        log.info("agent %s: not joining %s, %s's position opened at %s and the price has moved %.1f%% (limit %.1f%%)",
+                 agent_id, coin, trig[0][:10], entry, move, limit)
         return True
 
     def check_exits(self) -> None:

@@ -182,6 +182,16 @@ def gate_targets(current: dict[str, float], target: dict[str, float],
     return out
 
 
+def join_max_move_pct(caps: Caps) -> float:
+    """How far (in %) the price may have moved from a trader's entry and still be joined when the trader adds
+    to that position: wider for riskier tiers. Conservative (<=2x) 4%, Balanced (<=5x) 5.5%, Degen 7%."""
+    if caps.max_leverage <= 2:
+        return 4.0
+    if caps.max_leverage <= 5:
+        return 5.5
+    return 7.0
+
+
 def min_equity_to_trade(caps: Caps) -> float:
     """Smallest equity at which the per-coin cap fits Hyperliquid's minimum order."""
     frac = caps.max_position_bps / BPS * caps.max_leverage

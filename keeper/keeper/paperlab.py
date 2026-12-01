@@ -5,7 +5,7 @@ identical except for the one setting being tested (take profit level, risk tier,
 same frozen set of traders and use the keeper's real copy rules:
 
   - sizing     sizing.target_positions: one sleeve per trader, the tier's caps
-  - entries    only on a trader's fresh trade (gate_targets), never within LATE_JOIN_PCT of a stale entry
+  - entries    only on a trader's fresh trade (gate_targets), never further from a stale entry than the tier allows
   - exits      trader trims / closes, the variant's stop loss / take profit (then benched until the
                trader goes flat or flips, like real agents), the tier's daily stop
   - costs      every fill at the live mid plus slippage that grows with size, a 0.045% taker fee,
@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from .controls import adjust_targets, exit_hit
-from .sizing import Caps, gate_targets, plan_orders, target_positions
+from .sizing import Caps, gate_targets, join_max_move_pct, plan_orders, target_positions
 
 log = logging.getLogger("paperlab")
 
@@ -33,7 +33,6 @@ START_USD = 1000.0
 FEE = 0.00045            # Hyperliquid taker fee (base tier)
 SLIP_BASE = 0.0002       # 0.02% on every fill...
 SLIP_PER_100K = 0.0005   # ...plus 0.05% per $100k of notional
-LATE_JOIN_PCT = 2.0      # same rule as real agents (copier.JOIN_MAX_MOVE_PCT)
 FRESH_SECS = 60.0
 RECONCILE_SECS = 60.0
 SNAPSHOT_SECS = 15 * 60
@@ -216,7 +215,7 @@ class PaperLab:
             hit = self._fresh.pop((p.id, only), None)
             if hit and self.now() - hit[1] < FRESH_SECS:
                 sides = set(hit[0])
-                if not current.get(only) and target.get(only) and self._late(hit[2], only, mids):
+                if not current.get(only) and target.get(only) and self._late(hit[2], only, mids, p.caps):
                     sides = set()
         target = gate_targets(current, target, {only} if only and "B" in sides else set(),
                               {only} if only and "A" in sides else set())
@@ -224,10 +223,10 @@ class PaperLab:
             why = "trader moved" if sides else "rebalance"
             self._fill(p, plan.coin, plan.delta, mids[plan.coin], why)
 
-    def _late(self, leader: str, coin: str, mids: dict) -> bool:
+    def _late(self, leader: str, coin: str, mids: dict, caps: Caps) -> bool:
         entry = self.leader_book(leader).entries.get(coin)
         mid = mids.get(coin)
-        return bool(entry and mid and abs(mid / entry - 1) * 100 > LATE_JOIN_PCT)
+        return bool(entry and mid and abs(mid / entry - 1) * 100 > join_max_move_pct(caps))
 
     def _fill(self, p: Paper, coin: str, delta: float, mid: float, reason: str) -> None:
         notional = abs(delta) * mid
