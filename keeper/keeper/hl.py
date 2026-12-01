@@ -7,6 +7,7 @@ Agent account keys (which CAN withdraw) never leave your Mac.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import threading
 import time
@@ -38,6 +39,16 @@ class HL:
         self._mids_at = 0.0
         self._lev_set: set[tuple[str, str]] = set()
         self._abstraction: dict[str, tuple[float, str]] = {}
+        # agents copy in parallel: one signing key never sends two actions at once (Hyperliquid nonces are
+        # millisecond timestamps, so two orders from one key in the same ms would clash)
+        self._sign_locks: dict[str, threading.Lock] = {}
+        self._sign_locks_lock = threading.Lock()
+
+    def _signer_lock(self, account: str) -> threading.Lock:
+        secret = self.agent_keys.get(account.lower())
+        key = hashlib.sha256(secret.encode()).hexdigest()[:16] if secret else account.lower()
+        with self._sign_locks_lock:
+            return self._sign_locks.setdefault(key, threading.Lock())
 
     # ------------------------------------------------------------ market data
 
@@ -164,7 +175,8 @@ class HL:
         key = (account.lower(), coin, leverage)  # re-set when a deployer lowers the agent's leverage
         if key in self._lev_set:
             return
-        r = self.exchange_for(account).update_leverage(leverage, coin, True)
+        with self._signer_lock(account):
+            r = self.exchange_for(account).update_leverage(leverage, coin, True)
         if r.get("status") != "ok":
             log.warning("update_leverage %s %s: %s", account, coin, r)
             return  # not cached: tried again before the next order
@@ -172,10 +184,12 @@ class HL:
 
     def market(self, account: str, coin: str, size: float, slippage: float) -> dict:
         """size > 0 buys, size < 0 sells."""
-        return self.exchange_for(account).market_open(coin, size > 0, abs(size), None, slippage)
+        with self._signer_lock(account):
+            return self.exchange_for(account).market_open(coin, size > 0, abs(size), None, slippage)
 
     def close(self, account: str, coin: str, slippage: float) -> dict:
-        return self.exchange_for(account).market_close(coin, None, None, slippage)
+        with self._signer_lock(account):
+            return self.exchange_for(account).market_close(coin, None, None, slippage)
 
     # ------------------------------------------------------------ websocket
 

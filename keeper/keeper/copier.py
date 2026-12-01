@@ -2,7 +2,9 @@
 
 - Subscribes to fills of every leader a Live agent follows, and to each agent account's own fills.
   (The registry's `vault` field holds the agent's plain Hyperliquid account address.)
-- A leader fill queues a rebalance of that coin for every agent following the leader.
+- A leader fill queues a rebalance of that coin for every agent following the leader. Work is sharded by
+  agent across several worker threads (start_workers): agents copy in parallel, while each agent's own
+  rebalances stay in order on one thread.
 - A periodic reconcile rebalances every agent fully (catches anything missed).
 - Each rebalance: check the daily stop, compute targets from leader books, place orders.
 - The vault's own fills feed the live trade bar and the "active" timestamp.
@@ -63,7 +65,7 @@ class Copier:
         self._leader_cache: dict[str, tuple[float, Book]] = {}
         self._pnl_cache: dict[int, tuple[float, tuple[float, float] | None]] = {}
         self._no_key_warned: set[int] = set()
-        self._q: queue.Queue = queue.Queue()
+        self._qs: list[queue.Queue] = [queue.Queue()]   # one queue per worker; an agent always uses the same one
         self._pending: set[tuple] = set()
         self._pending_lock = threading.Lock()
         self._retired_flat: set[int] = set()  # retired agents confirmed to hold no positions
@@ -75,6 +77,8 @@ class Copier:
         self._fresh: dict[tuple[int, str], tuple[set[str], float]] = {}
         self._copying: dict[int, tuple[str, ...]] = {}  # agent -> leaders it actually copies (last rewire)
         self._wire_lock = threading.Lock()
+        self.on_leader_fills = None  # (leader, fills) -> None: Telegram alerts about followed traders' moves
+        self.missed_signals = 0      # fresh leader trades that expired before their agent got to them
 
     # ------------------------------------------------------------ agents + subscriptions
 
@@ -188,6 +192,11 @@ class Copier:
         if not fills:
             return
         self._leader_cache.pop(user, None)
+        if self.on_leader_fills:
+            try:
+                self.on_leader_fills(user, fills)
+            except Exception:  # noqa: BLE001 - alerts must never stop copying
+                log.exception("leader fill listener")
         t = max(int(f["time"]) for f in fills)
         for coin in {f["coin"] for f in fills}:
             sides = {f["side"] for f in fills if f["coin"] == coin}
@@ -234,21 +243,37 @@ class Copier:
 
     # ------------------------------------------------------------ work queue
 
+    @property
+    def _q(self) -> queue.Queue:
+        return self._qs[0]
+
     def _enqueue(self, item: tuple) -> None:
         with self._pending_lock:
             if item in self._pending:
                 return
             self._pending.add(item)
-        self._q.put(item)
+        # every item is (kind, agent_id, ...): an agent always lands on the same worker, so its own work
+        # never runs twice at once, while different agents run side by side
+        self._qs[int(item[1]) % len(self._qs)].put(item)
+
+    def start_workers(self, n: int) -> list[threading.Thread]:
+        """Run n copy workers (call once, before anything is queued)."""
+        n = max(1, int(n))
+        self._qs = [queue.Queue() for _ in range(n)]
+        threads = [threading.Thread(target=self.run_worker, args=(i,), name=f"copier-{i}", daemon=True) for i in range(n)]
+        for t in threads:
+            t.start()
+        return threads
 
     def reconcile_all(self) -> None:
         for a in list(self.agents.values()):
             if a.status == "Live":
                 self._enqueue(("all", a.id))
 
-    def run_worker(self) -> None:
+    def run_worker(self, shard: int = 0) -> None:
+        q = self._qs[shard]
         while True:
-            item = self._q.get()
+            item = q.get()
             with self._pending_lock:
                 self._pending.discard(item)
             try:
@@ -319,6 +344,9 @@ class Copier:
             # never buy into positions leaders already held: enter only with a leader's own trade
             hit = self._fresh.pop((agent_id, only), None) if only else None
             sides = hit[0] if hit and time.time() - hit[1] < FRESH_SECS else set()
+            if hit and not sides:
+                self.missed_signals += 1
+                log.warning("agent %s: %s signal expired before it was handled (%.0fs)", agent_id, only, time.time() - hit[1])
             if sides and only and not current.get(only) and target.get(only) and self._late_join(agent_id, only, mids):
                 sides = set()
             target = gate_targets(current, target, {only} if "B" in sides else set(), {only} if "A" in sides else set())

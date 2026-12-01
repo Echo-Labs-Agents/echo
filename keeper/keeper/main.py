@@ -32,6 +32,7 @@ from .hl import HL
 from .jobs import Jobs
 from .leader_perf import LeaderPerf
 from .dipbuy import DipBuyer, sell_message as dip_sell_message, validate_sell as validate_dip_sell
+from .telegram import TelegramAlerts, TelegramAPI
 
 
 def main() -> None:
@@ -170,7 +171,8 @@ def main() -> None:
     if bridge and pool_burn.enabled:
         # leave what the burn is owed on Elysium, and bridge nothing while a payout's split isn't recorded yet
         bridge.reserve = lambda: (10**30 if getattr(jobs, "_pending_payout_tx", None) else pool_burn.owed())
-    threading.Thread(target=copier.run_worker, name="copier", daemon=True).start()
+    copier.start_workers(cfg.copy_workers)
+    log.info("copying on %d workers", cfg.copy_workers)
     threading.Thread(target=jobs.loop, name="jobs", daemon=True).start()
 
     def on_owner_change(a, old: str, new: str) -> None:
@@ -238,7 +240,8 @@ def main() -> None:
             body["dryRun"] = cfg.dry_run
             body["hlTestnet"] = cfg.hl_testnet
             status_cache.update(at=_t.time(), body=body)
-        return status_cache["body"]
+        # copy health: fresh trades that expired before their agent handled them (should stay ~0)
+        return {**status_cache["body"], "copyWorkers": cfg.copy_workers, "missedSignals": copier.missed_signals}
 
     settled_reports = SettledReports(db, controls)
     settled = settled_reports.apply
@@ -471,6 +474,28 @@ def main() -> None:
                        for r in rows[:6]],
         }
 
+    # Telegram alerts: holders link their wallet from the site and get their agents' news in a DM
+    tg = None
+    if cfg.telegram_bot_token:
+        def burned_24h():
+            import time as _t
+            since = (_t.time() - 86400) * 1000
+            return sum(b["echo"] for b in buybacks.public()["buys"] if b["time"] >= since)
+        tg = TelegramAlerts(db, copier, hl, TelegramAPI(cfg.telegram_bot_token), site_url=cfg.site_url,
+                            dump_pct=cfg.telegram_dump_pct, dump_mins=cfg.telegram_dump_mins,
+                            daily_hour=cfg.telegram_daily_hour_utc, move_min_usd=cfg.telegram_move_min_usd,
+                            burned_24h=burned_24h)
+        if tg.start():
+            feed.listen(tg.on_feed)
+            copier.on_leader_fills = tg.on_leader_fills
+        else:
+            tg = None
+
+    def tg_link(body: dict):
+        if not tg:
+            raise ValueError("Telegram alerts aren't set up yet")
+        return tg.link_code(body)
+
     breakdowns = Breakdowns(hl, copier)
     chat = Chat(db, ChatLLM(cfg.anthropic_api_key if cfg.chat else "", cfg.chat_model),
                 ChatTools(hl, db, agents_view=agents_view, breakdowns=breakdowns, leader_perf=leader_perf, site_url=cfg.site_url),
@@ -487,6 +512,7 @@ def main() -> None:
         "/leader-scorecard": lambda: {**leader_perf.view(), "benched": {
             a: {**b, "until": b["until"] * 1000, "since": b["since"] * 1000} for a, b in db.bench_rows().items()}},
         "/agents": agents_view,
+        "/tg": lambda: tg.public() if tg else {"enabled": False, "bot": None},
         "/status": status_view,
         "/payments": lambda: payments.history(500),
         "/backrooms": lambda: backrooms.public(200),
@@ -502,7 +528,7 @@ def main() -> None:
        public_post_routes={"/agents/settings": save_controls, "/agents/mode": save_mode,
                            "/agents/withdraw": withdraw, "/agents/payments": save_payments,
                            "/agents/payments/session": payment_session, "/agents/pay": pay,
-                           "/agents/probe": probe, "/agents/dip-sell": dip_sell,
+                           "/agents/probe": probe, "/agents/dip-sell": dip_sell, "/tg/link-code": tg_link,
                            "/agents/close": close_positions,
                            "/agents/chat/session": chat.start_session, "/agents/chat/history": chat.get_history,
                            "/agents/chat/send": chat.send, "/agents/chat/poll": chat.poll,

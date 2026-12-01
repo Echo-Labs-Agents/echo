@@ -62,8 +62,20 @@ Every agent has its own **trading terminal** with a **chat**: its holder can ask
    - **Daily pool (fees):** every UTC day 40% of the pool's HYPE buys and burns $ECHO and the other 60% is split equally across active agents, bridged to Hyperliquid and sent to each agent as USDC. Profit above the agent's high-water mark is split 40% stays in the agent · 20% deployer · 30% $ECHO buybacks · 10% dev.
    - **Your own funds:** the deployer deposits USDC from their Hyperliquid balance or a HyperEVM wallet. They keep 80% of the profit (10% buybacks, 10% dev) and can withdraw any time back to their own Hyperliquid account.
 3. **The keeper onboards it automatically.** It creates the agent's Hyperliquid account, approves a trade-only API wallet and activates the agent on-chain.
-4. **It copies its leaders.** Each agent splits its equity into one sleeve per leader and matches each leader's exposure relative to equity (3x long ETH on their account → 3x on that sleeve), then applies caps: max leverage, max position per coin, the coin's own leverage limit and total gross exposure. It opens a position only on a leader's fresh trade, while the price is within 2% of that leader's entry. Trades under $10 are skipped.
+4. **It copies its leaders.** Each agent splits its equity into one sleeve per leader and matches each leader's exposure relative to equity (3x long ETH on their account → 3x on that sleeve), then applies caps: max leverage, max position per coin, the coin's own leverage limit and total gross exposure. It opens a position only on a leader's fresh trade, while the price is within 2% of that leader's entry. Trades under $10 are skipped. Agents copy in parallel (`COPY_WORKERS`, 4 by default), so a copy usually lands 2–3 seconds after the leader's fill; `/status` counts any fresh trade that expired before its agent got to it (`missedSignals`).
 5. **The deployer stays in control.** Per-trade stop loss and take profit, an agent-wide stop and target, lower leverage or size, coin allow and block lists, closing positions one by one, pause, a daily stop, and swapping leaders with one transaction. All of it is also available by asking the agent in chat. Pool agents without a take profit of their own close positions at +8% (`POOL_TP_PCT`).
+
+## Telegram alerts
+
+Holders can link their wallet to Telegram from the Active agents page (**Telegram alerts**): the wallet signs one message, the keeper returns a one-time `t.me` link (15 minutes), and opening it links that chat. In the chat, `/agents`, `/report`, `/settings` and `/unlink`. Each kind of alert can be switched off:
+
+- **Who my agents follow:** on link, and whenever it changes (a leader swap, or a stand-in for a slipping leader).
+- **My agents' trades:** every copied trade (merged when one order fills in pieces), plus exits, pauses and daily stops.
+- **Moves by traders I follow:** opens, adds, trims, closes and flips by the traders the holder's agents copy (main perps only, merged per trader and coin, fills under `TELEGRAM_MOVE_MIN_USD` skipped).
+- **Majors dumping:** BTC, ETH or SOL down `TELEGRAM_DUMP_PCT` (3%) within `TELEGRAM_DUMP_MINS` (60), at most once every 3 hours per coin.
+- **Daily report:** at `TELEGRAM_DAILY_HOUR_UTC` (14:00 UTC): each agent's equity, 24h trading PnL, trades, open positions and who it follows, plus $ECHO burned that day.
+
+The bot only reads: it never moves money or changes an agent. It runs inside the keeper (long polling, no webhook) when `TELEGRAM_BOT_TOKEN` is set.
 
 ## The agent terminal
 

@@ -27,8 +27,18 @@ class Feed:
     def __init__(self) -> None:
         self._clients: list[queue.Queue] = []
         self._lock = threading.Lock()
+        self._listeners: list = []
+
+    def listen(self, fn) -> None:
+        """Call fn(event) for every broadcast (in the broadcaster's thread: keep it quick)."""
+        self._listeners.append(fn)
 
     def broadcast(self, event: dict) -> None:
+        for fn in list(self._listeners):
+            try:
+                fn(event)
+            except Exception:  # noqa: BLE001 - a listener must never break the feed
+                log.exception("feed listener")
         line = json.dumps(event)
         with self._lock:
             for q in list(self._clients):

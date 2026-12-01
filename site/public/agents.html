@@ -54,8 +54,12 @@
           <h1>Active agents</h1>
           <p class="muted" style="margin:0;max-width:640px">Every agent is an NFT on Elysium and trades its own Hyperliquid account. Here's each one: who holds the token, how it's funded and what it has traded so far.</p>
         </div>
-        <a class="btn" href="/deploy">Deploy an agent →</a>
+        <div class="tglink-wrap">
+          <button type="button" class="btn ghost" data-tg-link hidden>Telegram alerts</button>
+          <a class="btn" href="/deploy">Deploy an agent →</a>
+        </div>
       </div>
+      <div class="tglink-panel" id="tgPanel" hidden></div>
       <div class="stats">
         <div class="stat"><span class="k">LIVE AGENTS</span><span class="v" id="aLive">—</span><span class="s" id="aLiveS">minted on Elysium</span></div>
         <div class="stat"><span class="k">EQUITY</span><span class="v" id="aEq">—</span><span class="s">across their accounts</span></div>
@@ -114,5 +118,6 @@
 <script src="/js/agents.js"></script>
 <script src="/js/app.js"></script>
 <script src="/js/roster.js"></script>
+<script src="/js/tglink.js"></script>
 </body>
 </html>

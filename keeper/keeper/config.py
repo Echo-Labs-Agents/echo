@@ -75,6 +75,13 @@ class Config:
     buyback_keep_hype: float = 0.02
     buyback_buys_per_day: int = 8
     copy_fresh_only: bool = True  # agents enter only with a leader's fresh trade, never join old positions
+    copy_workers: int = 4  # agents rebalance in parallel on this many threads (one agent stays on one thread)
+    # Telegram alerts (@BotFather token; holders link their wallet from the site)
+    telegram_bot_token: str = ""
+    telegram_dump_pct: float = 3.0      # BTC / ETH / SOL down this much ...
+    telegram_dump_mins: int = 60        # ... within this many minutes = a "majors dumping" alert
+    telegram_daily_hour_utc: int = 14   # the 24h report goes out at this hour (UTC)
+    telegram_move_min_usd: float = 1000.0  # followed traders' fills smaller than this aren't sent
     pool_risk: int | None = 1  # pool agents trade at this tier's caps whatever they deployed with (None = their own)
     pool_tp_pct: float | None = 8.0  # pool agents without their own take profit close a position at +this % (None = off)
     pool_burn_bps: int = 3000  # share of each daily pool payout bought and burned (0 = off)
@@ -178,6 +185,12 @@ def load(require_chain: bool = True) -> Config:
         buyback_buys_per_day=int(_opt("BUYBACK_BUYS_PER_DAY", "8")),
         pool_burn_bps=int(_opt("POOL_BURN_BPS", "3000")),
         copy_fresh_only=_opt("COPY_FRESH_ONLY", "true").lower() in ("1", "true", "yes"),
+        copy_workers=max(1, min(32, int(_opt("COPY_WORKERS", "4")))),
+        telegram_bot_token=_opt("TELEGRAM_BOT_TOKEN", ""),
+        telegram_dump_pct=float(_opt("TELEGRAM_DUMP_PCT", "3")),
+        telegram_dump_mins=int(_opt("TELEGRAM_DUMP_MINS", "60")),
+        telegram_daily_hour_utc=int(_opt("TELEGRAM_DAILY_HOUR_UTC", "14")) % 24,
+        telegram_move_min_usd=float(_opt("TELEGRAM_MOVE_MIN_USD", "1000")),
         funding_key=_opt("FUNDING_KEY", ""),
         feeder_key=_opt("FEEDER_KEY", ""),
         montra_fee_contract=_opt("MONTRA_FEE_CONTRACT", ""),

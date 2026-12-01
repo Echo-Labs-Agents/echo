@@ -876,3 +876,9 @@ html::-webkit-scrollbar-thumb { border-color: var(--bg); }
   * { scrollbar-width: thin; scrollbar-color: var(--line2) var(--panel); }
   html { scrollbar-color: var(--line2) var(--bg); }
 }
+
+/* Telegram alerts link (active agents page) */
+.tglink-wrap { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.tglink-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 16px; border: 1px solid var(--accent); background: var(--accent-bg); font-size: 13px; line-height: 1.6; }
+.tglink-panel .btn { min-height: 38px; }
+.tglink-panel .muted { flex-basis: 100%; font-size: 12px; }
