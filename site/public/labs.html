@@ -53,25 +53,31 @@
         <div style="display:flex;flex-direction:column;gap:10px">
           <span class="labcount" id="labCount">LAB RECORD</span>
           <h1>In the trading labs</h1>
-          <p class="muted" style="margin:0;max-width:640px">Every test, simulation and trading experiment we run with Echo agents is recorded here: what we asked, how we ran it, what we found and what we changed because of it. Real numbers from the runs, including the ones that didn't go our way.</p>
+          <p class="muted" style="margin:0;max-width:640px">Where Echo agents get tested before real money is on the line. Paper trading runs live, around the clock, on Hyperliquid prices. The lab record keeps every test, simulation and experiment we've run: what we asked, how we ran it, what we found and what we changed because of it, including the ones that didn't go our way.</p>
         </div>
       </div>
-      <div class="labpaper" id="labPaper" hidden>
-        <div class="labsec"><span class="k">RUNNING NOW · PAPER TRADING</span><p class="muted">Simulated agents trading at live Hyperliquid prices, charged the fees, slippage and funding a real account would pay. Paper money only: nothing here trades real money.</p></div>
-        <div class="labtabs" role="tablist" aria-label="Paper trading">
+      <div class="labtabs page" role="tablist" aria-label="Trading labs" data-group="page">
+        <button type="button" role="tab" id="tab-paper" aria-controls="panel-paper" aria-selected="true" data-tab="paper">Paper trading</button>
+        <button type="button" role="tab" id="tab-record" aria-controls="panel-record" aria-selected="false" data-tab="record">Lab record</button>
+      </div>
+      <div class="labtab" id="panel-paper" role="tabpanel" aria-labelledby="tab-paper" data-group="page" data-panel="paper">
+      <div class="labpaper" id="labPaper">
+        <div class="labsec"><span class="k"><b class="livedot" aria-hidden="true"></b>RUNNING NOW</span><p class="muted">Simulated agents trading at live Hyperliquid prices, charged the fees, slippage and funding a real account would pay. Paper money only: nothing here trades real money.</p></div>
+        <div class="labtabs sub" role="tablist" aria-label="Paper trading" data-group="paper">
           <button type="button" role="tab" aria-selected="true" data-tab="ai">AI traders</button>
           <button type="button" role="tab" aria-selected="false" data-tab="copy">Copy settings</button>
         </div>
-        <div class="labtab" data-panel="ai">
+        <div class="labtab" data-group="paper" data-panel="ai">
           <p class="muted labtab-note">Six AI agents with $10,000 of paper money each, making their own perps calls. Every hour each one reads the market (prices, moves, funding, open interest) and searches crypto and macro news, then decides in its own style. The lab enforces the rules: a stop on every trade, at most 5x per position and 10x in total.</p>
           <div id="labAI"><p class="muted">Loading…</p></div>
         </div>
-        <div class="labtab" data-panel="copy" hidden>
+        <div class="labtab" data-group="paper" data-panel="copy" hidden>
           <p class="muted labtab-note">Paper agents copying the same real traders with the live agents' rules, differing in one setting each. $1,000 of paper money per variant.</p>
           <div id="labPaperList"><p class="muted">No copy experiments running yet.</p></div>
         </div>
       </div>
-      <div class="labsec"><span class="k">THE RECORD</span></div>
+      </div>
+      <div class="labtab" id="panel-record" role="tabpanel" aria-labelledby="tab-record" data-group="page" data-panel="record" hidden>
       <div class="lablog" id="labLog"><p class="muted">Loading the lab record…</p></div>
       <div class="labnext">
         <div class="labnext-head">
@@ -82,6 +88,7 @@
           <canvas class="censor" data-censor="lab" data-block="12" data-seed="3" role="img" aria-label="A censored preview of the next experiment"></canvas>
         </div>
         <p class="dbnote">Follow <a href="https://x.com/echolabsagents" target="_blank" rel="noopener">@echolabsagents</a> for the reveal.</p>
+      </div>
       </div>
     </section>
   </main>

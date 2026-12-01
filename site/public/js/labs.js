@@ -208,13 +208,13 @@
   function loadPaper() {
     const base = (Echo.cfg.keeperUrl || "").replace(/\/$/, "");
     const wrap = document.getElementById("labPaper"), list = document.getElementById("labPaperList");
-    if (!base || !wrap) return;
+    if (!wrap) return;
+    if (!base) { document.getElementById("labAI").innerHTML = '<p class="muted">Paper trading isn\'t connected yet.</p>'; return; }
     Promise.all([
       fetch(base + "/paper", { cache: "no-store" }).then((r) => r.json()).catch(() => []),
       fetch(base + "/paper/ai", { cache: "no-store" }).then((r) => r.json()).catch(() => null),
     ]).then(([exps, ai]) => {
       const live = (exps || []).filter((e) => !e.endedMs && e.variants && e.variants.length);
-      wrap.hidden = !live.length && !(ai && ai.agents && ai.agents.length);
       if (live.length) {
         list.innerHTML = live.map(paperCard).join("");
         list.querySelectorAll("canvas[data-p]").forEach((cv) => drawCurves(cv, live[+cv.dataset.p]));
@@ -222,13 +222,40 @@
       renderAI(ai);
     });
   }
-  document.querySelectorAll(".labtabs [role=tab]").forEach((b) => b.addEventListener("click", () => {
-    document.querySelectorAll(".labtabs [role=tab]").forEach((x) => x.setAttribute("aria-selected", x === b ? "true" : "false"));
-    document.querySelectorAll(".labtab").forEach((p) => (p.hidden = p.dataset.panel !== b.dataset.tab));
-    loadPaper();   // canvases in a hidden panel have no size: redraw once shown
-  }));
-  loadPaper();
-  setInterval(loadPaper, 60000);
+  // tabs: the page (Paper trading | Lab record, kept in the URL hash) and the paper sub-tabs (AI traders | Copy settings)
+  function showTab(group, name) {
+    const tabs = [...document.querySelectorAll(`.labtabs[data-group="${group}"] [role=tab]`)];
+    if (!tabs.some((t) => t.dataset.tab === name)) return false;
+    tabs.forEach((t) => { t.setAttribute("aria-selected", t.dataset.tab === name ? "true" : "false"); t.tabIndex = t.dataset.tab === name ? 0 : -1; });
+    document.querySelectorAll(`.labtab[data-group="${group}"]`).forEach((p) => (p.hidden = p.dataset.panel !== name));
+    // canvases in a hidden panel have no size: redraw once shown (record charts and the censor art listen for resize)
+    if (name === "paper" || group === "paper") loadPaper(); else window.dispatchEvent(new Event("resize"));
+    return true;
+  }
+  document.querySelectorAll(".labtabs").forEach((list) => {
+    const tabs = [...list.querySelectorAll("[role=tab]")];
+    tabs.forEach((b, i) => {
+      b.addEventListener("click", () => {
+        showTab(list.dataset.group, b.dataset.tab);
+        if (list.dataset.group === "page") history.replaceState(null, "", "#" + b.dataset.tab);
+      });
+      b.addEventListener("keydown", (ev) => {
+        const d = ev.key === "ArrowRight" ? 1 : ev.key === "ArrowLeft" ? -1 : 0;
+        if (!d) return;
+        const n = tabs[(i + d + tabs.length) % tabs.length];
+        n.focus(); n.click();
+      });
+    });
+  });
+  const fromHash = () => {
+    const h = location.hash.slice(1);
+    if (showTab("page", h || "paper")) return;
+    const el = h && document.getElementById(h);   // a link to one experiment in the record
+    showTab("page", el && el.closest("#panel-record") ? "record" : "paper");
+  };
+  window.addEventListener("hashchange", fromHash);
+  fromHash();
+  setInterval(() => { if (!document.getElementById("panel-paper").hidden) loadPaper(); }, 60000);
 
   fetch("/data/labs.json", { cache: "no-store" }).then((r) => r.json()).then((d) => {
     const exps = (d.experiments || []).slice().reverse();
@@ -242,7 +269,8 @@
     paint();
     let t;
     window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(paint, 120); });
-    if (location.hash) { const el = document.querySelector(location.hash); if (el) el.scrollIntoView(); }
+    const h = location.hash.slice(1), el = h && document.getElementById(h);
+    if (el && root.contains(el)) { showTab("page", "record"); el.scrollIntoView(); }
   }).catch(() => {
     root.innerHTML = '<p class="muted">The lab record couldn\'t load. Refresh to try again.</p>';
   });
