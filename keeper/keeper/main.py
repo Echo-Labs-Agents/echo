@@ -552,7 +552,8 @@ def main() -> None:
     serve(cfg.port, feed, {
         "/x402-summary": x402_summary,
         "/breakdown": breakdowns.all,
-        "/feed": lambda: db.recent_feed(50),
+        "/feed": lambda q: (db.recent_feed_of(q["type"], max(1, min(50, int(q.get("n", "20") or 20))))
+                            if q.get("type") else db.recent_feed(50)),
         # why each agent fill happened (one line per fill), for the agent terminal's activity list
         "/trade-reasons": lambda q: db.reasons_for(int(q.get("agent", "0")), 500),
         "/copy-signals": copy_signals_view,

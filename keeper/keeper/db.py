@@ -204,6 +204,17 @@ class DB:
                 self.q("SELECT coin, leader, time_ms, outcome FROM copy_signals WHERE agent_id=? ORDER BY time_ms DESC LIMIT ?",
                        (agent_id, limit))]
 
+    def recent_feed_of(self, kind: str, n: int = 20) -> list[dict]:
+        """The latest n feed events of one type (the feed keeps its last 500 events)."""
+        out = []
+        for r in self.q("SELECT body FROM feed ORDER BY id DESC LIMIT 500"):
+            ev = json.loads(r["body"])
+            if ev.get("type") == kind:
+                out.append(ev)
+                if len(out) >= n:
+                    break
+        return out
+
     def recent_feed(self, n: int = 50) -> list[dict]:
         rows = self.q("SELECT body FROM feed ORDER BY id DESC LIMIT ?", (n,))
         return [json.loads(r["body"]) for r in rows]

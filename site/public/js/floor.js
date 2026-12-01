@@ -259,6 +259,9 @@
       if (tp != null) S.poolTp = tp;
       // newest agents first (higher id = deployed later)
       const live = all.sort((x, y) => y.id - x.id).slice(0, 3);
+      // the last agent fills, however long ago: the general feed's latest 50 events are mostly buybacks
+      Echo.api("/feed?type=fill&n=8").then((fills) => (fills || []).forEach((ev) =>
+        pushEcho({ id: ev.agentId, side: ev.side, coin: ev.coin, usd: ev.notional, leader: ev.leader, t: ev.time, preview: false }))).catch(() => {});
       if (live.length) {
         S.realAgents = true;
         const prev = new Map(S.agents.map((a) => [a.id, a]));
@@ -269,9 +272,10 @@
     } catch (_) {}
   }
   Echo.onFeed((ev, live) => {
-    if (!S.realAgents || ev.type !== "fill") return;
+    if (ev.type !== "fill") return;
+    // real fills always go in the log, even ones that arrive before the agent list has loaded
     pushEcho({ id: ev.agentId, side: ev.side, coin: ev.coin, usd: ev.notional, leader: ev.leader, t: ev.time || Date.now(), preview: false });
-    if (!live) return;
+    if (!live || !S.realAgents) return;
     const j = S.agents.findIndex((x) => x.id === ev.agentId);
     if (j < 0) return;
     const a = S.agents[j];
