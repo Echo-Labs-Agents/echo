@@ -58,8 +58,14 @@
       $("roster").innerHTML = `<tr><td colspan="9" class="l muted">Can't reach the keeper right now. Try again in a minute.</td></tr>`;
       return;
     }
-    S.agents = agents.slice().sort((a, b) => (Number(b.equity) || 0) - (Number(a.equity) || 0));
     S.bd = (bd && bd.agents) || {};
+    // most profitable first: trading PnL, best to worst; agents with no trades yet go last, biggest first
+    const pnl = (a) => { const x = S.bd[a.id] && S.bd[a.id].tradingPnl; return x == null ? null : Number(x); };
+    S.agents = agents.slice().sort((a, b) => {
+      const pa = pnl(a), pb = pnl(b);
+      if (pa == null || pb == null) return pa == null && pb == null ? (Number(b.equity) || 0) - (Number(a.equity) || 0) : pa == null ? 1 : -1;
+      return pb - pa || (Number(b.equity) || 0) - (Number(a.equity) || 0);
+    });
     stats();
     render();
     await Promise.all([...S.agents.map(loadFills), loadOwners(S.agents.map((a) => a.id))]);
