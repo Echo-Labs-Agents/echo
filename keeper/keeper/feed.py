@@ -13,6 +13,7 @@ GET /x402/*          -> paid endpoints (x402 on Hyperliquid), see x402.py
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import queue
@@ -103,7 +104,12 @@ def serve(port: int, feed: Feed, routes: dict[str, Callable[[], object]],
                 self.wfile.write(b'{"error":"not found"}')
                 return
             try:
-                body = json.dumps(fn()).encode()
+                if len(inspect.signature(fn).parameters) == 1:   # routes that read ?key=value
+                    from urllib.parse import parse_qs, urlparse
+                    q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                    body = json.dumps(fn(q)).encode()
+                else:
+                    body = json.dumps(fn()).encode()
                 self._head(200, "application/json")
                 self.wfile.write(body)
             except Exception as e:  # noqa: BLE001

@@ -76,6 +76,7 @@ class Config:
     buyback_buys_per_day: int = 8
     copy_fresh_only: bool = True  # agents enter only with a leader's fresh trade, never join old positions
     copy_workers: int = 4  # agents rebalance in parallel on this many threads (one agent stays on one thread)
+    paper_lab: bool = True  # simulated agents testing settings at live prices (never trades)
     # Telegram alerts (@BotFather token; holders link their wallet from the site)
     telegram_bot_token: str = ""
     telegram_dump_pct: float = 3.0      # BTC / ETH / SOL down this much ...
@@ -186,6 +187,7 @@ def load(require_chain: bool = True) -> Config:
         pool_burn_bps=int(_opt("POOL_BURN_BPS", "3000")),
         copy_fresh_only=_opt("COPY_FRESH_ONLY", "true").lower() in ("1", "true", "yes"),
         copy_workers=max(1, min(32, int(_opt("COPY_WORKERS", "4")))),
+        paper_lab=_opt("PAPER_LAB", "true").lower() in ("1", "true", "yes"),
         telegram_bot_token=_opt("TELEGRAM_BOT_TOKEN", ""),
         telegram_dump_pct=float(_opt("TELEGRAM_DUMP_PCT", "3")),
         telegram_dump_mins=int(_opt("TELEGRAM_DUMP_MINS", "60")),

@@ -25,6 +25,7 @@ from .db import DB
 from .feed import Feed
 from .hl import HL, direction, order_ok
 from .leader_perf import effective_leaders
+from .reasons import trade_reason
 from .sizing import MIN_ORDER_USD, Book, daily_stop_hit, gate_targets, plan_orders, round_size, target_positions
 
 log = logging.getLogger("copier")
@@ -77,8 +78,11 @@ class Copier:
         self._fresh: dict[tuple[int, str], tuple[set[str], float]] = {}
         self._copying: dict[int, tuple[str, ...]] = {}  # agent -> leaders it actually copies (last rewire)
         self._wire_lock = threading.Lock()
-        self.on_leader_fills = None  # (leader, fills) -> None: Telegram alerts about followed traders' moves
+        self.leader_listeners: list = []  # (leader, fills) -> None: Telegram alerts, the paper-trading lab
+        self.extra_leaders: set[str] = set()  # traders to watch without any agent copying them (paper lab)
         self.missed_signals = 0      # fresh leader trades that expired before their agent got to them
+        self._leader_last: dict[tuple[int, str], dict] = {}  # (agent, coin) -> the trader fill that last moved it
+        self._exit_why: dict[tuple[int, str], tuple[str, float]] = {}  # (agent, coin) -> the keeper's own close
 
     # ------------------------------------------------------------ agents + subscriptions
 
@@ -166,7 +170,8 @@ class Copier:
             self.by_leader, self.by_vault = by_leader, by_vault
             prev, self._copying = self._copying, copying
 
-            wanted = {(addr, "leader") for addr in by_leader} | {(v, "vault") for v in by_vault}
+            wanted = ({(addr, "leader") for addr in set(by_leader) | set(getattr(self, "extra_leaders", ()))}
+                      | {(v, "vault") for v in by_vault})
             for key in set(self.subs) - {k for k, _ in wanted}:
                 self.hl.off_fills(key, self.subs.pop(key))
             for addr, kind in wanted:
@@ -192,15 +197,18 @@ class Copier:
         if not fills:
             return
         self._leader_cache.pop(user, None)
-        if self.on_leader_fills:
+        for listener in getattr(self, "leader_listeners", ()):
             try:
-                self.on_leader_fills(user, fills)
-            except Exception:  # noqa: BLE001 - alerts must never stop copying
+                listener(user, fills)
+            except Exception:  # noqa: BLE001 - alerts and the paper lab must never stop copying
                 log.exception("leader fill listener")
         t = max(int(f["time"]) for f in fills)
         for coin in {f["coin"] for f in fills}:
             sides = {f["side"] for f in fills if f["coin"] == coin}
+            last = max((f for f in fills if f["coin"] == coin), key=lambda f: int(f["time"]))
             for agent_id in self.by_leader.get(user, ()):
+                self.__dict__.setdefault("_leader_last", {})[(agent_id, coin)] = {"address": user, "px": float(last.get("px") or 0),
+                                                       "fill": last, "time": int(last["time"])}
                 self.trigger[(agent_id, coin)] = (user, t)
                 prev = self._fresh.get((agent_id, coin))
                 keep = prev[0] if prev and time.time() - prev[1] < FRESH_SECS else set()
@@ -224,11 +232,20 @@ class Copier:
             if notional >= MIN_ORDER_USD:
                 self.db.note_fill(agent_id, ts)
             leader, leader_ts = self.trigger.get((agent_id, f["coin"]), (None, None))
+            side = direction(f)
+            try:
+                why = trade_reason(side=side, coin=f["coin"], px=px, now_ms=ts,
+                                   leader=getattr(self, "_leader_last", {}).get((agent_id, f["coin"])),
+                                   exit_why=getattr(self, "_exit_why", {}).get((agent_id, f["coin"])),
+                                   max_leverage=a.caps.max_leverage if a else None)
+            except Exception:  # noqa: BLE001 - a missing reason must never drop the fill
+                log.exception("trade reason")
+                why = None
             event = {
                 "type": "fill",
                 "agentId": agent_id,
                 "name": a.name if a else f"AGENT-{agent_id}",
-                "side": direction(f),
+                "side": side,
                 "coin": f["coin"],
                 "size": sz,
                 "px": px,
@@ -236,9 +253,15 @@ class Copier:
                 "closedPnl": float(f.get("closedPnl", 0) or 0),
                 "leader": leader,
                 "lagMs": ts - leader_ts if leader_ts else None,
+                "reason": why,
                 "time": ts,
             }
             self.db.push_feed(event)
+            if why and hasattr(self.db, "save_reason"):
+                try:
+                    self.db.save_reason(agent_id, f["coin"], ts, why)
+                except Exception:  # noqa: BLE001
+                    log.exception("save reason")
             self.feed.broadcast(event)
 
     # ------------------------------------------------------------ work queue
@@ -413,6 +436,7 @@ class Copier:
                 if not why:
                     continue
                 log.info("agent %s %s %s: closing", a.id, coin, why)
+                self._note_exit(a, coin, why)
                 self.controls.bench_coin(a.id, coin, 1 if size > 0 else -1)
                 if not self.dry_run:
                     resp = self.hl.close(a.vault, coin, self.slippage)
@@ -433,6 +457,7 @@ class Copier:
             if coins is not None and coin not in coins:
                 continue
             self.controls.bench_coin(a.id, coin, 1 if size > 0 else -1)
+            self._note_exit(a, coin, why)
             ok = True
             if not self.dry_run:
                 resp = self.hl.close(a.vault, coin, self.slippage)
@@ -450,6 +475,7 @@ class Copier:
         if self.dry_run:
             return
         for coin in book.positions:
+            self._note_exit(a, coin, why)
             resp = self.hl.close(a.vault, coin, self.slippage)
             if not order_ok(resp):
                 log.warning("close %s %s failed: %s", a.id, coin, resp)
@@ -482,11 +508,16 @@ class Copier:
             return False
         return daily_stop_hit(st["day_start_equity"] or equity, equity, a.caps)
 
-    def _close_all(self, a: Agent, book: Book) -> bool:
+    def _note_exit(self, a: Agent, coin: str, why: str) -> None:
+        """Remember why the keeper itself is closing this coin, for the fill's reason."""
+        self.__dict__.setdefault("_exit_why", {})[(a.id, coin)] = (why, time.time())
+
+    def _close_all(self, a: Agent, book: Book, why: str = "daily stop") -> bool:
         """Close every position, then re-read the account. True only when it's actually flat."""
         if not book.positions:
             return True
         for coin in book.positions:
+            self._note_exit(a, coin, why)
             resp = self.hl.close(a.vault, coin, self.slippage)
             if not order_ok(resp):
                 log.warning("close %s %s failed: %s", a.id, coin, resp)
@@ -503,7 +534,7 @@ class Copier:
             if not self.hl.has_key(a.vault):
                 log.warning("agent %s: can't close positions without its API key; not marking it stopped", a.id)
                 return False
-            if not self._close_all(a, vault_book):
+            if not self._close_all(a, vault_book, "daily stop" if "daily" in reason else reason):
                 if a.id not in self._stop_pending:
                     self._stop_pending.add(a.id)
                     self._event(a, "stop_pending", reason=reason)
@@ -534,7 +565,7 @@ class Copier:
         log.info("agent %s retired: closing %s", agent_id, ", ".join(book.positions))
         if self.dry_run:
             return
-        if self._close_all(a, book):
+        if self._close_all(a, book, "retired"):
             self._retired_flat.add(agent_id)
             self._event(a, "retired")
 

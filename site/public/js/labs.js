@@ -115,6 +115,68 @@
       </article>`;
   }
 
+  // ------------------------------------------------------------ paper experiments running now (keeper /paper)
+  const PAL = ["#8ff0d4", "#e8a3a0", "#f0d48f", "#c9dcff"];
+  function ago(ms) {
+    const s = Math.max(0, (Date.now() - ms) / 1000);
+    return s < 3600 ? Math.round(s / 60) + "m" : s < 172800 ? Math.round(s / 3600) + "h" : Math.round(s / 86400) + "d";
+  }
+  function drawCurves(cv, e) {
+    const g = grid(cv, 8);
+    const series = e.variants.map((v) => v.curve.map((p) => p[1]));
+    const all = series.flat().concat([e.startUsd]);
+    let lo = Math.min(...all), hi = Math.max(...all);
+    if (hi - lo < e.startUsd * 0.01) { lo = e.startUsd * 0.995; hi = e.startUsd * 1.005; }   // flat so far: don't blow up noise
+    const rowOf = (y) => Math.round((1 - (y - lo) / (hi - lo)) * (g.rows - 2)) + 1;
+    for (let c = 0; c < g.cols; c++) if (c % 2 === 0) g.put(c, rowOf(e.startUsd), COL("line2"), 0.9);
+    const t0 = e.startedMs, t1 = Math.max(Date.now(), t0 + 1);
+    e.variants.forEach((v, k) => {
+      let prev = null;
+      v.curve.forEach((p, i) => {
+        const c = Math.round(((p[0] * 1000 - t0) / (t1 - t0)) * (g.cols - 1));
+        const r = rowOf(p[1]);
+        const pc = prev ? prev[0] : c;
+        for (let cc = pc; cc <= c; cc++) {
+          const rr = prev ? Math.round(prev[1] + ((r - prev[1]) * (cc - pc)) / Math.max(1, c - pc)) : r;
+          g.put(cc, rr, PAL[k % PAL.length]);
+        }
+        prev = [c, r];
+      });
+    });
+  }
+  function paperCard(e, i) {
+    const pct = (x) => (x == null ? "—" : (x > 0 ? "+" : "") + x.toFixed(2) + "%");
+    const rows = e.variants.map((v, k) => `<tr>
+        <td><i style="background:${PAL[k % PAL.length]}"></i>${esc(v.name)}</td>
+        <td class="${v.returnPct > 0 ? "up" : v.returnPct < 0 ? "down" : ""}">${pct(v.returnPct)}</td>
+        <td>${pct(v.maxDrawdownPct)}</td><td>${v.trades}</td><td>${v.winRate == null ? "—" : v.winRate + "%"}</td>
+        <td>$${v.equity.toFixed(2)}</td></tr>`).join("");
+    return `<article class="labexp paper">
+        <header><span class="k">PAPER</span><span class="kind">LIVE PRICES</span><span class="date">started ${ago(e.startedMs)} ago</span>
+          <span class="date">testing: ${esc(e.setting)}</span></header>
+        <h2 class="serif">${esc(e.title)}</h2>
+        <p class="verdict">${esc(e.question)}</p>
+        <div class="labviz"><canvas data-p="${i}" role="img" aria-label="Paper equity of each variant over time"></canvas>
+          <div class="cap">EQUITY OF EACH $1,000 VARIANT SINCE THE START · DOTTED LINE = $1,000 · TRADERS ${e.leaders.map((l) => esc(Echo.short(l))).join(", ")}</div></div>
+        <table class="labtable"><thead><tr><th>Variant</th><th>Return</th><th>Max drawdown</th><th>Trades</th><th>Win rate</th><th>Equity</th></tr></thead>
+          <tbody>${rows}</tbody></table>
+      </article>`;
+  }
+  function loadPaper() {
+    const base = (Echo.cfg.keeperUrl || "").replace(/\/$/, "");
+    const wrap = document.getElementById("labPaper"), list = document.getElementById("labPaperList");
+    if (!base || !wrap) return;
+    fetch(base + "/paper", { cache: "no-store" }).then((r) => r.json()).then((exps) => {
+      const live = (exps || []).filter((e) => !e.endedMs && e.variants && e.variants.length);
+      wrap.hidden = !live.length;
+      if (!live.length) return;
+      list.innerHTML = live.map(paperCard).join("");
+      list.querySelectorAll("canvas[data-p]").forEach((cv) => drawCurves(cv, live[+cv.dataset.p]));
+    }).catch(() => {});
+  }
+  loadPaper();
+  setInterval(loadPaper, 60000);
+
   fetch("/data/labs.json", { cache: "no-store" }).then((r) => r.json()).then((d) => {
     const exps = (d.experiments || []).slice().reverse();
     const count = document.getElementById("labCount");

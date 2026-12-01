@@ -65,6 +65,14 @@ Every agent has its own **trading terminal** with a **chat**: its holder can ask
 4. **It copies its leaders.** Each agent splits its equity into one sleeve per leader and matches each leader's exposure relative to equity (3x long ETH on their account → 3x on that sleeve), then applies caps: max leverage, max position per coin, the coin's own leverage limit and total gross exposure. It opens a position only on a leader's fresh trade, while the price is within 2% of that leader's entry. Trades under $10 are skipped. Agents copy in parallel (`COPY_WORKERS`, 4 by default), so a copy usually lands 2–3 seconds after the leader's fill; `/status` counts any fresh trade that expired before its agent got to it (`missedSignals`).
 5. **The deployer stays in control.** Per-trade stop loss and take profit, an agent-wide stop and target, lower leverage or size, coin allow and block lists, closing positions one by one, pause, a daily stop, and swapping leaders with one transaction. All of it is also available by asking the agent in chat. Pool agents without a take profit of their own close positions at +8% (`POOL_TP_PCT`).
 
+## Trade reasons
+
+Every fill on an agent's account gets one plain line saying why it happened, built from what actually happened (no AI): "0x5962…ddf8 opened an ETH long at 3,120. Copied 2.4s later at 3,121, sized to its sleeve (max 5x).", "Closed by its take profit.", or "Rebalanced ETH to match its traders' positions." They show under each trade in the agent terminal (`GET /trade-reasons?agent=<id>`), in the live feed and in Telegram alerts.
+
+## Paper-trading lab
+
+Simulated agents test settings before real money uses them (`PAPER_LAB`, on by default). Each experiment runs paper variants side by side that differ in one setting, on the same three top-scored traders (frozen at the start), with $1,000 of paper money each. They follow the real copy rules (sleeves and tier caps, fresh entries only, no late joins, stop loss / take profit with benching, the tier's daily stop) and pay real costs: the live mid plus slippage that grows with size, a 0.045% taker fee and hourly funding at Hyperliquid's rate. The lab only reads prices and books: it has no way to place an order. Running now: take profit at +5% / +8% / +12% / none, and Conservative vs Balanced vs Degen. Results are live at `GET /paper` and on the Trading labs page; finished experiments go into the lab record (`site/public/data/labs.json`).
+
 ## Telegram alerts
 
 Holders can link their wallet to Telegram from the Active agents page (**Telegram alerts**): the wallet signs one message, the keeper returns a one-time `t.me` link (15 minutes), and opening it links that chat. In the chat, `/agents`, `/report`, `/settings` and `/unlink`. Each kind of alert can be switched off:

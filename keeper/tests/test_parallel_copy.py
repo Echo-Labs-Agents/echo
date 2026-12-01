@@ -60,7 +60,7 @@ def test_duplicate_work_is_merged_and_routing_is_stable():
 def test_leader_fill_listener_errors_never_block_copying():
     c = bare()
     c.by_leader = {"0xabc": {5}}
-    c.on_leader_fills = lambda *_: (_ for _ in ()).throw(RuntimeError("telegram down"))
+    c.leader_listeners = [lambda *_: (_ for _ in ()).throw(RuntimeError("telegram down"))]
     queued = []
     c._enqueue = queued.append
     c._on_leader_fills({"data": {"user": "0xABC", "fills": [{"coin": "ETH", "side": "B", "time": 1}]}})

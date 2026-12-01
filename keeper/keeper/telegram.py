@@ -408,7 +408,7 @@ class TelegramAlerts:
                     self._copies[key] = {"agent": agent_id, "coin": ev.get("coin"), "side": ev.get("side"),
                                          "usd": float(ev.get("notional") or 0), "pnl": float(ev.get("closedPnl") or 0),
                                          "px": ev.get("px"), "leader": ev.get("leader"), "lag": ev.get("lagMs"),
-                                         "first": now, "last": now}
+                                         "reason": ev.get("reason"), "first": now, "last": now}
             return
         a = self.copier.agents.get(agent_id)
         name = self.label(a) if a else f"#{agent_id}"
@@ -498,12 +498,16 @@ class TelegramAlerts:
                 text = f"⚪ <b>{name}</b> closed {coin} · {usd(b['usd'])}"
                 if abs(b["pnl"]) >= 0.01:
                     text += f" · PnL {signed_usd(b['pnl'])}"
+                if b.get("reason"):
+                    text += f"\n   {html.escape(b['reason'])}"
             else:
                 dot = "🟢" if b["side"] == "LONG" else "🔴"
                 text = f"{dot} <b>{name}</b> copied {b['side']} {coin} · {usd(b['usd'])}"
                 if b.get("px"):
                     text += f" at {price(float(b['px']))}"
-                if b.get("leader"):
+                if b.get("reason"):
+                    text += f"\n   {html.escape(b['reason'])}"
+                elif b.get("leader"):
                     text += f"\n   after {short(b['leader'])}" + (f", {b['lag'] / 1000:.1f}s later" if b.get("lag") else "")
             for c in self.holder_chats(b["agent"], "copies"):
                 self.send(c, text)

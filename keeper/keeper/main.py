@@ -33,6 +33,7 @@ from .jobs import Jobs
 from .leader_perf import LeaderPerf
 from .dipbuy import DipBuyer, sell_message as dip_sell_message, validate_sell as validate_dip_sell
 from .telegram import TelegramAlerts, TelegramAPI
+from .paperlab import PaperLab, default_experiments
 
 
 def main() -> None:
@@ -487,9 +488,33 @@ def main() -> None:
                             burned_24h=burned_24h)
         if tg.start():
             feed.listen(tg.on_feed)
-            copier.on_leader_fills = tg.on_leader_fills
+            copier.leader_listeners.append(tg.on_leader_fills)
         else:
             tg = None
+
+    # paper-trading lab: simulated agents on live prices, testing settings before real money uses them
+    paper = None
+    if cfg.paper_lab:
+        paper = PaperLab(db, hl, copier._leader_book)
+        copier.leader_listeners.append(paper.on_leader_fills)
+
+        def paper_setup():
+            import time as _t
+            while True:
+                try:
+                    picks = [l["address"].lower() for l in db.top_leaders(100)
+                             if not l.get("slipping") and not l.get("inactive")][:3]
+                    for exp in default_experiments():
+                        paper.ensure(exp, picks)
+                    if paper.leaders() - copier.extra_leaders:
+                        copier.extra_leaders |= paper.leaders()
+                        copier.rewire()
+                except Exception:  # noqa: BLE001
+                    log.exception("paper lab setup")
+                _t.sleep(600)
+        threading.Thread(target=paper_setup, name="paper-setup", daemon=True).start()
+        threading.Thread(target=paper.loop, name="paper-lab", daemon=True).start()
+        log.info("paper-trading lab on")
 
     def tg_link(body: dict):
         if not tg:
@@ -507,12 +532,15 @@ def main() -> None:
         "/x402-summary": x402_summary,
         "/breakdown": breakdowns.all,
         "/feed": lambda: db.recent_feed(50),
+        # why each agent fill happened (one line per fill), for the agent terminal's activity list
+        "/trade-reasons": lambda q: db.reasons_for(int(q.get("agent", "0")), 500),
         "/leaders": lambda: [{**l, "copied": leader_perf.view()["leaders"].get(l["address"])}
                              for l in db.top_leaders(100)],
         "/leader-scorecard": lambda: {**leader_perf.view(), "benched": {
             a: {**b, "until": b["until"] * 1000, "since": b["since"] * 1000} for a, b in db.bench_rows().items()}},
         "/agents": agents_view,
         "/tg": lambda: tg.public() if tg else {"enabled": False, "bot": None},
+        "/paper": lambda: paper.public() if paper else [],
         "/status": status_view,
         "/payments": lambda: payments.history(500),
         "/backrooms": lambda: backrooms.public(200),

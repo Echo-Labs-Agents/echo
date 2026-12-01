@@ -536,12 +536,33 @@
     }).catch(() => {});
   }
 
+  // why each fill happened, one plain line from the keeper (who it copied, or which of its own rules closed it)
+  S.reasons = [];
+  async function loadReasons() {
+    const base = (Echo.cfg.keeperUrl || "").replace(/\/$/, "");
+    if (!base) return;
+    try {
+      const r = await fetch(`${base}/trade-reasons?agent=${id}`, { cache: "no-store" });
+      if (r.ok) { S.reasons = await r.json(); renderActivity(); }
+    } catch (_) {}
+  }
+  function reasonFor(t) {
+    let best = null, gap = 10000;
+    for (const r of S.reasons) {
+      if (r.coin !== t.coin) continue;
+      const d = Math.abs(r.time - t.t);
+      if (d <= gap) { best = r; gap = d; }
+    }
+    return best && best.reason;
+  }
+
   function activity() {
     const rows = [];
     S.trades.forEach((t) => rows.push({
       t: t.t, kind: "trade",
       ev: `<b class="${t.buy ? "accent" : "rose"}">${esc((t.dir || (t.buy ? "Buy" : "Sell")).toUpperCase())}</b> ${esc(t.coin)}`,
-      detail: `${t.sz} @ ${fmtPx(t.px)} · ${money(t.usd)}${t.pnl ? ` · <span class="${cls(t.pnl)}">${signed(t.pnl)}</span> realized` : ""} · fee ${money(t.fee, t.fee < 0.01 ? 4 : 2)}`,
+      detail: `${t.sz} @ ${fmtPx(t.px)} · ${money(t.usd)}${t.pnl ? ` · <span class="${cls(t.pnl)}">${signed(t.pnl)}</span> realized` : ""} · fee ${money(t.fee, t.fee < 0.01 ? 4 : 2)}`
+        + (reasonFor(t) ? `<div class="ap-reason">${esc(reasonFor(t))}</div>` : ""),
       tx: t.hash && !/^0x0+$/.test(t.hash) ? ext(`${HL_EXP}/tx/${t.hash}`, "tx") : "",
     }));
     S.funding.forEach((f) => rows.push({
@@ -598,7 +619,13 @@
     $("apFace").textContent = Echo.avatar(S.agent.id, hot);
     $("apFace").classList.toggle("hot", hot);
   });
-  Echo.onFeed((ev, live) => { if (live && ev.agentId === id) { S.hotUntil = Date.now() + 2500; if (ev.type === "paid") setTimeout(() => { loadAgent(); loadPayments(); }, 800); } });
+  Echo.onFeed((ev, live) => {
+    if (live && ev.agentId === id) {
+      S.hotUntil = Date.now() + 2500;
+      if (ev.type === "paid") setTimeout(() => { loadAgent(); loadPayments(); }, 800);
+      if (ev.type === "fill" && ev.reason) { S.reasons.unshift({ coin: ev.coin, time: ev.time, reason: ev.reason }); setTimeout(renderActivity, 1500); }
+    }
+  });
 
   // ------------------------------------------------------------ wallet (same flow as the app page)
   async function connect() {
@@ -769,7 +796,8 @@
   Echo.startFeed();
   Echo.loadStatus();
   Echo.api("/leaders").then((l) => { S.scored = l || []; if (S.agent) renderHero(); }).catch(() => {});
-  loadAgent().then(() => { setView(S.view, false); loadPayments(); });
+  loadAgent().then(() => { setView(S.view, false); loadPayments(); loadReasons(); });
+  setInterval(loadReasons, 60000);
   loadFunding();
   loadBreakdown();
   setInterval(loadBreakdown, 300000);

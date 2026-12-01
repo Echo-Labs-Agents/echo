@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS agent_state (
     last_fill_ms    INTEGER DEFAULT 0, -- latest qualifying fill
     reported_ms     INTEGER DEFAULT 0  -- latest fill time already sent to the registry
 );
+CREATE TABLE IF NOT EXISTS trade_reasons (agent_id INTEGER NOT NULL, coin TEXT NOT NULL, time_ms INTEGER NOT NULL,
+  reason TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS trade_reasons_agent ON trade_reasons(agent_id, time_ms);
 CREATE TABLE IF NOT EXISTS feed (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
     ts_ms   INTEGER,
@@ -157,6 +160,18 @@ class DB:
     def push_feed(self, event: dict) -> None:
         self.x("INSERT INTO feed(ts_ms, body) VALUES (?, ?)", (int(time.time() * 1000), json.dumps(event)))
         self.x("DELETE FROM feed WHERE id <= (SELECT MAX(id) - 500 FROM feed)")
+
+    def save_reason(self, agent_id: int, coin: str, time_ms: int, reason: str) -> None:
+        """Why an agent fill happened (kept for the agent terminal; the newest 20,000 across all agents)."""
+        self.x("INSERT INTO trade_reasons(agent_id, coin, time_ms, reason) VALUES (?,?,?,?)",
+               (agent_id, coin, int(time_ms), reason))
+        if int(time_ms) % 50 == 0:
+            self.x("DELETE FROM trade_reasons WHERE rowid <= (SELECT MAX(rowid) - 20000 FROM trade_reasons)")
+
+    def reasons_for(self, agent_id: int, limit: int = 500) -> list[dict]:
+        return [{"coin": r["coin"], "time": r["time_ms"], "reason": r["reason"]} for r in
+                self.q("SELECT coin, time_ms, reason FROM trade_reasons WHERE agent_id=? ORDER BY time_ms DESC LIMIT ?",
+                       (agent_id, limit))]
 
     def recent_feed(self, n: int = 50) -> list[dict]:
         rows = self.q("SELECT body FROM feed ORDER BY id DESC LIMIT ?", (n,))

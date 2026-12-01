@@ -1,0 +1,151 @@
+"""Paper-trading lab: simulated agents follow the real copy rules at live prices, and can never trade."""
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from keeper.db import DB
+from keeper.paperlab import FEE, START_USD, PaperLab, slip
+from keeper.sizing import Book
+
+L = "0x" + "1" * 40
+
+
+class Clock:
+    def __init__(self):
+        self.t = datetime(2026, 12, 1, 12, 0, 30, tzinfo=timezone.utc).timestamp()
+    def __call__(self):
+        return self.t
+
+
+class HL:
+    """Read-only on purpose: no market() / close(). Any attempt to trade would raise."""
+    def __init__(self):
+        self.px = {"ETH": 3000.0, "BTC": 90000.0}
+        self.rates = {"ETH": 0.0001, "BTC": 0.0}
+        self.info = SimpleNamespace(meta_and_asset_ctxs=lambda: (
+            {"universe": [{"name": c} for c in self.rates]}, [{"funding": str(r)} for r in self.rates.values()]))
+    def mids(self): return dict(self.px)
+    def coin_max_leverage(self): return {"ETH": 25, "BTC": 40}
+
+
+EXP = {"id": "t", "title": "T", "question": "Q?", "setting": "take profit",
+       "variants": [{"name": "TP +5%", "tier": "Balanced", "tp": 5.0}, {"name": "No TP", "tier": "Balanced", "tp": None}]}
+
+
+@pytest.fixture
+def lab(tmp_path):
+    clock, hl = Clock(), HL()
+    books = {L: Book(account_value=100_000.0, positions={}, entries={})}
+    lab = PaperLab(DB(str(tmp_path / "p.db")), hl, lambda a: books[a], now=clock)
+    lab.clock, lab.books = clock, books
+    assert lab.ensure(EXP, [L.upper().replace("0X", "0x")])
+    assert not lab.ensure(EXP, [L])           # already running: not restarted
+    return lab
+
+
+def leader(lab, eth, entry=3000.0):
+    lab.books[L] = Book(account_value=100_000.0, positions={"ETH": eth} if eth else {}, entries={"ETH": entry} if eth else {})
+
+
+def test_fresh_trade_opens_with_real_caps_slippage_and_fee(lab):
+    leader(lab, 100.0)                           # trader 3x long ETH (100 * 3000 / 100k)
+    lab.step()                                   # no fresh trade yet: the reconcile never opens
+    assert all(not p.positions for p in lab.agents.values())
+    lab.on_leader_fills(L, [{"coin": "ETH", "side": "B"}])
+    lab.step()
+    p = lab.agents["t:0"]
+    size, entry = p.positions["ETH"][:2]
+    assert size == pytest.approx(500 / 3000)     # Balanced: 10% margin x 5x = $500 cap on a $1,000 agent
+    assert entry == pytest.approx(3000 * (1 + slip(500)))
+    assert p.cash == pytest.approx(START_USD - 500 * FEE)
+
+
+def test_take_profit_benches_until_the_trader_is_flat(lab):
+    leader(lab, 100.0)
+    lab.on_leader_fills(L, [{"coin": "ETH", "side": "B"}])
+    lab.step()
+    lab.hl.px["ETH"] = 3160.0                    # +5.3%
+    lab.step()
+    tp, hold = lab.agents["t:0"], lab.agents["t:1"]
+    assert "ETH" not in tp.positions and tp.bench == {"ETH": 1}
+    assert "ETH" in hold.positions               # the no-TP variant keeps riding
+    row = lab.db.q("SELECT * FROM paper_trades WHERE agent='t:0'")[0]
+    assert row["reason"] == "take profit" and row["pnl"] > 0
+    lab.on_leader_fills(L, [{"coin": "ETH", "side": "B"}])   # trader adds: still benched
+    lab.step()
+    assert "ETH" not in tp.positions
+    leader(lab, 0)                               # trader flat: released, and the other variant closes too
+    lab.clock.t += 61
+    lab.step()
+    assert tp.bench == {} and "ETH" not in hold.positions
+
+
+def test_no_late_joins(lab):
+    leader(lab, 100.0, entry=2900.0)             # their position is from 3.4% lower
+    lab.on_leader_fills(L, [{"coin": "ETH", "side": "B"}])
+    lab.step()
+    assert not lab.agents["t:0"].positions
+
+
+def test_daily_stop_closes_and_pauses_for_the_day(lab):
+    leader(lab, 100.0)
+    lab.on_leader_fills(L, [{"coin": "ETH", "side": "B"}])
+    lab.step()
+    lab.hl.px["ETH"] = 3000.0 * (1 - 0.40)       # -40% on a $500 position = -$200 on $1,000: past the 6% stop
+    lab.step()
+    p = lab.agents["t:1"]
+    assert not p.positions and p.paused_day == "2026-12-01"
+    lab.on_leader_fills(L, [{"coin": "ETH", "side": "B"}])
+    lab.step()
+    assert not p.positions                       # paused until the next UTC day
+
+
+def test_hourly_funding_is_paid(lab):
+    leader(lab, 100.0)
+    lab.on_leader_fills(L, [{"coin": "ETH", "side": "B"}])
+    lab.step()
+    p = lab.agents["t:1"]
+    cash = p.cash
+    lab.clock.t += 3600
+    lab.step()
+    assert p.cash == pytest.approx(cash - (500 / 3000) * 3000 * 0.0001)   # a long pays a positive rate
+
+
+def test_public_results(lab):
+    leader(lab, 100.0)
+    lab.on_leader_fills(L, [{"coin": "ETH", "side": "B"}])
+    lab.step()
+    lab.hl.px["ETH"] = 3160.0
+    lab.step()
+    out = lab.public()
+    assert out[0]["leaders"] == [L] and out[0]["question"] == "Q?"
+    v = {x["name"]: x for x in out[0]["variants"]}
+    assert v["TP +5%"]["trades"] == 1 and v["TP +5%"]["winRate"] == 100.0
+    assert v["No TP"]["returnPct"] > 0 and v["No TP"]["open"]["ETH"]["size"] > 0
+    assert v["TP +5%"]["curve"][0][1] == START_USD
+
+
+def test_state_survives_a_restart(lab, tmp_path):
+    leader(lab, 100.0)
+    lab.on_leader_fills(L, [{"coin": "ETH", "side": "B"}])
+    lab.step()
+    again = PaperLab(lab.db, lab.hl, lambda a: lab.books[a], now=lab.clock)
+    assert again.agents["t:0"].positions["ETH"][0] == pytest.approx(500 / 3000)
+
+
+def test_paper_traders_are_watched_without_any_agent_copying_them():
+    from keeper.copier import Copier
+    c = Copier.__new__(Copier)
+    Copier.__init__(c, hl=None, chain=None, db=None, feed=None, slippage=0.01, dry_run=True, controls=object())
+    subs = []
+    c.hl = SimpleNamespace(on_fills=lambda addr, cb: subs.append(addr) or len(subs), off_fills=lambda *a: None)
+    c.db = SimpleNamespace(slipping=lambda: set(), standins=lambda: {})
+    c.agents = {}
+    c.extra_leaders = {L}
+    heard = []
+    c.leader_listeners.append(lambda who, fills: heard.append(who))
+    c.rewire()
+    assert subs == [L]
+    c._on_leader_fills({"data": {"user": L, "fills": [{"coin": "ETH", "side": "B", "time": 1}]}})
+    assert heard == [L]                          # the lab hears it; no agent work is queued
