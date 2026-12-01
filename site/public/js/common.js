@@ -3,6 +3,14 @@
   const CFG = window.ECHO_CONFIG || {};
   const KEEPER = (CFG.keeperUrl || "").replace(/\/$/, "");
 
+  // A browser that cached the old one-page app at /app still opens it after the launchpad shipped.
+  // Refresh its cached copy once and reload, so it lands on the launchpad.
+  if (/^\/app\/?$/.test(location.pathname) && document.getElementById("deployBtn")) {
+    let tried = false;
+    try { tried = sessionStorage.getItem("echo-app-refresh") === "1"; sessionStorage.setItem("echo-app-refresh", "1"); } catch (_) {}
+    if (!tried) fetch(location.pathname, { cache: "reload" }).then(() => location.reload()).catch(() => {});
+  }
+
   const Echo = (window.Echo = {
     cfg: CFG,
     async api(path) {
