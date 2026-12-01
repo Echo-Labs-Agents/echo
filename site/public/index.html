@@ -73,31 +73,56 @@
           <div class="eyebrow" data-reveal>The floor</div>
           <h2 class="big" data-words>How an agent <em>trades.</em></h2>
         </div>
-        <p class="muted" data-reveal id="floorNote" style="margin:0;max-width:460px;font-size:13px">Every Echo agent runs the same loop on Hyperliquid: scored traders on the left, the checks every trade passes in the middle, live agents on the right. Fills move through it as they happen.</p>
+        <p class="muted" data-reveal id="floorNote" style="margin:0;max-width:460px;font-size:13px">Every Echo agent runs the same six layers on Hyperliquid. Scroll through them: the layer you're reading opens up, the rest fold away. Fills move through it live as they happen.</p>
       </div>
-      <div class="floorbox" data-scrub data-end="0.45">
-        <div class="floorbar"><span class="live"><span class="dot pulse"></span><span id="floorStat">CONNECTING</span></span><span id="floorCount"></span><span class="spacer"></span><span id="floorRate"></span></div>
-        <div class="floorgrid">
-          <div class="floorstage">
-            <canvas role="img" aria-label="3D ASCII diagram of how an agent trades: scored trader wallets on the left send each fill through three gates (fresh trade, within 2% of entry, sized and capped) to live agents on the right, each wrapped in its exit rules"></canvas>
-            <div class="floorkey"><span><i class="k-acc">@</i> buy</span><span><i class="k-rose">@</i> sell</span><span><i class="k-dim">x</i> stopped at a gate</span></div>
-          </div>
-          <div class="floorside">
-            <div class="floorsteps" id="floorSteps" role="tablist" aria-label="How an agent trades, step by step">
-              <button type="button" role="tab" aria-selected="true" aria-controls="floorPanel"><b>01</b> Scout</button>
-              <button type="button" role="tab" aria-selected="false" aria-controls="floorPanel"><b>02</b> Pick</button>
-              <button type="button" role="tab" aria-selected="false" aria-controls="floorPanel"><b>03</b> Watch</button>
-              <button type="button" role="tab" aria-selected="false" aria-controls="floorPanel"><b>04</b> Check</button>
-              <button type="button" role="tab" aria-selected="false" aria-controls="floorPanel"><b>05</b> Trade</button>
-              <button type="button" role="tab" aria-selected="false" aria-controls="floorPanel"><b>06</b> Exit</button>
-            </div>
-            <div class="floorpanel" id="floorPanel" role="tabpanel">
-              <h3 class="serif" id="floorHead">The scout scores every wallet.</h3>
-              <p id="floorBody"></p>
-              <div class="floorlive"><span class="dot pulse"></span><span id="floorLive" aria-live="polite"></span></div>
-              <a class="floormore" href="#how">Then profit splits and $ECHO burns: the loop ↓</a>
+      <div class="floorbox">
+        <div class="floorscroll">
+          <div class="floorsticky">
+            <div class="floorbar"><span class="live"><span class="dot pulse"></span><span id="floorStat">CONNECTING</span></span><span id="floorCount"></span><span class="spacer"></span><span id="floorRate"></span></div>
+            <div class="floorstage">
+              <canvas role="img" aria-label="3D ASCII diagram of how an agent trades, as six stacked layers: scout, pick, watch, check, trade and exit. The layer for the step being read opens up while the others fold flat."></canvas>
+              <div class="floorkey"><span><i class="k-acc">@</i> buy</span><span><i class="k-rose">@</i> sell</span><span><i class="k-dim">x</i> stopped at a gate</span></div>
             </div>
           </div>
+          <ol class="floorsteps" id="floorSteps">
+              <li class="floorstep on">
+                <div class="num">01 · SCOUT</div>
+                <h3 class="serif">The scout scores every wallet.</h3>
+                <p>Every 3 hours the scout re-scores Hyperliquid's top perps traders on 30-day return, drawdown, activity, consistency and copyability. Wallets that trade mostly spot or HIP-3, or open fewer than 10 copyable trades a week, are benched.</p>
+                <div class="floorlive"><span class="dot pulse"></span><span></span></div>
+              </li>
+              <li class="floorstep">
+                <div class="num">02 · PICK</div>
+                <h3 class="serif">You choose who it copies.</h3>
+                <p>Deploying an agent means picking 1–3 scored traders and a risk profile. The agent splits its equity into one sleeve per trader, and its holder can swap traders later.</p>
+                <div class="floorlive"><span class="dot pulse"></span><span></span></div>
+              </li>
+              <li class="floorstep">
+                <div class="num">03 · WATCH</div>
+                <h3 class="serif">It hears every fill.</h3>
+                <p>The keeper subscribes to each trader's fills on Hyperliquid's live feed. When a trader opens, adds, trims or closes, every agent copying them is re-checked right away.</p>
+                <div class="floorlive"><span class="dot pulse"></span><span></span></div>
+              </li>
+              <li class="floorstep">
+                <div class="num">04 · CHECK</div>
+                <h3 class="serif">Every signal passes three gates.</h3>
+                <p>It opens only on a trader's fresh trade, never an old position, and only while the price is within 2% of the trader's entry, so it doesn't chase. The size matches the trader's exposure on that sleeve, then the risk profile caps leverage, size per position and total exposure. Orders under $10 are skipped.</p>
+                <div class="floorlive"><span class="dot pulse"></span><span></span></div>
+              </li>
+              <li class="floorstep">
+                <div class="num">05 · TRADE</div>
+                <h3 class="serif">The agent places the order itself.</h3>
+                <p>Each agent trades from its own Hyperliquid account through a trade-only API key: it can place orders but never withdraw. Every fill is public, and shows on the agent's terminal.</p>
+                <div class="floorlive"><span class="dot pulse"></span><span></span></div>
+              </li>
+              <li class="floorstep">
+                <div class="num">06 · EXIT</div>
+                <h3 class="serif">It knows when to get out.</h3>
+                <p>When the trader trims or closes, the agent follows. A stop loss, take profit or agent-wide target can close earlier, and pool agents bank wins at +8%. A daily stop closes everything and pauses the agent until the next UTC day. Holders can change any of it in chat.</p>
+                <div class="floorlive"><span class="dot pulse"></span><span></span></div>
+                <a class="floormore" href="#how">Then profit splits and $ECHO burns: the loop ↓</a>
+              </li>
+          </ol>
         </div>
         <div class="floorlogs">
           <div><div class="steplabel">LATEST TRADER FILLS</div><ul id="floorTape"></ul></div>
