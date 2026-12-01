@@ -223,6 +223,7 @@ cmd_v2_switch() {
 
   say "2/3 Keeper + site to v2"
   setvar REGISTRY_V1_ADDRESS "$REGISTRY_ADDRESS"; setvar POOL_V1_ADDRESS "$POOL_ADDRESS"; setvar SPLITTER_V1_ADDRESS "$SPLITTER_ADDRESS"
+  SPLITTER_V1_ADDRESS="$SPLITTER_ADDRESS"
   setvar REGISTRY_ADDRESS "$REGISTRY_V2_ADDRESS"; setvar POOL_ADDRESS "$POOL_V2_ADDRESS"; setvar SPLITTER_ADDRESS "$SPLITTER_V2_ADDRESS"
   ( cd "$ROOT/keeper" && railway service echo-keeper >/dev/null 2>&1; railway variables --set "REGISTRY_ADDRESS=$REGISTRY_V2_ADDRESS" \
       --set "POOL_ADDRESS=$POOL_V2_ADDRESS" --set "SPLITTER_ADDRESS=$SPLITTER_V2_ADDRESS" >/dev/null ) || die "couldn't update the keeper's variables"
@@ -242,7 +243,7 @@ cmd_v2_switch() {
   owner_tx "$REGISTRY_V2_ADDRESS" "setPaused(bool)" false
   say "Done. Agents are NFTs: $EXPLORER/token/$REGISTRY_V2_ADDRESS"
   echo "Tokens unlock over the next minute or two as the keeper checks each agent (own-funds agents with money stay locked)."
-  echo "Deployer payouts credited before today stay claimable on the old ProfitSplitter ($SPLITTER_V1_ADDRESS)."
+  echo "Deployer payouts credited before today stay claimable on the old ProfitSplitter (${SPLITTER_V1_ADDRESS:-$SPLITTER_ADDRESS})."
 }
 
 case "$NETWORK" in
