@@ -451,7 +451,7 @@
     Lo.gx.forEach((gx, g) => {
       box(gx, Lo.gy, Lo.gw, Lo.gh, w(3) > 0.5 ? MINT : LINE, w(3) > 0.5 ? 0.55 : 1);
       txt(Lo === TALL ? ["FRESH", "NEAR ENTRY", "CAPPED"][g] : GATE_NAMES[g], gx, Lo.gy - Lo.gh / 2 + 16 * (Lo === TALL ? 0.9 : 1), fs(9.5), w(3) > 0.5 ? TEXT : DIM, 0.9);
-      txt(["[ ✓ ]", "[ ≤5.5% ]", "[ ≤ cap ]"][g], gx, Lo.gy + 10, fs(10), MINT, al(3, 0.2));
+      txt(["[ <60s ]", "[ ≤5.5% ]", "[ ≤ cap ]"][g], gx, Lo.gy + 10, fs(10), MINT, al(3, 0.2));
     });
 
     // 05 trade: the agents
