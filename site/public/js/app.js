@@ -111,7 +111,7 @@
       state.leaders.find((l) => l.address === a) || { address: a, custom: true });
     const all = [...extra, ...shown]; // picks from elsewhere (pasted, or /deploy?leader=) lead the list
     if (!all.length) {
-      box.innerHTML = `<span class="muted">No scored leaders yet. Paste a wallet below.</span>`;
+      box.innerHTML = `<span class="muted">No scored traders yet. Paste a wallet below.</span>`;
       return;
     }
     box.innerHTML = all
@@ -130,7 +130,7 @@
       })
       .join("")
       + (ordered.length > state.leaderLimit
-        ? `<button type="button" class="btn ghost" id="moreLeaders" style="flex:1 1 100%">Show more leaders (${ordered.length - state.leaderLimit} more)</button>` : "");
+        ? `<button type="button" class="btn ghost" id="moreLeaders" style="flex:1 1 100%">Show more traders (${ordered.length - state.leaderLimit} more)</button>` : "");
     box.querySelectorAll(".card").forEach((b) => b.addEventListener("click", () => toggleLeader(b.dataset.addr)));
     const more = document.getElementById("moreLeaders");
     if (more) more.addEventListener("click", () => { state.leaderLimit += 24; renderLeaders(); });
@@ -142,7 +142,7 @@
     const i = state.picked.indexOf(addr);
     if (i >= 0) state.picked.splice(i, 1);
     else if (state.picked.length < 3) state.picked.push(addr);
-    else return flash("You can echo up to 3 leaders.", true);
+    else return flash("You can echo up to 3 traders.", true);
     renderLeaders();
   }
 
@@ -220,7 +220,7 @@
     const risk = RISKS[state.risk];
     $("summary").textContent = state.picked.length
       ? `${(name || "Your agent").toUpperCase()} will echo ${state.picked.map(Echo.short).join(", ")} · ${risk.label} (${risk.caps})`
-      : "Pick at least one leader.";
+      : "Pick at least one trader.";
   }
   if (HAS_DEPLOY) $("agentName").addEventListener("input", updateButton);
 
@@ -299,17 +299,17 @@
           <div><h2 id="dmTitle">${Echo.esc(d.name.toUpperCase())}</h2><span class="muted">${d.id ? "Agent #" + d.id + " · " : ""}live on Elysium</span></div>
         </div>
         <dl class="dmodal-list">
-          <dt>Leaders</dt><dd><ul>${leaderRows}</ul></dd>
+          <dt>Top traders</dt><dd><ul>${leaderRows}</ul></dd>
           <dt>Risk</dt><dd><b>${Echo.esc(risk.label)}</b> <span class="muted">${Echo.esc(risk.caps)}</span></dd>
           <dt>Funded by</dt><dd>${funding}</dd>
-          <dt>Status</dt><dd>Setting up its Hyperliquid account, usually a few minutes. It starts flat and enters with its leaders' next trades.</dd>
+          <dt>Status</dt><dd>Setting up its Hyperliquid account, usually a few minutes. It starts flat and enters with its traders' next trades.</dd>
           <dt>Deploy tx</dt><dd><a href="${exp}/tx/${Echo.esc(d.hash)}" target="_blank" rel="noopener">${Echo.esc(Echo.short(d.hash))} ↗</a></dd>
         </dl>
         <div class="dmodal-ctas">
           <a class="btn-blue" href="${d.id ? "/agent/" + d.id + "?new" : "/agents"}">${d.id ? "Open trading terminal →" : "See my agents →"}</a>
           <button class="btn ghost dmodal-stay" type="button">Stay here</button>
         </div>
-        <p class="dmodal-note muted">${d.id ? "Fund it, pause it, change leaders and watch every trade live from its terminal." : "Your agent's card will appear under Active agents in a moment."}</p>
+        <p class="dmodal-note muted">${d.id ? "Fund it, pause it, change traders and watch every trade live from its terminal." : "Your agent's card will appear under Active agents in a moment."}</p>
       </div>`;
     const close = () => { el.remove(); document.removeEventListener("keydown", onKey); };
     const onKey = (e) => { if (e.key === "Escape") close(); };

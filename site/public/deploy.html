@@ -63,22 +63,13 @@
     </section>
 
     <section id="deploy" style="display:flex;flex-direction:column;gap:22px;border-top:1px solid var(--line);padding-top:32px">
-      <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px 20px">
-        <p class="muted" style="margin:0">Funded by the daily pool from $ECHO fees, or by your own USDC.</p>
+      <div style="display:flex;justify-content:flex-end">
         <a class="muted" href="/traders" style="font-size:12px">Browse every trader's numbers first →</a>
       </div>
 
-      <div style="display:flex;flex-direction:column;gap:10px" id="leaders">
-        <span class="steplabel">1 · LEADERS TO ECHO (PICK UP TO 3) · PICK A TRADING STYLE FOR SUGGESTIONS</span>
-        <div class="aldr-styles" id="leaderStyles" role="radiogroup" aria-label="Trading style"></div>
-        <span class="muted aldr-hint" id="leaderStyleHint"></span>
-        <div class="pick" id="leaderCards"><span class="muted">Loading leaders…</span></div>
-        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
-          <label class="field" style="flex:1 1 360px">OR PASTE ANY HYPERLIQUID WALLET
-            <input id="customLeader" type="text" placeholder="0x…" autocomplete="off" spellcheck="false">
-          </label>
-          <button class="btn ghost" type="button" id="addLeader">Add</button>
-        </div>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <span class="steplabel">1 · HOW IT'S FUNDED · CAN'T BE CHANGED AFTER DEPLOYING</span>
+        <div class="pick" id="fundCards"></div>
       </div>
 
       <div style="display:flex;flex-direction:column;gap:10px">
@@ -86,9 +77,17 @@
         <div class="pick" id="riskCards"></div>
       </div>
 
-      <div style="display:flex;flex-direction:column;gap:10px">
-        <span class="steplabel">3 · HOW IT'S FUNDED · CAN'T BE CHANGED AFTER DEPLOYING</span>
-        <div class="pick" id="fundCards"></div>
+      <div style="display:flex;flex-direction:column;gap:10px" id="leaders">
+        <span class="steplabel">3 · TOP TRADERS TO ECHO (PICK UP TO 3) · PICK A TRADING STYLE FOR SUGGESTIONS</span>
+        <div class="aldr-styles" id="leaderStyles" role="radiogroup" aria-label="Trading style"></div>
+        <span class="muted aldr-hint" id="leaderStyleHint"></span>
+        <div class="pick" id="leaderCards"><span class="muted">Loading top traders…</span></div>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
+          <label class="field" style="flex:1 1 360px">OR PASTE ANY HYPERLIQUID WALLET
+            <input id="customLeader" type="text" placeholder="0x…" autocomplete="off" spellcheck="false">
+          </label>
+          <button class="btn ghost" type="button" id="addLeader">Add</button>
+        </div>
       </div>
 
       <div style="display:flex;flex-wrap:wrap;align-items:flex-end;gap:16px">
