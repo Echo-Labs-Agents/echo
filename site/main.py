@@ -54,6 +54,12 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"ok")
             return
+        if path == "/mcp":
+            self.send_response(405)
+            self.send_header("Allow", "POST")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if path in ("/backrooms", "/backrooms/", "/backrooms.html"):
             # the Backrooms now live as a tab in the Trading labs; keep old links (and ?agent=) working
             q = self.path[len(self.path.split("?")[0]):]
@@ -69,6 +75,44 @@ class Handler(SimpleHTTPRequestHandler):
         elif BLOG_POST.match(path) and os.path.isfile(os.path.join(ROOT, "blog", BLOG_POST.match(path).group(1) + ".html")):
             self.path = "/blog/" + BLOG_POST.match(path).group(1) + ".html"
         return super().do_GET()
+
+    # echolabs.app/mcp: Echo's read-only MCP server (Claude, ChatGPT, Cursor...), passed through to the keeper
+    def do_POST(self):  # noqa: N802
+        if self.path.split("?")[0] != "/mcp" or not CONFIG["keeperUrl"]:
+            self.send_error(404)
+            return
+        import urllib.error
+        import urllib.request
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 65536:
+            self.send_error(413)
+            return
+        body = self.rfile.read(n)
+        req = urllib.request.Request(CONFIG["keeperUrl"] + "/mcp", data=body, method="POST",
+                                     headers={"Content-Type": "application/json", "Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                code, ctype, out = r.status, r.headers.get("Content-Type") or "application/json", r.read()
+        except urllib.error.HTTPError as e:
+            code, ctype, out = e.code, e.headers.get("Content-Type") or "application/json", e.read()
+        except Exception:  # noqa: BLE001
+            code, ctype, out = 502, "application/json", b'{"jsonrpc":"2.0","id":null,"error":{"code":-32603,"message":"Echo is unreachable right now"}}'
+        self.send_response(code)
+        if out:
+            self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(out)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        if out:
+            self.wfile.write(out)
+
+    def do_OPTIONS(self):  # noqa: N802
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Authorization")
+        self.send_header("Access-Control-Max-Age", "86400")
+        self.end_headers()
 
     def end_headers(self):
         p = self.path.split("?")[0]

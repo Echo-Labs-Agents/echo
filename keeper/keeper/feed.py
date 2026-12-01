@@ -62,7 +62,7 @@ class Feed:
 
 def serve(port: int, feed: Feed, routes: dict[str, Callable[[], object]],
           post_routes: dict[str, Callable[[dict], object]] | None = None, admin_token: str = "",
-          public_post_routes: dict[str, Callable[[dict], object]] | None = None, x402=None) -> None:
+          public_post_routes: dict[str, Callable[[dict], object]] | None = None, x402=None, mcp=None) -> None:
     class Handler(BaseHTTPRequestHandler):
         def _head(self, code: int, ctype: str) -> None:
             self.send_response(code)
@@ -79,6 +79,12 @@ def serve(port: int, feed: Feed, routes: dict[str, Callable[[], object]],
                 return
             if path == "/feed/stream":
                 self._stream()
+                return
+            if path == "/mcp" and mcp is not None:   # Streamable HTTP without server-sent streams: POST only
+                self.send_response(405)
+                self.send_header("Allow", "POST")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
                 return
             if x402 is not None and path.startswith("/x402/"):
                 try:
@@ -121,12 +127,16 @@ def serve(port: int, feed: Feed, routes: dict[str, Callable[[], object]],
             self.send_response(204)
             self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, PAYMENT-SIGNATURE, X-PAYMENT, X-Echo-Holder")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, PAYMENT-SIGNATURE, X-PAYMENT, X-Echo-Holder, "
+                                                             "Mcp-Session-Id, Mcp-Protocol-Version, Authorization, Accept")
             self.send_header("Access-Control-Max-Age", "86400")
             self.end_headers()
 
         def do_POST(self) -> None:  # noqa: N802
             path = self.path.split("?")[0]
+            if path == "/mcp" and mcp is not None:
+                self._mcp()
+                return
             fn = (public_post_routes or {}).get(path)
             if not fn:
                 fn = (post_routes or {}).get(path)
@@ -146,6 +156,32 @@ def serve(port: int, feed: Feed, routes: dict[str, Callable[[], object]],
                 log.exception("post %s", path)
                 self._head(400, "application/json")
                 self.wfile.write(json.dumps({"error": str(e)}).encode())
+
+        def _mcp(self) -> None:
+            try:
+                n = int(self.headers.get("Content-Length", "0"))
+                if n > 65536:
+                    raise ValueError("body too large")
+                body = json.loads(self.rfile.read(n) or b"null")
+            except Exception:  # noqa: BLE001
+                self._head(400, "application/json")
+                self.wfile.write(b'{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}}')
+                return
+            code, out = mcp.handle(body)
+            if out is None:
+                self.send_response(code)
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            data = json.dumps(out, default=str).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(data)
 
         def _stream(self) -> None:
             self._head(200, "text/event-stream")

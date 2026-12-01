@@ -27,6 +27,7 @@ from .payments import origin_of
 from .deposits import DepositWatcher
 from .db import DB
 from .feed import Feed, serve
+from .mcp import EchoMCP
 from .funding import Funder
 from .hl import HL
 from .jobs import Jobs
@@ -549,7 +550,7 @@ def main() -> None:
                 web_search=cfg.chat_web_search)
     if chat.enabled:
         log.info("chat on: holders can talk to their agents (%s, %d messages/holder/day)", cfg.chat_model, cfg.chat_daily_per_holder)
-    serve(cfg.port, feed, {
+    routes = {
         "/x402-summary": x402_summary,
         "/breakdown": breakdowns.all,
         "/feed": lambda q: (db.recent_feed_of(q["type"], max(1, min(50, int(q.get("n", "20") or 20))))
@@ -574,7 +575,11 @@ def main() -> None:
              "status": r["status"]}
             for r in db.q("SELECT * FROM funding_plan ORDER BY epoch DESC, agent_id LIMIT 1000")
         ],
-    }, post_routes={"/admin/settled": settled, "/admin/sealed-keys": sealed_keys,
+    }
+    # MCP: the same read-only data for Claude, ChatGPT, Cursor and other MCP clients (POST /mcp)
+    mcp = EchoMCP(routes, ChatTools(hl, db, agents_view=agents_view, breakdowns=breakdowns, leader_perf=leader_perf,
+                                    site_url=cfg.site_url), db)
+    serve(cfg.port, feed, routes, post_routes={"/admin/settled": settled, "/admin/sealed-keys": sealed_keys,
                                 "/admin/refresh-hwm": refresh_hwm, "/admin/settle-own": settle_own,
                                 "/admin/dip-claims": dip_claims_admin}, admin_token=cfg.admin_token,
        public_post_routes={"/agents/settings": save_controls, "/agents/mode": save_mode,
@@ -585,7 +590,7 @@ def main() -> None:
                            "/agents/chat/session": chat.start_session, "/agents/chat/history": chat.get_history,
                            "/agents/chat/send": chat.send, "/agents/chat/poll": chat.poll,
                            "/agents/chat/action": chat.action_result, "/agents/chat/forget": chat.forget},
-       x402=x402)
+       x402=x402, mcp=mcp)
 
 
 if __name__ == "__main__":
