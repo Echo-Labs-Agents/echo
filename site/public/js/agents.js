@@ -34,6 +34,35 @@
         .filter((p) => Number(p.szi))
         .map((p) => ({ coin: p.coin, szi: Number(p.szi), value: Number(p.positionValue), upnl: Number(p.unrealizedPnl), lev: p.leverage && p.leverage.value }));
     } catch (_) {}
+    reorderSoon();
+  }
+
+  // how active each agent is: its fills over the last 7 days, straight from Hyperliquid
+  async function loadActivity(a) {
+    if (!a.account) return;
+    try {
+      const fills = await info({ type: "userFillsByTime", user: a.account, startTime: Date.now() - 7 * 864e5 });
+      a.fills7d = fills.length;
+      a.lastTradeMs = fills.reduce((m, f) => Math.max(m, Number(f.time) || 0), 0);
+    } catch (_) {}
+    reorderSoon();
+  }
+
+  // Cards with open positions come first, the busiest of them on top; then the rest, busiest first.
+  const lastTrade = (a) => Math.max(a.lastTradeMs || 0, Echo.lastFillAt[a.id] || 0, (a.fills[0] && a.fills[0].time) || 0);
+  function ranked() {
+    return [...S.agents.values()].sort((x, y) =>
+      (y.positions.length > 0) - (x.positions.length > 0) || (y.fills7d || 0) - (x.fills7d || 0)
+      || lastTrade(y) - lastTrade(x) || y.id - x.id).map((a) => a.id);
+  }
+  let reorderTimer = 0;
+  function reorderSoon() { clearTimeout(reorderTimer); reorderTimer = setTimeout(reorder, 400); }
+  function reorder() {
+    const box = S.container;
+    if (!box || ON_PAGE) return;
+    const want = ranked(), have = [...box.children].map((c) => Number((c.id || "").replace("acard-", "")));
+    if (want.join(",") === have.join(",")) return;
+    want.forEach((id) => { const el = document.getElementById("acard-" + id); if (el) box.appendChild(el); });
   }
 
   function connectWs() {
@@ -81,6 +110,8 @@
     a.fills = a.fills.slice(0, 4);
     const card = document.getElementById("acard-" + a.id);
     if (card) { card.classList.remove("flash"); void card.offsetWidth; card.classList.add("flash"); }
+    a.fills7d = (a.fills7d || 0) + 1;
+    a.lastTradeMs = Date.now();
     setTimeout(() => loadBook(a), 1500);
   }
 
@@ -1082,8 +1113,9 @@
         seen.add(src.id);
       });
       for (const id of [...S.agents.keys()]) if (!seen.has(id)) S.agents.delete(id);
-      const order = [...S.agents.keys()].sort((x, y) => y - x); // newest first (Map keeps insertion order)
-      const ids = order.join(",");
+      S.container = container;
+      const order = ranked(); // open positions first, busiest first; reordered as books and fills come in
+      const ids = [...S.agents.keys()].sort((x, y) => x - y).join(","); // re-render only when the set changes
       if (!container.dataset.bound) { container.addEventListener("click", onClick); container.dataset.bound = "1"; }
       if (container.dataset.ids !== ids) {
         container.innerHTML = order.map((id) => cardHtml(S.agents.get(id))).join("");
@@ -1092,7 +1124,8 @@
       } else {
         S.agents.forEach((a) => { if (!a.panel) renderFund(a); });
       }
-      S.agents.forEach((a) => loadBook(a));
+      S.agents.forEach((a) => { loadBook(a); if (a.fills7d == null) loadActivity(a); });
+      reorder();
       connectWs();
       subscribeLeaders();
       paint();
@@ -1102,4 +1135,5 @@
   Echo.onFeed((ev, live) => { if (live && ev.type === "fill") agentFill(ev); });
   document.addEventListener("echo:tick", paint);
   setInterval(() => S.agents.forEach((a) => a.status === "Live" && loadBook(a)), 15000);
+  setInterval(() => S.agents.forEach((a) => a.status === "Live" && loadActivity(a)), 120000);
 })();
