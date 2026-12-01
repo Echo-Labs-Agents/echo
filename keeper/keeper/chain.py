@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass
 
 from eth_account import Account
@@ -11,6 +12,7 @@ from web3 import Web3
 from .sizing import Caps
 
 log = logging.getLogger("chain")
+_SEND_LOCK = threading.Lock()  # one operator-key transaction broadcast at a time (see Chain._send)
 
 STATUS = {0: "Pending", 1: "Live", 2: "Stopped", 3: "Retired"}
 STATUS_ID = {v: k for k, v in STATUS.items()}
@@ -201,17 +203,20 @@ class Chain:
         if self.dry_run:
             log.info("DRY_RUN tx skipped: %s value=%s", fn.fn_name, value)
             return None
-        tx = fn.build_transaction({
-            "from": self.acct.address,
-            "nonce": self.w3.eth.get_transaction_count(self.acct.address, "pending"),
-            "chainId": self.chain_id,
-            "value": value,
-        })
-        # Elysium (Arbitrum Nitro) adds parent-chain data cost to gas: always estimate, plus headroom.
-        tx["gas"] = int(self.w3.eth.estimate_gas(tx) * 1.25)
-        signed = self.acct.sign_transaction(tx)
-        raw = getattr(signed, "raw_transaction", None) or getattr(signed, "rawTransaction")
-        h = self.w3.eth.send_raw_transaction(raw)
+        # several threads send from the operator key (copy workers, jobs, transfer locks): pick the nonce
+        # and broadcast one at a time so two transactions never take the same nonce
+        with _SEND_LOCK:
+            tx = fn.build_transaction({
+                "from": self.acct.address,
+                "nonce": self.w3.eth.get_transaction_count(self.acct.address, "pending"),
+                "chainId": self.chain_id,
+                "value": value,
+            })
+            # Elysium (Arbitrum Nitro) adds parent-chain data cost to gas: always estimate, plus headroom.
+            tx["gas"] = int(self.w3.eth.estimate_gas(tx) * 1.25)
+            signed = self.acct.sign_transaction(tx)
+            raw = getattr(signed, "raw_transaction", None) or getattr(signed, "rawTransaction")
+            h = self.w3.eth.send_raw_transaction(raw)
         self.last_tx = (fn.fn_name, h.hex())  # known even if waiting for the receipt fails
         rcpt = self.w3.eth.wait_for_transaction_receipt(h, timeout=120)
         if rcpt.status != 1:
