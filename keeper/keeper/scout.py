@@ -36,6 +36,9 @@ ACTIVE_HOURS = 48  # no fill in this long = inactive
 # hedging spot with perps, which looks like ~50% spot) leaves an agent with little to copy, or with only the
 # short leg of a hedge: a naked short. Below this share of copyable volume it counts as slipping.
 MIN_COPYABLE = 0.55
+# Agents enter only on a leader's fresh trades, so a leader is only useful if it opens positions agents can
+# copy often enough: fewer new main-perp positions than this in 7 days counts as slipping.
+MIN_COPYABLE_OPENS = 10
 CALL_GAP_SECS = 2.5  # pacing between info calls (~24/min), leaves the copier plenty of rate limit
 
 
@@ -145,11 +148,13 @@ def activity(hl: HL, address: str, now_ms: int | None = None) -> dict:
         log.warning("fills %s: %s", address, e)
         return {"lastFillMs": None, "fills7d": None, "activeDays7d": None, "checked": False}
     times = [int(f["time"]) for f in fills if f.get("time")]
-    opens = sorted(float(f["px"]) * float(f["sz"]) for f in fills
-                   if str(f.get("dir", "")).startswith("Open") and f.get("px") and f.get("sz"))
+    open_fills = [f for f in fills if str(f.get("dir", "")).startswith("Open") and f.get("px") and f.get("sz")]
+    opens = sorted(float(f["px"]) * float(f["sz"]) for f in open_fills)
+    copyable_opens = sum(1 for f in open_fills if market_kind(f.get("coin")) not in ("spot", "hip3"))
     return {"lastFillMs": max(times) if times else None, "fills7d": len(times),
             "activeDays7d": len({t // 86_400_000 for t in times}), "checked": True,
-            "opens7d": len(opens), "medianOpenUsd": opens[len(opens) // 2] if opens else None,
+            "opens7d": len(opens), "copyableOpens7d": copyable_opens,
+            "medianOpenUsd": opens[len(opens) // 2] if opens else None,
             "markets": market_profile(fills)}
 
 
@@ -179,7 +184,7 @@ def turnover_factor(turnover: float) -> float:
 
 
 def activity_term(act: dict | None, now_ms: int) -> float:
-    """0..1: trades on many recent days, and recently."""
+    """0..1: trades on many recent days, recently, and opens plenty of positions agents can copy."""
     if not act or not act.get("checked"):
         return 0.3  # unknown: neutral-ish
     last = act.get("lastFillMs")
@@ -188,7 +193,10 @@ def activity_term(act: dict | None, now_ms: int) -> float:
     hours = (now_ms - last) / 3_600_000
     recency = 1.0 if hours <= 12 else max(0.0, 1 - (hours - 12) / (ACTIVE_HOURS - 12))
     days = min((act.get("activeDays7d") or 0) / 5, 1.0)
-    return 0.6 * days + 0.4 * recency
+    opens = act.get("copyableOpens7d")
+    if opens is None:
+        return 0.6 * days + 0.4 * recency
+    return 0.35 * days + 0.25 * recency + 0.4 * min(opens / 60, 1.0)
 
 
 def metrics(row: dict, dd: float | None, act: dict | None = None, now_ms: int | None = None,
@@ -215,6 +223,9 @@ def metrics(row: dict, dd: float | None, act: dict | None = None, now_ms: int | 
     markets = (act or {}).get("markets")
     if markets and markets.get("copyable") is not None and markets["copyable"] < MIN_COPYABLE:
         reasons.append("mostly spot or HIP-3: agents can't copy most of it")
+    copy_opens = (act or {}).get("copyableOpens7d")
+    if act and act.get("checked") and copy_opens is not None and copy_opens < MIN_COPYABLE_OPENS:
+        reasons.append(f"under {MIN_COPYABLE_OPENS} new trades a week that agents can copy")
 
     now_ms = now_ms or int(time.time() * 1000)
     last = (act or {}).get("lastFillMs")
@@ -236,6 +247,7 @@ def metrics(row: dict, dd: float | None, act: dict | None = None, now_ms: int | 
         "consistency": sum(1 for p in (day, week, month, all_time) if p.get("pnl", 0) > 0) / 4,
         "steadiness": steadiness,
         "opens7d": (act or {}).get("opens7d"),
+        "copyableOpens7d": (act or {}).get("copyableOpens7d"),
         "markets": (act or {}).get("markets"),
         "copyability": round(copyability_term((act or {}).get("medianOpenUsd"), av), 3),
         "copied": copy,
@@ -244,8 +256,8 @@ def metrics(row: dict, dd: float | None, act: dict | None = None, now_ms: int | 
     }
 
 
-WEIGHTS = {"roi": 0.20, "drawdown": 0.20, "activity": 0.15, "consistency": 0.10, "steadiness": 0.10,
-           "copyability": 0.10, "copied": 0.10, "size": 0.05}
+WEIGHTS = {"roi": 0.18, "drawdown": 0.18, "activity": 0.20, "consistency": 0.10, "steadiness": 0.10,
+           "copyability": 0.10, "copied": 0.10, "size": 0.04}
 
 
 def finalize(infos: list[dict]) -> list[dict]:

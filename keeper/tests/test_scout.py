@@ -101,3 +101,24 @@ def test_wallets_trading_mostly_spot_or_hip3_count_as_slipping():
     ok = scout.metrics(row("0xC"), 0.05, act(0.575), NOW)                       # mostly majors, some HIP-3
     assert not ok["slipping"] and ok["reasons"] == []
     assert not scout.metrics(row("0xD"), 0.05, {"checked": True, "lastFillMs": NOW - H, "fills7d": 0}, NOW)["slipping"]
+
+
+def test_activity_counts_new_positions_agents_can_copy():
+    fills = ([{"time": NOW - H, "dir": "Open Long", "coin": "BTC", "px": "90000", "sz": "0.01"}] * 12
+             + [{"time": NOW - H, "dir": "Open Long", "coin": "xyz:TSLA", "px": "400", "sz": "1"}] * 5
+             + [{"time": NOW - H, "dir": "Open Long", "coin": "@107", "px": "40", "sz": "1"}] * 5
+             + [{"time": NOW - H, "dir": "Close Long", "coin": "ETH", "px": "3000", "sz": "0.1"}] * 4)
+    hl = type("HL", (), {"info": type("I", (), {"post": lambda s, path, body: fills})()})()
+    act = scout.activity(hl, "0xA", NOW)
+    assert act["opens7d"] == 22 and act["copyableOpens7d"] == 12
+
+
+def test_leaders_that_rarely_open_copyable_trades_count_as_slipping():
+    act = lambda n: {"checked": True, "lastFillMs": NOW - H, "fills7d": 40, "activeDays7d": 5, "copyableOpens7d": n,
+                     "markets": {"kinds": {}, "top": [], "copyable": 1.0}}
+    quiet = scout.metrics(row("0xA"), 0.05, act(4), NOW)
+    assert quiet["slipping"] and any("new trades a week" in r for r in quiet["reasons"])
+    busy = scout.metrics(row("0xB"), 0.05, act(30), NOW)
+    assert not busy["slipping"] and busy["copyableOpens7d"] == 30
+    # busier copyable traders score higher on activity, all else equal
+    assert scout.activity_term(act(60), NOW) > scout.activity_term(act(15), NOW)

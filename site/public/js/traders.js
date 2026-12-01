@@ -24,7 +24,7 @@
     pnl30d: (l) => l.pnl30d ?? -1e12,
     maxDrawdown30d: (l) => l.maxDrawdown30d ?? 1e9,
     accountValue: (l) => l.accountValue || 0,
-    fills7d: (l) => l.fills7d || 0,
+    fills7d: (l) => (l.copyableOpens7d != null ? l.copyableOpens7d : l.fills7d || 0),
     lastFillMs: (l) => l.lastFillMs || 0,
     copyable: (l) => copyable(l) ?? -1,
     echo: (l) => (l.copied ? l.copied.pnl : -1e9),
@@ -96,7 +96,7 @@
       <td class="${(l.pnl30d || 0) >= 0 ? "pos" : "neg"}">${l.pnl30d == null ? "—" : (l.pnl30d >= 0 ? "+" : "") + money(l.pnl30d)}</td>
       <td>${pct(l.maxDrawdown30d, 1)}</td>
       <td>${money(l.accountValue)}</td>
-      <td>${fills}<span class="sub">${Math.min(l.activeDays7d || 0, 7)}/7 days</span></td>
+      <td>${l.copyableOpens7d != null ? l.copyableOpens7d : "—"}<span class="sub">${fills} fills · ${Math.min(l.activeDays7d || 0, 7)}/7 days</span></td>
       <td>${ago(l.lastFillMs)}</td>
       <td class="${c != null && c < 0.5 ? "neg" : ""}">${c == null ? "—" : pct(c, 0)}</td>
       <td>${cp && cp.trades ? `<span class="${cp.pnl >= 0 ? "pos" : "neg"}">${cp.pnl >= 0 ? "+" : "−"}$${Math.abs(cp.pnl).toFixed(2)}</span><span class="sub">${Math.round(cp.trades)} trade${Math.round(cp.trades) === 1 ? "" : "s"} · ${Math.round((cp.winRate || 0) * 100)}% wins</span>` : `<span class="muted">—</span>`}</td>

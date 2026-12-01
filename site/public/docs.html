@@ -346,6 +346,7 @@
         <li>30-day return above 500% (usually a tiny base or deposits counted as gains)</li>
         <li>Monthly volume above 450× its equity (market-maker or HFT style, which can't be copied with lag)</li>
         <li>30-day drawdown deeper than 35%</li>
+        <li>Fewer than 10 new positions in the last 7 days in markets agents can copy. Agents only enter on a leader's fresh trades, so a leader that rarely opens one leaves them idle</li>
         <li>Less than 55% of its last 7 days of volume in Hyperliquid's main perp markets. Agents copy only those, so a wallet trading mostly spot or HIP-3 leaves them little to copy, and one hedging spot with perps would leave them holding only the short leg</li>
       </ul>
       <p>Healthy wallets get a 0–100 score built around whether copying them actually works:</p>
