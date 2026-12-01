@@ -28,6 +28,7 @@ from .deposits import DepositWatcher
 from .db import DB
 from .feed import Feed, serve
 from .mcp import EchoMCP
+from .journal import Journal
 from .funding import Funder
 from .hl import HL
 from .jobs import Jobs
@@ -507,10 +508,16 @@ def main() -> None:
         else:
             tg = None
 
+    # lab journal: every paper trade with what was known at entry, plus where price went after signals real agents
+    # skipped. A training set for the live agents' rules (GET /paper/journal, /paper/journal/summary)
+    journal = Journal(db, hl)
+    journal.start()
+    copier.on_skip = journal.shadow
+
     # paper-trading lab: simulated agents on live prices, testing settings before real money uses them
     paper = None
     if cfg.paper_lab:
-        paper = PaperLab(db, hl, copier._leader_book)
+        paper = PaperLab(db, hl, copier._leader_book, journal=journal)
         copier.leader_listeners.append(paper.on_leader_fills)
 
         def paper_setup():
@@ -535,7 +542,7 @@ def main() -> None:
     ai = None
     if cfg.ai_lab and cfg.anthropic_api_key:
         ai = AILab(db, hl, ChatLLM(cfg.anthropic_api_key, cfg.ai_lab_model or cfg.chat_model),
-                   every_min=cfg.ai_lab_every_min, web_search=cfg.chat_web_search)
+                   every_min=cfg.ai_lab_every_min, web_search=cfg.chat_web_search, journal=journal)
         ai.start()
 
     def tg_link(body: dict):
@@ -565,6 +572,10 @@ def main() -> None:
         "/agents": agents_view,
         "/tg": lambda: tg.public() if tg else {"enabled": False, "bot": None},
         "/paper": lambda: paper.public() if paper else [],
+        # every paper trade with its entry features and outcome (?source=paper|ai, ?status=open|closed, ?limit= up to 5000)
+        "/paper/journal": lambda q: journal.rows(q.get("source") or None, int(q.get("limit", "500") or 500), q.get("status") or None),
+        # which of those features separate winners from losers, and what skipped live signals would have done
+        "/paper/journal/summary": lambda q: journal.summary(q.get("source") or None),
         "/paper/ai": lambda: ai.public() if ai else None,
         "/status": status_view,
         "/payments": lambda: payments.history(500),

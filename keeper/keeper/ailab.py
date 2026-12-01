@@ -88,9 +88,10 @@ def parse_decision(text: str) -> dict:
 
 
 class AILab:
-    def __init__(self, db, hl, llm, *, every_min: int = 60, web_search: bool = True, now=time.time):
-        """llm: chat.LLM (Anthropic Messages API) with .http(body) and .model."""
+    def __init__(self, db, hl, llm, *, every_min: int = 60, web_search: bool = True, now=time.time, journal=None):
+        """llm: chat.LLM (Anthropic Messages API) with .http(body) and .model. journal: the lab journal."""
         self.db, self.hl, self.llm = db, hl, llm
+        self.journal = journal
         self.every = max(15, int(every_min)) * 60
         self.web_search = web_search
         self.now = now
@@ -297,6 +298,10 @@ Use "actions": [] to do nothing."""
         self._fill(a, coin, delta, mid, reason)
         p = a["positions"][coin]
         p["stop"], p["target"] = stop, target
+        if self.journal:
+            self.journal.annotate("ai", a["id"], coin, {
+                "stop_dist_pct": round(abs(stop / mid - 1) * 100, 3),
+                **({"target_dist_pct": round(abs(target / mid - 1) * 100, 3)} if target else {})})
         if reason:
             p["reason"] = reason
         return f"{kind} {coin} {abs(size) * mid / eq:.1f}x"
@@ -337,6 +342,15 @@ Use "actions": [] to do nothing."""
         if not p:
             a["positions"][coin] = {"size": delta, "entry": px, "opened": now_ms, "pnl": -fee, "reason": reason,
                                     "stop": None, "target": None}
+            if self.journal:
+                try:
+                    snap = (self._snap[1] if self._snap else {}).get(coin) or {}
+                    eq = self.equity(a, {coin: mid}) or START_USD
+                    self.journal.open("ai", a["id"], a["name"], coin, delta > 0, px, notional, notional / eq, "ai call",
+                                      {"style": a["style"], "chg1h_pct": snap.get("chg1h%"), "chg4h_pct": snap.get("chg4h%"),
+                                       "why": (reason or "")[:300]})
+                except Exception as e:  # noqa: BLE001
+                    log.warning("journal open: %s", e)
             return
         if (p["size"] > 0) == (delta > 0):                     # adding
             new = p["size"] + delta
@@ -354,6 +368,8 @@ Use "actions": [] to do nothing."""
                       (a["id"], coin, "long" if delta < 0 else "short", p["opened"], now_ms, p["entry"], px,
                        round(closing * px, 2), p["pnl"], p.get("reason"), reason))
             a["positions"].pop(coin)
+            if self.journal:
+                self.journal.close("ai", a["id"], coin, px, p["pnl"], reason)
 
     # ------------------------------------------------------------ every 5 seconds
     def watch(self) -> None:
@@ -364,6 +380,8 @@ Use "actions": [] to do nothing."""
                     m = mids.get(coin)
                     if not m:
                         continue
+                    if self.journal:
+                        self.journal.mark("ai", a["id"], coin, m)
                     long = p["size"] > 0
                     if p.get("stop") and (m <= p["stop"] if long else m >= p["stop"]):
                         self._fill(a, coin, -p["size"], m, "stop hit")

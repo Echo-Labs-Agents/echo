@@ -393,6 +393,7 @@ class Copier:
                 outcome = "expired"
                 log.warning("agent %s: %s signal expired before it was handled (%.0fs)", agent_id, only, time.time() - hit[1])
             if sides and only and not current.get(only) and target.get(only) and self._late_join(agent_id, only, mids):
+                self._shadow(agent_id, only, target[only] > 0, mids, "late_join")
                 sides = set()
                 outcome = "late_join"
             target = gate_targets(current, target, {only} if "B" in sides else set(), {only} if "A" in sides else set())
@@ -406,6 +407,8 @@ class Copier:
                     outcome = "benched" if only in bench else "filtered"
                 elif only in too_small:
                     outcome = "balance_too_small"
+                    if raw.get(only):
+                        self._shadow(agent_id, only, raw[only] > 0, mids, outcome)
                 elif target.get(only, 0.0) == current.get(only, 0.0):
                     px = mids.get(only) or 0.0
                     cap = equity * caps.max_position_bps / 10_000 * caps.max_leverage
@@ -449,6 +452,26 @@ class Copier:
         if self.pool_tp and self.modes is not None and self.modes.get(agent_id) == "pool":
             return self.pool_tp
         return None
+
+    def _shadow(self, agent_id: int, coin: str, buy: bool, mids: dict, reason: str) -> None:
+        """Hand a skipped signal to the lab journal, which records where price goes next (was skipping right?)."""
+        fn = getattr(self, "on_skip", None)
+        if not fn:
+            return
+        try:
+            trig = self.trigger.get((agent_id, coin))
+            feats = {"leader": trig[0] if trig else None}
+            if trig:
+                b = self._leader_book(trig[0])
+                entry, mid = b.entries.get(coin), mids.get(coin)
+                if entry and mid:
+                    feats["entry_dist_pct"] = round(abs(mid / entry - 1) * 100, 3)
+            a = self.agents.get(agent_id)
+            if a:
+                feats["tier_lev"] = a.caps.max_leverage
+            fn("live", agent_id, coin, buy, mids.get(coin), reason, feats)
+        except Exception:  # noqa: BLE001 - bookkeeping must never stop copying
+            log.exception("shadow")
 
     def _late_join(self, agent_id: int, coin: str, mids: dict) -> bool:
         """True when the leader whose trade woke the agent has held this coin since the price was further away

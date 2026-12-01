@@ -98,9 +98,12 @@ def slip(notional: float) -> float:
 
 
 class PaperLab:
-    def __init__(self, db, hl, leader_book, now=time.time):
-        """leader_book(address) -> Book: the copier's cached read of a trader's account."""
+    def __init__(self, db, hl, leader_book, now=time.time, journal=None):
+        """leader_book(address) -> Book: the copier's cached read of a trader's account. journal: lab journal
+        (keeper.journal.Journal) that records every paper trade with what was known when it opened."""
         self.db, self.hl, self.leader_book, self.now = db, hl, leader_book, now
+        self.journal = journal
+        self._entry_ctx: dict | None = None
         for stmt in SCHEMA.strip().split(";"):
             if stmt.strip():
                 self.db.x(stmt)
@@ -179,6 +182,9 @@ class PaperLab:
         for p in self.agents.values():
             self._exits(p, mids)
             self._daily(p, mids)
+            if self.journal:
+                for coin in p.positions:
+                    self.journal.mark("paper", p.id, coin, mids.get(coin))
         self._funding(mids)
         if now - self._last_snapshot >= SNAPSHOT_SECS:
             self._last_snapshot = now
@@ -215,6 +221,7 @@ class PaperLab:
             hit = self._fresh.pop((p.id, only), None)
             if hit and self.now() - hit[1] < FRESH_SECS:
                 sides = set(hit[0])
+                self._entry_ctx = self._leader_ctx(hit, only, mids)
                 if not current.get(only) and target.get(only) and self._late(hit[2], only, mids, p.caps):
                     sides = set()
         target = gate_targets(current, target, {only} if only and "B" in sides else set(),
@@ -222,6 +229,26 @@ class PaperLab:
         for plan in plan_orders(current, target, mids):
             why = "trader moved" if sides else "rebalance"
             self._fill(p, plan.coin, plan.delta, mids[plan.coin], why)
+        self._entry_ctx = None
+
+    def _leader_ctx(self, hit, coin: str, mids: dict) -> dict:
+        """What a live agent knows about the trader's move when it decides: who, their score, how far price is from
+        their entry, how big the position is for them, and how long ago they traded."""
+        leader, t = hit[2], hit[1]
+        out = {"leader": leader, "lag_s": round(self.now() - t, 2)}
+        try:
+            b = self.leader_book(leader)
+            entry, mid, size = b.entries.get(coin), mids.get(coin), b.positions.get(coin, 0)
+            if entry and mid:
+                out["entry_dist_pct"] = round(abs(mid / entry - 1) * 100, 3)
+            if mid and b.account_value:
+                out["leader_exposure"] = round(abs(size) * mid / b.account_value, 4)
+            row = self.db.q("SELECT score FROM leaders WHERE address=?", (leader,))
+            if row and row[0]["score"] is not None:
+                out["leader_score"] = round(float(row[0]["score"]), 2)
+        except Exception as e:  # noqa: BLE001
+            log.warning("paper leader context: %s", e)
+        return out
 
     def _late(self, leader: str, coin: str, mids: dict, caps: Caps) -> bool:
         entry = self.leader_book(leader).entries.get(coin)
@@ -239,6 +266,7 @@ class PaperLab:
         if size == 0 or (size > 0) == (delta > 0):          # opening or adding
             if size == 0:
                 opened, run = int(self.now() * 1000), 0.0
+                self._journal_open(p, coin, delta > 0, px, notional, reason)
             new = size + delta
             entry = (size * entry + delta * px) / new
             size = new
@@ -253,14 +281,28 @@ class PaperLab:
             if abs(size) < 1e-12:
                 size = 0.0
                 self._trade_row(p, coin, delta < 0, opened, entry, px, run, reason)
+                if self.journal:
+                    self.journal.close("paper", p.id, coin, px, run, reason)
                 if rest > 1e-12:                            # a flip: the remainder opens the other side
                     size, entry, opened, run = (rest if delta > 0 else -rest), px, int(self.now() * 1000), 0.0
+                    self._journal_open(p, coin, delta > 0, px, rest * px, reason)
         if size:
             p.positions[coin] = [size, entry, opened, run]
         else:
             p.positions.pop(coin, None)
         self.db.x("INSERT INTO paper_fills VALUES(?,?,?,?,?,?,?,?,?,?)",
                   (p.id, int(self.now() * 1000), coin, "B" if delta > 0 else "A", px, abs(delta), notional, fee, realized, reason))
+
+    def _journal_open(self, p: Paper, coin: str, long: bool, px: float, notional: float, reason: str) -> None:
+        if not self.journal:
+            return
+        try:
+            eq = p.equity({coin: px}) or START_USD
+            tier = next((k for k, v in TIERS.items() if v == p.caps), None)
+            self.journal.open("paper", p.id, p.name, coin, long, px, notional, notional / eq if eq else None, reason,
+                              {**(self._entry_ctx or {}), "tier": tier, "tp": p.tp, "experiment": p.experiment})
+        except Exception as e:  # noqa: BLE001 - the journal must never stop the lab
+            log.warning("journal open: %s", e)
 
     def _trade_row(self, p, coin, was_long, opened, entry, exit_px, pnl, reason) -> None:
         self.db.x("INSERT INTO paper_trades VALUES(?,?,?,?,?,?,?,?,?)",

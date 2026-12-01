@@ -138,3 +138,13 @@ def test_rounding_under_the_minimum_steps_up_one_size_unit(monkeypatch):
     hl.mids = lambda: {"ETH": 3_000.0, "BTC": 90_000.0}
     _buy_eth(c)
     assert hl.orders and hl.orders[0][1] == pytest.approx(0.01)   # $11 rounds to 0.00 ETH: one step up, $30
+
+
+def test_a_late_join_is_handed_to_the_lab_journal(monkeypatch):
+    lead = Book(account_value=100_000.0, positions={"ETH": 20.0}, entries={"ETH": 2_600.0})
+    c, hl, db = copier(leader=lead, monkeypatch=monkeypatch)
+    seen = []
+    c.on_skip = lambda *a: seen.append(a)
+    _buy_eth(c)
+    assert seen and seen[0][0] == "live" and seen[0][2] == "ETH" and seen[0][3] is True and seen[0][5] == "late_join"
+    assert seen[0][6]["entry_dist_pct"] == pytest.approx(15.38, abs=0.01)
