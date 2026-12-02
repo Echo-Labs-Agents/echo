@@ -85,6 +85,25 @@ def test_plan_sets_keeps_and_clears():
     assert to_set == {} and clear == []
 
 
+def test_stand_ins_spread_across_traders():
+    cands = [{"address": f"0xc{i}", "score": 90 - i} for i in range(1, 5)]
+    agents = [{"id": i, "leaders": [f"0xa{i}"], "standIns": True} for i in range(1, 7)]
+    slipping = {f"0xa{i}" for i in range(1, 7)}
+    to_set, _ = lp.plan_standins(agents, slipping, cands, {}, {})
+    picks = [to_set[i][f"0xa{i}"] for i in range(1, 7)]
+    assert picks == ["0xc1", "0xc1", "0xc2", "0xc2", "0xc3", "0xc3"]     # two agents per trader, best first
+    # agents already piled onto one stand-in get spread out
+    current = {i: {f"0xa{i}": "0xc1"} for i in range(1, 7)}
+    to_set, _ = lp.plan_standins(agents, slipping, cands, current, {})
+    assert 1 not in to_set and 2 not in to_set                           # the first two keep 0xc1
+    assert [to_set[i][f"0xa{i}"] for i in range(3, 7)] == ["0xc2", "0xc2", "0xc3", "0xc3"]
+    # a trader that's already some agents' own leader counts toward the spread
+    agents2 = [{"id": 1, "leaders": ["0xc1"], "standIns": True}, {"id": 2, "leaders": ["0xc1"], "standIns": True},
+               {"id": 3, "leaders": ["0xa3"], "standIns": True}]
+    to_set, _ = lp.plan_standins(agents2, {"0xa3"}, cands, {}, {})
+    assert to_set == {3: {"0xa3": "0xc2"}}
+
+
 def test_effective_leaders():
     assert lp.effective_leaders(["0xA", "0xb"], {"0xa"}, {"0xa": "0xc"}) == ["0xc", "0xb"]
     assert lp.effective_leaders(["0xa", "0xb"], {"0xa"}, {"0xa": "0xc"}, enabled=False) == ["0xb"]

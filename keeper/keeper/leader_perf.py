@@ -36,6 +36,7 @@ BENCH_MIN_LOSS_USD = 1.0
 BENCH_MIN_LOSS_RATIO = 0.004     # lost at least 0.4% of copied volume (fees are ~0.05%)
 BENCH_DAYS = 7
 STANDIN_MIN_SCORE = 40.0
+STANDIN_SPREAD = 2  # agents per trader before stand-ins move on to the next-best one (so one bad call doesn't hit every agent)
 RUN_EVERY_SECS = 3600
 CALL_GAP_SECS = 2.5
 UNMATCHED = "_unmatched"
@@ -152,9 +153,13 @@ def bench_days(prev: dict | None) -> int:
     return BENCH_DAYS * 2 if prev else BENCH_DAYS
 
 
-def pick_standin(candidates: list[dict], exclude: set[str], copy_stats: dict[str, dict]) -> str | None:
+def pick_standin(candidates: list[dict], exclude: set[str], copy_stats: dict[str, dict],
+                 load: dict[str, int] | None = None) -> str | None:
     """Pure: the stand-in for one slot. candidates: healthy, active leaders best score first (scout rows).
-    Leaders whose copied trades lose money go last; ones scoring under STANDIN_MIN_SCORE are skipped."""
+    Leaders whose copied trades lose money go last; ones scoring under STANDIN_MIN_SCORE are skipped. load:
+    how many agents already copy each trader; a trader copied by STANDIN_SPREAD or more goes behind the
+    less-copied ones, so stand-ins spread across traders instead of every agent piling into the top one."""
+    load = load or {}
     pool = [c for c in candidates
             if c["address"] not in exclude and (c.get("score") or 0) >= STANDIN_MIN_SCORE]
     if not pool:
@@ -163,7 +168,7 @@ def pick_standin(candidates: list[dict], exclude: set[str], copy_stats: dict[str
     def key(c):
         s = copy_stats.get(c["address"])
         losing = bool(s and s["trades"] >= 3 and s["pnl"] < 0)
-        return (losing, -(c.get("score") or 0))
+        return (losing, load.get(c["address"], 0) // STANDIN_SPREAD, -(c.get("score") or 0))
     return sorted(pool, key=key)[0]["address"]
 
 
@@ -173,12 +178,17 @@ def plan_standins(agents: list[dict], unhealthy: set[str], candidates: list[dict
 
     agents: [{id, leaders, standIns (bool)}] for live agents. current: agent -> {leader: standin}.
     Returns (set: agent -> {leader: standin}, clear: [(agent, leader)]). A current stand-in is kept while
-    it stays healthy; a slot goes back to its leader once the leader is healthy again.
+    it stays healthy and isn't copied by more than STANDIN_SPREAD agents; a slot goes back to its leader once
+    the leader is healthy again. Agents' own healthy leaders count toward how many agents copy a trader.
     """
     healthy = {c["address"] for c in candidates}
     to_set: dict[int, dict[str, str]] = {}
     clear: list[tuple[int, str]] = []
+    load: dict[str, int] = {}
     for a in agents:
+        for l in {x.lower() for x in a["leaders"]} - unhealthy:
+            load[l] = load.get(l, 0) + 1
+    for a in sorted(agents, key=lambda x: x["id"]):
         mine = current.get(a["id"], {})
         leaders = [l.lower() for l in a["leaders"]]
         if not a.get("standIns", True):
@@ -191,16 +201,18 @@ def plan_standins(agents: list[dict], unhealthy: set[str], candidates: list[dict
         keep: dict[str, str] = {}
         for l in leaders:
             s = mine.get(l)
-            if l in unhealthy and s and s in healthy and s not in taken:
+            if l in unhealthy and s and s in healthy and s not in taken and load.get(s, 0) < STANDIN_SPREAD:
                 keep[l] = s
                 taken.add(s)
+                load[s] = load.get(s, 0) + 1
         for l in leaders:
             if l not in unhealthy or l in keep:
                 continue
-            s = pick_standin(candidates, taken, copy_stats)
+            s = pick_standin(candidates, taken, copy_stats, load)
             if s:
                 keep[l] = s
                 taken.add(s)
+                load[s] = load.get(s, 0) + 1
                 if mine.get(l) != s:
                     to_set.setdefault(a["id"], {})[l] = s
             elif l in mine:
