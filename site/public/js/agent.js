@@ -549,8 +549,9 @@
   // what each of its traders' moves led to over the last 7 days (keeper /copy-signals)
   const SIG = {
     copied: ["Copied", "accent"],
+    catch_up: ["Joined a position its trader already held", "accent"],
     balance_too_small: ["Too small to copy at its balance", "rose"],
-    late_join: ["Price already >2% past the trader's entry", ""],
+    late_join: ["Price already too far past the trader's entry", ""],
     expired: ["Signal went stale before it could act", "rose"],
     no_change: ["Didn't change its position", "muted"],
     small_change: ["Change too small to trade", "muted"],

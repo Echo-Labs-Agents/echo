@@ -49,8 +49,8 @@ def leader(lab, eth, entry=3000.0):
 
 
 def test_fresh_trade_opens_with_real_caps_slippage_and_fee(lab):
-    leader(lab, 100.0)                           # trader 3x long ETH (100 * 3000 / 100k)
-    lab.step()                                   # no fresh trade yet: the reconcile never opens
+    leader(lab, 100.0, entry=2730.0)             # trader 3x long ETH from 9.9% lower (100 * 3000 / 100k)
+    lab.step()                                   # no fresh trade, and too far from their entry to catch up
     assert all(not p.positions for p in lab.agents.values())
     lab.on_leader_fills(L, [{"coin": "ETH", "side": "B"}])
     lab.step()
@@ -191,3 +191,37 @@ def test_the_size_experiment_runs_1x_3x_5x(tmp_path):
     assert sizes[0] == pytest.approx(11.0, rel=0.01)                   # 1x: a $6 copy, lifted to the $11 minimum
     assert sizes[1] == pytest.approx(18.0, rel=0.01) and sizes[2] == pytest.approx(30.0, rel=0.01)
     assert [v["mult"] for v in lab.public()[0]["variants"]] == [1.0, 3.0, 5.0]
+
+
+def test_catch_up_joins_a_held_position_near_the_traders_entry(lab):
+    leader(lab, 100.0, entry=2900.0)             # trader long ETH from 3.4% lower: inside Balanced's 6%
+    lab.clock.t += 61
+    lab.step()                                   # no fresh trade: the reconcile catches up
+    assert all("ETH" in p.positions for p in lab.agents.values())
+
+
+def test_the_catch_up_experiment_keeps_a_fresh_trades_only_variant_flat(lab):
+    from keeper.paperlab import default_experiments
+    exp = next(e for e in default_experiments() if e["id"] == "catch-up")
+    assert lab.ensure(exp, [L])
+    leader(lab, 100.0, entry=2950.0)
+    lab.clock.t += 61
+    lab.step()
+    assert "ETH" not in lab.agents["catch-up:0"].positions      # fresh trades only
+    assert "ETH" in lab.agents["catch-up:1"].positions          # catch-up entries
+    cu = next(e for e in lab.public() if e["id"] == "catch-up")
+    assert [v["catchup"] for v in cu["variants"]] == [False, True]
+
+
+def test_a_benched_coin_comes_back_on_the_traders_next_add_after_15_minutes(lab):
+    p = lab.agents["t:0"]
+    leader(lab, 100.0, entry=2700.0)             # too far to catch up, so only fresh trades move it
+    p.bench["ETH"], p.bench_at["ETH"] = 1, lab.clock.t
+    lab.clock.t += 5 * 60
+    lab.on_leader_fills(L, [{"coin": "ETH", "side": "B"}])
+    lab.step()
+    assert "ETH" not in p.positions and p.bench == {"ETH": 1}    # 5 min after the exit: still out
+    lab.clock.t += 11 * 60
+    lab.on_leader_fills(L, [{"coin": "ETH", "side": "B"}])
+    lab.step()
+    assert "ETH" in p.positions and p.bench == {}

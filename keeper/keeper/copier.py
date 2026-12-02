@@ -25,14 +25,16 @@ from .db import DB
 from .feed import Feed
 from .hl import HL, direction, order_ok
 from .leader_perf import effective_leaders
-from .reasons import trade_reason
-from .sizing import (MIN_ORDER_USD, Book, daily_stop_hit, floor_small, gate_targets, join_max_move_pct, plan_orders,
+from .reasons import price, short, trade_reason
+from .sizing import (MIN_ORDER_USD, Book, catch_up_coins, catch_up_pct, daily_stop_hit, floor_small, gate_targets,
+                     join_max_move_pct, plan_orders,
                      round_size, target_positions)
 
 log = logging.getLogger("copier")
 
 LEADER_CACHE_SECS = 3.0
 FRESH_SECS = 60.0  # a leader trade older than this no longer counts as a fresh entry signal
+REENTRY_SECS = 15 * 60  # a coin benched after a stop / take profit can come back on the trader's next add after this
 # A fresh trade can be a leader adding to a position opened long ago. Entering then would buy the whole old
 # position at today's price, so an agent only opens a coin while the price is still close to that leader's
 # average entry: within sizing.join_max_move_pct(caps) (5% Conservative, 12% Balanced, 20% Degen).
@@ -49,6 +51,7 @@ class Copier:
         self.hl, self.chain, self.db, self.feed = hl, chain, db, feed
         self.controls = controls or Controls(db)
         self.min_bump = True   # lift copies under the $10 minimum to $11 when caps allow (config COPY_MIN_BUMP)
+        self.catch_up = True   # flat agents join positions their traders already hold near entry (config COPY_CATCH_UP)
         self.slippage = slippage
         self.dry_run = dry_run
         self.agents: dict[int, Agent] = {}
@@ -238,7 +241,8 @@ class Copier:
                 why = trade_reason(side=side, coin=f["coin"], px=px, now_ms=ts,
                                    leader=getattr(self, "_leader_last", {}).get((agent_id, f["coin"])),
                                    exit_why=getattr(self, "_exit_why", {}).get((agent_id, f["coin"])),
-                                   max_leverage=a.caps.max_leverage if a else None)
+                                   max_leverage=a.caps.max_leverage if a else None,
+                                   entry_why=getattr(self, "_entry_why", {}).get((agent_id, f["coin"])))
             except Exception:  # noqa: BLE001 - a missing reason must never drop the fill
                 log.exception("trade reason")
                 why = None
@@ -368,10 +372,13 @@ class Copier:
             return
         caps = effective_caps(a.caps, ctl)
 
-        leaders = [self._leader_book(l) for l in self.leaders_for(a)]
+        leader_addrs = list(self.leaders_for(a))
+        leaders = [self._leader_book(l) for l in leader_addrs]
         mids = self.hl.mids()
         raw = target_positions(equity, leaders, mids, caps, self.hl.coin_max_leverage())
         bench = self.controls.bench(agent_id)
+        if only and only in bench and self.fresh_only and self._reenter(agent_id, only, bench[only]):
+            bench.pop(only)
         target, release = adjust_targets(raw, ctl, bench)
         if release:
             self.controls.release(agent_id, release)
@@ -384,6 +391,7 @@ class Copier:
             target = {only: target[only]} if only in target else {}
             current = {only: current[only]} if only in current else {}
         outcome = None
+        caught: dict[str, tuple[int, float]] = {}
         if self.fresh_only:
             # never buy into positions leaders already held: enter only with a leader's own trade
             hit = self._fresh.pop((agent_id, only), None) if only else None
@@ -396,7 +404,15 @@ class Copier:
                 self._shadow(agent_id, only, target[only] > 0, mids, "late_join")
                 sides = set()
                 outcome = "late_join"
-            target = gate_targets(current, target, {only} if "B" in sides else set(), {only} if "A" in sides else set())
+            may_buy, may_sell = ({only} if "B" in sides else set()), ({only} if "A" in sides else set())
+            if not only and getattr(self, "catch_up", True):
+                # catch-up: a flat agent joins a position its trader already holds while the price is still close
+                # to that trader's entry, instead of waiting for the trader's next trade
+                caught = catch_up_coins(current, target, mids, leaders, catch_up_pct(caps))
+                for coin, (i, move) in caught.items():
+                    (may_buy if target[coin] > 0 else may_sell).add(coin)
+                    self._catch_up_note(agent_id, coin, leader_addrs[i], leaders[i], target[coin] > 0, move)
+            target = gate_targets(current, target, may_buy, may_sell)
 
         meta = self.hl.meta()
         max_lev = self.hl.coin_max_leverage()
@@ -423,6 +439,8 @@ class Copier:
                 log.info("DRY_RUN agent %s %s %+f%s", agent_id, p.coin, p.delta, " (close)" if p.closing else "")
                 if p.coin == only:
                     self._signal(agent_id, only, "copied")
+                elif p.coin in caught and not p.closing:
+                    self._signal(agent_id, p.coin, "catch_up")
                 continue
             if p.closing:
                 resp = self.hl.close(a.vault, p.coin, self.slippage)
@@ -444,6 +462,8 @@ class Copier:
             ok = order_ok(resp)
             if p.coin == only:
                 self._signal(agent_id, only, "copied" if ok else "order_failed")
+            elif p.coin in caught and not p.closing:
+                self._signal(agent_id, p.coin, "catch_up" if ok else "order_failed")
             if not ok:
                 log.warning("order agent %s %s %+f failed: %s", agent_id, p.coin, p.delta, resp)
 
@@ -472,6 +492,28 @@ class Copier:
             fn("live", agent_id, coin, buy, mids.get(coin), reason, feats)
         except Exception:  # noqa: BLE001 - bookkeeping must never stop copying
             log.exception("shadow")
+
+    def _reenter(self, agent_id: int, coin: str, side: int) -> bool:
+        """A coin benched after a stop loss or take profit comes back when the trader trades it again on the
+        same side (a fresh add), at least REENTRY_SECS after the exit, instead of staying out until the trader
+        is flat. The join window still applies to the new entry."""
+        hit = self._fresh.get((agent_id, coin))
+        if not hit or time.time() - hit[1] >= FRESH_SECS or ("B" if side > 0 else "A") not in hit[0]:
+            return False
+        since = self.controls.bench_since(agent_id, coin)
+        if since and time.time() - since < REENTRY_SECS:
+            return False
+        self.controls.release(agent_id, [coin])
+        log.info("agent %s: %s unbenched, its trader added to it again", agent_id, coin)
+        return True
+
+    def _catch_up_note(self, agent_id: int, coin: str, addr: str, book, long: bool, move: float) -> None:
+        """Remember why a catch-up entry is about to happen, for its fill's one-line reason and its signal."""
+        entry = book.entries.get(coin) or 0.0
+        side = "long" if long else "short"
+        why = f"Joined {short(addr)}'s {coin} {side} (their entry {price(entry)}), {move:.1f}% from their entry."
+        self.__dict__.setdefault("_entry_why", {})[(agent_id, coin)] = (why, time.time())
+        self.trigger[(agent_id, coin)] = (addr, int(time.time() * 1000))
 
     def _late_join(self, agent_id: int, coin: str, mids: dict) -> bool:
         """True when the leader whose trade woke the agent has held this coin since the price was further away

@@ -176,6 +176,7 @@ def main() -> None:
         # leave what the burn is owed on Elysium, and bridge nothing while a payout's split isn't recorded yet
         bridge.reserve = lambda: (10**30 if getattr(jobs, "_pending_payout_tx", None) else pool_burn.owed())
     copier.min_bump = cfg.copy_min_bump
+    copier.catch_up = cfg.copy_catch_up
     copier.start_workers(cfg.copy_workers)
     log.info("copying on %d workers", cfg.copy_workers)
     threading.Thread(target=jobs.loop, name="jobs", daemon=True).start()

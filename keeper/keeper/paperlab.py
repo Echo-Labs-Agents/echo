@@ -25,7 +25,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from .controls import adjust_targets, exit_hit
-from .sizing import Caps, floor_small, gate_targets, join_max_move_pct, plan_orders, scale_targets, target_positions
+from .sizing import (Caps, catch_up_coins, catch_up_pct, floor_small, gate_targets, join_max_move_pct, plan_orders,
+                     scale_targets, target_positions)
 
 log = logging.getLogger("paperlab")
 
@@ -34,6 +35,7 @@ FEE = 0.00045            # Hyperliquid taker fee (base tier)
 SLIP_BASE = 0.0002       # 0.02% on every fill...
 SLIP_PER_100K = 0.0005   # ...plus 0.05% per $100k of notional
 FRESH_SECS = 60.0
+REENTRY_SECS = 15 * 60   # as live agents: a benched coin can come back on the trader's next add after this
 RECONCILE_SECS = 60.0
 SNAPSHOT_SECS = 15 * 60
 
@@ -79,6 +81,13 @@ def default_experiments() -> list[dict]:
          "variants": [{"name": "5.5% (before)", "tier": "Balanced", "tp": 8.0, "join": 5.5},
                       {"name": "12% (now)", "tier": "Balanced", "tp": 8.0, "join": 12.0},
                       {"name": "20%", "tier": "Balanced", "tp": 8.0, "join": 20.0}]},
+        {"id": "catch-up", "title": "Should agents join positions their traders already hold?",
+         "question": "Agents used to open only on a trader's fresh trade, so most sat flat while their traders held "
+                     "positions for days. Now a flat agent also joins a position its trader already holds while the price "
+                     "is within 6% of the trader's entry (Balanced). Does catching up pay, or is waiting for fresh trades better?",
+         "setting": "catch-up entries",
+         "variants": [{"name": "Fresh trades only (before)", "tier": "Balanced", "tp": 8.0, "catchup": False},
+                      {"name": "Catch-up entries (now)", "tier": "Balanced", "tp": 8.0, "catchup": True}]},
     ]
 
 
@@ -93,9 +102,11 @@ class Paper:
     sl: float | None = None
     mult: float = 1.0          # size multiplier on the traders' exposure (inside the tier's caps)
     join: float | None = None  # join window in % from the trader's entry (None = the tier's, as live agents)
+    catchup: bool = True       # join positions traders already hold near their entry (as live agents)
     cash: float = START_USD
     positions: dict[str, list[float]] = field(default_factory=dict)   # coin -> [size, entry, opened_ms, pnl_so_far]
     bench: dict[str, int] = field(default_factory=dict)
+    bench_at: dict[str, float] = field(default_factory=dict)
     day: str = ""
     day_start: float = START_USD
     paused_day: str = ""
@@ -106,7 +117,7 @@ class Paper:
         return self.cash + sum(p[0] * (mids.get(c, p[1]) - p[1]) for c, p in self.positions.items())
 
     def state(self) -> dict:
-        return {"cash": self.cash, "positions": self.positions, "bench": self.bench, "day": self.day,
+        return {"cash": self.cash, "positions": self.positions, "bench": self.bench, "bench_at": self.bench_at, "day": self.day,
                 "day_start": self.day_start, "paused_day": self.paused_day, "funding": self.funding, "fees": self.fees}
 
 
@@ -141,7 +152,8 @@ class PaperLab:
                 continue
             cfg, st = json.loads(r["config"]), json.loads(r["state"] or "{}")
             p = Paper(r["id"], r["experiment"], r["name"], json.loads(exps[r["experiment"]]["leaders"]),
-                      Caps(*cfg["caps"]), cfg.get("tp"), cfg.get("sl"), float(cfg.get("mult") or 1.0), cfg.get("join"))
+                      Caps(*cfg["caps"]), cfg.get("tp"), cfg.get("sl"), float(cfg.get("mult") or 1.0), cfg.get("join"),
+                      bool(cfg.get("catchup", True)))
             for k, v in st.items():
                 setattr(p, k, v)
             self.agents[p.id] = p
@@ -156,11 +168,12 @@ class PaperLab:
         for i, v in enumerate(exp["variants"]):
             caps = TIERS[v.get("tier", "Balanced")]
             p = Paper(f"{exp['id']}:{i}", exp["id"], v["name"], leaders, caps, v.get("tp"), v.get("sl"),
-                      float(v.get("mult") or 1.0), v.get("join"))
+                      float(v.get("mult") or 1.0), v.get("join"), bool(v.get("catchup", True)))
             self.db.x("INSERT INTO paper_agents(id, experiment, name, config, state) VALUES(?,?,?,?,?)",
                       (p.id, exp["id"], v["name"], json.dumps({"caps": [caps.max_leverage, caps.max_position_bps,
                                                                        caps.daily_stop_bps], "tier": v.get("tier", "Balanced"),
-                                                              "tp": p.tp, "sl": p.sl, "mult": p.mult, "join": p.join}), json.dumps(p.state())))
+                                                              "tp": p.tp, "sl": p.sl, "mult": p.mult, "join": p.join,
+                                                              "catchup": p.catchup}), json.dumps(p.state())))
             self.db.x("INSERT INTO paper_equity(agent, ts, equity) VALUES(?,?,?)", (p.id, int(self.now()), START_USD))
             self.agents[p.id] = p
         log.info("paper experiment %s started with %d variants on %s", exp["id"], len(exp["variants"]), ", ".join(leaders))
@@ -229,9 +242,17 @@ class PaperLab:
         books = [self.leader_book(l) for l in p.leaders]
         cml = self.hl.coin_max_leverage()
         target = scale_targets(target_positions(equity, books, mids, p.caps, cml), p.mult, mids, p.caps, equity, cml)
+        if only and only in p.bench:
+            # same as live agents: a benched coin comes back on the trader's next same-side add, 15 min after the exit
+            hit = self._fresh.get((p.id, only))
+            if (hit and self.now() - hit[1] < FRESH_SECS and ("B" if p.bench[only] > 0 else "A") in hit[0]
+                    and self.now() - p.bench_at.get(only, 0) >= REENTRY_SECS):
+                p.bench.pop(only, None)
+                p.bench_at.pop(only, None)
         target, release = adjust_targets(target, {}, p.bench)
         for c in release:
             p.bench.pop(c, None)
+            p.bench_at.pop(c, None)
         current = {c: v[0] for c, v in p.positions.items()}
         target, _small = floor_small(current, target, mids, p.caps, equity)   # same $11 minimum as live agents
         sides: set = set()
@@ -244,10 +265,18 @@ class PaperLab:
                 self._entry_ctx = self._leader_ctx(hit, only, mids)
                 if not current.get(only) and target.get(only) and self._late(hit[2], only, mids, p.caps, p.join):
                     sides = set()
-        target = gate_targets(current, target, {only} if only and "B" in sides else set(),
-                              {only} if only and "A" in sides else set())
+        may_buy, may_sell = ({only} if only and "B" in sides else set()), ({only} if only and "A" in sides else set())
+        caught = {}
+        if not only and p.catchup:
+            caught = catch_up_coins(current, target, mids, books, p.join / 2 if p.join else catch_up_pct(p.caps))
+            for coin in caught:
+                (may_buy if target[coin] > 0 else may_sell).add(coin)
+        target = gate_targets(current, target, may_buy, may_sell)
         for plan in plan_orders(current, target, mids):
-            why = "trader moved" if sides else "rebalance"
+            why = "trader moved" if sides else "catch-up" if plan.coin in caught and not plan.closing else "rebalance"
+            if not only:
+                ctx = plan.coin in caught and not plan.closing
+                self._entry_ctx = self._leader_ctx((None, self.now(), p.leaders[caught[plan.coin][0]]), plan.coin, mids) if ctx else None
             self._fill(p, plan.coin, plan.delta, mids[plan.coin], why)
         self._entry_ctx = None
 
@@ -338,7 +367,8 @@ class PaperLab:
             why = exit_hit(size, entry, mids.get(coin, 0), p.sl, p.tp)
             if why:
                 self._close(p, coin, mids[coin], why)
-                p.bench[coin] = 1 if size > 0 else -1   # stays out until the trader goes flat or flips
+                p.bench[coin] = 1 if size > 0 else -1   # stays out until the trader flattens, flips or adds again
+                p.bench_at[coin] = self.now()
 
     def _daily(self, p: Paper, mids: dict) -> None:
         day = self._utc_day()
@@ -403,6 +433,7 @@ class PaperLab:
                 step = max(1, len(curve) // 120)
                 variants.append({
                     "name": r["name"], "tier": cfg.get("tier"), "tp": cfg.get("tp"), "sl": cfg.get("sl"), "mult": cfg.get("mult", 1.0), "join": cfg.get("join"),
+                    "catchup": cfg.get("catchup", True),
                     "equity": round(eq, 2), "returnPct": round((eq / START_USD - 1) * 100, 2),
                     "maxDrawdownPct": round(dd * 100, 2), "trades": len(trades),
                     "winRate": round(wins / len(trades) * 100, 1) if trades else None,

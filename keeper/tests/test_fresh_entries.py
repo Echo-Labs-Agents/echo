@@ -126,3 +126,78 @@ def test_a_balanced_agent_joins_within_12_percent_of_the_entry(monkeypatch):
     hl = _fresh_eth(monkeypatch, 2_700.0)                          # ETH 3000 vs 2700: +11.1%, inside 12%
     assert [o[0] for o in hl.orders] == ["ETH"]
     assert _fresh_eth(monkeypatch, 2_650.0).orders == []          # +13.2%: outside
+
+
+def _catch_up(monkeypatch, entries, on=True):
+    import keeper.copier as cp
+    monkeypatch.setattr(cp, "effective_caps", lambda caps, ctl: caps)
+    monkeypatch.setattr(cp, "adjust_targets", lambda t, ctl, bench: (t, []))
+    monkeypatch.setattr(cp, "agent_exit", lambda *a: None)
+    c, hl = copier()
+    c.catch_up = on
+    hl.leader = Book(account_value=100_000.0, positions={"BTC": 2.0, "ETH": 20.0}, entries=entries)
+    seen = []
+    c.db.save_signal = lambda agent, coin, leader, outcome: seen.append((coin, outcome))
+    c.rebalance(1)                     # periodic sync, no fresh trade
+    return c, hl, seen
+
+
+def test_a_flat_agent_catches_up_on_positions_near_the_traders_entry(monkeypatch):
+    c, hl, seen = _catch_up(monkeypatch, {"BTC": 88_000.0, "ETH": 2_700.0})   # BTC +2.3% (inside 6%), ETH +11%
+    assert [o[0] for o in hl.orders] == ["BTC"] and hl.orders[0][1] > 0
+    assert seen == [("BTC", "catch_up")]
+    why = c._entry_why[(1, "BTC")][0]
+    assert why.startswith("Joined 0x2222…2222's BTC long (their entry 88,000), 2.3% from their entry")
+
+
+def test_catch_up_can_be_switched_off(monkeypatch):
+    _, hl, _ = _catch_up(monkeypatch, {"BTC": 90_000.0, "ETH": 3_000.0}, on=False)
+    assert hl.orders == []
+
+
+def test_catch_up_never_adds_to_a_held_position(monkeypatch):
+    import keeper.copier as cp
+    monkeypatch.setattr(cp, "effective_caps", lambda caps, ctl: caps)
+    monkeypatch.setattr(cp, "adjust_targets", lambda t, ctl, bench: (t, []))
+    monkeypatch.setattr(cp, "agent_exit", lambda *a: None)
+    c, hl = copier()
+    hl.leader = Book(account_value=100_000.0, positions={"BTC": 2.0}, entries={"BTC": 90_000.0})
+    held = Book(account_value=1000.0, positions={"BTC": 0.0001}, entries={"BTC": 90_000.0})
+    hl.book = lambda addr: hl.leader if addr == LEADER else held
+    c.rebalance(1)
+    assert hl.orders == []             # it already holds BTC: adds still need a fresh trade
+
+
+class BenchControls(Controls):
+    def __init__(self, since):
+        self.since, self.benched, self.released = since, {"ETH": 1}, []
+    def get(self, _): return {"paused": False, "slPct": 0, "tpPct": 0, "sizePct": 100, "coinMode": "all"}
+    def bench(self, _): return dict(self.benched)
+    def bench_since(self, *_): return self.since
+    def release(self, _a, coins):
+        self.released += coins
+        for c in coins:
+            self.benched.pop(c, None)
+
+
+def _benched_eth_add(monkeypatch, minutes_ago):
+    import time as _t
+    import keeper.copier as cp
+    monkeypatch.setattr(cp, "effective_caps", lambda caps, ctl: caps)
+    monkeypatch.setattr(cp, "agent_exit", lambda *a: None)
+    c, hl = copier()
+    c.controls = BenchControls(int(_t.time() - minutes_ago * 60))
+    hl.leader = Book(account_value=100_000.0, positions={"ETH": 20.0}, entries={"ETH": 2_950.0})
+    c._on_leader_fills({"data": {"user": LEADER, "fills": [{"coin": "ETH", "side": "B", "time": 1}]}})
+    c.rebalance(1, only="ETH")
+    return c, hl
+
+
+def test_a_benched_coin_comes_back_when_the_trader_adds_again(monkeypatch):
+    c, hl = _benched_eth_add(monkeypatch, 20)
+    assert c.controls.released == ["ETH"] and [o[0] for o in hl.orders] == ["ETH"]
+
+
+def test_a_benched_coin_stays_out_right_after_its_exit(monkeypatch):
+    c, hl = _benched_eth_add(monkeypatch, 5)
+    assert c.controls.released == [] and hl.orders == []

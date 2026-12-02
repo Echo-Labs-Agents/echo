@@ -51,6 +51,7 @@ def _clean(obj, depth=0):
 
 SIGNALS = {
     "copied": "copied the trade",
+    "catch_up": "joined a position its trader already held, with the price still near the trader's entry",
     "balance_too_small": "copy too small for the agent's balance and caps",
     "late_join": "price already too far from the trader's entry (5% / 12% / 20% by tier)",
     "expired": "signal went stale before the agent could act",

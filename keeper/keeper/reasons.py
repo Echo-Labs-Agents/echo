@@ -3,6 +3,7 @@
 Every fill the keeper sees on an agent's account gets one of these:
   - copying: "0x5962…ddf8 opened an ETH long at 3,120. Copied 2.4s later at 3,121, sized to its sleeve (max 5x)."
   - following a close: "0x5962…ddf8 closed their ETH long. Followed 2.1s later at 3,140."
+  - catching up: "Joined 0x5962…ddf8's ETH long (their entry 3,100), 0.6% from their entry."
   - its own exits: "Closed by its take profit." / "...stop loss" / "...daily stop" / "...holder"
   - anything else (a periodic re-check): "Rebalanced ETH to match its traders' positions."
 """
@@ -50,12 +51,15 @@ EXIT_TEXT = {
 
 
 def trade_reason(*, side: str, coin: str, px: float, now_ms: int, leader: dict | None = None,
-                 exit_why: tuple[str, float] | None = None, max_leverage: int | None = None) -> str:
+                 exit_why: tuple[str, float] | None = None, max_leverage: int | None = None,
+                 entry_why: tuple[str, float] | None = None) -> str:
     """side: the agent's fill direction from hl.direction(): LONG / SHORT / CLOSE.
     leader: {"address", "px", "fill", "time"}: the trader fill that last touched this coin for this agent.
     exit_why: (reason, unix seconds) when the keeper itself just decided to close this coin."""
     if side == "CLOSE" and exit_why and now_ms / 1000 - exit_why[1] <= EXIT_FRESH_S:
         return EXIT_TEXT.get(exit_why[0], f"Closed: {exit_why[0]}.")
+    if side != "CLOSE" and entry_why and now_ms / 1000 - entry_why[1] <= EXIT_FRESH_S:
+        return entry_why[0]
     if leader and now_ms - int(leader.get("time") or 0) <= LEADER_FRESH_MS:
         verb, lside = leader_verb(leader.get("fill") or {})
         lag = max(0.0, (now_ms - int(leader["time"])) / 1000)

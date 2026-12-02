@@ -218,6 +218,35 @@ def join_max_move_pct(caps: Caps) -> float:
     return 20.0
 
 
+def catch_up_pct(caps: Caps) -> float:
+    """How close (in %) the price must be to a trader's entry for a flat agent to join a position that trader
+    already holds, with no fresh trade: half the join window. Conservative 2.5%, Balanced 6%, Degen 10%."""
+    return join_max_move_pct(caps) / 2
+
+
+def catch_up_coins(current: dict[str, float], target: dict[str, float], mids: dict[str, float],
+                   books: list, limit_pct: float) -> dict[str, tuple[int, float]]:
+    """Coins a flat agent may open now without waiting for a fresh trade: the agent holds none of the coin,
+    its target has a side, and one of its traders (books, in order) holds the coin on that same side with the
+    price within limit_pct of that trader's entry. Returns {coin: (index of the closest trader, % from entry)}."""
+    out: dict[str, tuple[int, float]] = {}
+    for coin, tgt in target.items():
+        mid = mids.get(coin)
+        if not tgt or current.get(coin) or not mid:
+            continue
+        best = None
+        for i, b in enumerate(books):
+            pos, entry = b.positions.get(coin, 0.0), b.entries.get(coin)
+            if not pos or not entry or (pos > 0) != (tgt > 0):
+                continue
+            move = abs(mid / entry - 1) * 100
+            if move <= limit_pct and (best is None or move < best[1]):
+                best = (i, move)
+        if best:
+            out[coin] = best
+    return out
+
+
 def min_equity_to_trade(caps: Caps) -> float:
     """Smallest equity at which the per-coin cap fits Hyperliquid's minimum order."""
     frac = caps.max_position_bps / BPS * caps.max_leverage

@@ -314,6 +314,11 @@ class Controls:
         self.db.x("INSERT OR REPLACE INTO agent_bench(agent_id, coin, side, at) VALUES (?,?,?,?)",
                   (agent_id, coin, side, int(time.time())))
 
+    def bench_since(self, agent_id: int, coin: str) -> int:
+        """Unix time the coin was benched (0 if it isn't)."""
+        r = self.db.q("SELECT at FROM agent_bench WHERE agent_id=? AND coin=?", (agent_id, coin))
+        return int(r[0]["at"] or 0) if r else 0
+
     def release(self, agent_id: int, coins: list[str]) -> None:
         for c in coins:
             self.db.x("DELETE FROM agent_bench WHERE agent_id=? AND coin=?", (agent_id, c))
