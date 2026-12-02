@@ -59,6 +59,7 @@ class Copier:
         # pool's money, the platform's call. Own-funds agents keep the tier their deployer chose.
         self.modes = None
         self.pool_risk: int | None = None
+        self.pool_risk_until: int | None = None   # only agents up to this id get POOL_RISK (None = every pool agent)
         # pool agents whose holder set no take profit of their own get this one (config POOL_TP_PCT)
         self.pool_tp: float | None = None
         self._tier_caps: dict[int, object] = {}
@@ -99,8 +100,9 @@ class Copier:
         except Exception as e:  # noqa: BLE001
             log.warning("pool tier caps unavailable, keeping each agent's own: %s", e)
             return
+        until = getattr(self, "pool_risk_until", None)
         for a in agents.values():
-            if self.modes.get(a.id) == "pool":
+            if self.modes.get(a.id) == "pool" and (until is None or a.id <= until):
                 a.risk, a.caps = self.pool_risk, caps
 
     def sync_agents(self) -> None:

@@ -89,6 +89,8 @@ class Config:
     telegram_daily_hour_utc: int = 14   # the 24h report goes out at this hour (UTC)
     telegram_move_min_usd: float = 1000.0  # followed traders' fills smaller than this aren't sent
     pool_risk: int | None = 1  # pool agents trade at this tier's caps whatever they deployed with (None = their own)
+    pool_risk_until: int | None = 16  # ...but only agents up to this id (deployed while pool agents were locked to
+                                      # Balanced); later pool agents trade at the tier picked at deploy (None = all)
     pool_tp_pct: float | None = 8.0  # pool agents without their own take profit close a position at +this % (None = off)
     pool_burn_bps: int = 3000  # share of each daily pool payout bought and burned (0 = off)
 
@@ -131,6 +133,12 @@ def _risk(v: str) -> int | None:
     return r
 
 
+def _id_or_all(v: str) -> int | None:
+    """POOL_RISK_UNTIL: the last agent id POOL_RISK applies to; empty or 'all' applies it to every pool agent."""
+    v = (v or "").strip().lower()
+    return None if v in ("", "all") else int(v)
+
+
 def _pct_or_off(v: str) -> float | None:
     """POOL_TP_PCT: a price move in %, or empty / 'off' / 0 for none."""
     v = (v or "").strip().lower()
@@ -166,6 +174,7 @@ def load(require_chain: bool = True) -> Config:
         base_rpc_url=_opt("BASE_RPC_URL", "https://mainnet.base.org"),
         base_topup_usd=float(_opt("BASE_TOPUP_USD", "3")),
         pool_risk=_risk(_opt("POOL_RISK", "1")),
+        pool_risk_until=_id_or_all(_opt("POOL_RISK_UNTIL", "16")),
         pool_tp_pct=_pct_or_off(_opt("POOL_TP_PCT", "8")),
         pool_payments=_bool("POOL_PAYMENTS", "false"),
         pool_pay_daily_usd=float(_opt("POOL_PAY_DAILY_USD", "0.25")),

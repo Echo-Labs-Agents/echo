@@ -76,3 +76,16 @@ def test_pool_risk_env_parsing():
     import pytest
     with pytest.raises(ValueError):
         _risk("3")
+
+
+def test_pool_agents_deployed_after_the_cutoff_keep_the_tier_they_picked():
+    from keeper.config import _id_or_all
+    c = copier([agent(16, 0), agent(17, 2), agent(18, 0), agent(19, 2)], {19: "own"}, 1)
+    c.pool_risk_until = 16
+    got = {a.id: a for a in c.chain.agents()}
+    c._apply_pool_tier(got)
+    assert got[16].caps == BAL and got[16].risk == 1    # an old pool agent: still Balanced
+    assert got[17].caps == DEGEN and got[17].risk == 2  # a new pool agent that picked Degen
+    assert got[18].caps == CONS and got[18].risk == 0   # a new pool agent that picked Conservative
+    assert got[19].caps == DEGEN                        # own funds: unchanged
+    assert _id_or_all("16") == 16 and _id_or_all("all") is None and _id_or_all("") is None

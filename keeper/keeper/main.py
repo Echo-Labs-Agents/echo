@@ -55,6 +55,7 @@ def main() -> None:
     modes = Modes(db)
     copier = Copier(hl, chain, db, feed, cfg.slippage, cfg.dry_run, controls)
     copier.pool_risk, copier.modes = cfg.pool_risk, modes
+    copier.pool_risk_until = cfg.pool_risk_until
     copier.pool_tp = cfg.pool_tp_pct
     copier.fresh_only = cfg.copy_fresh_only
     try:

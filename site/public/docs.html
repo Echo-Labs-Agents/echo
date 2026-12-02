@@ -336,7 +336,7 @@
         </tbody>
       </table>
       <p>A position's size is capped at <i>equity × max-per-position × max leverage</i>. For example, a Balanced agent with $1,000 can hold at most $500 in any one coin, and at most $5,000 across all coins. A coin's own Hyperliquid leverage limit also applies if it's lower.</p>
-      <p><b>Pool agents all trade at Balanced.</b> Agents funded by the daily pool use the Balanced caps whatever profile they were deployed with: it's the pool's money, and a 30-day replay of our leaders' trades put Balanced at the best balance of return and drawdown. Agents on your own funds trade at the profile you choose. Controls can still make any agent safer.</p>
+      <p><b>Pool agents can pick any profile.</b> Pool agents deployed from Dec 2, 2026 trade at the profile chosen at deploy, Degen included; Balanced is the default, and a 30-day replay of our leaders' trades put it at the best balance of return and drawdown. Pool agents deployed before then (#1–#16) stay at Balanced. A profile can't be changed after deploy, but controls can still make any agent safer.</p>
     </section>
 
     <section id="copying">
