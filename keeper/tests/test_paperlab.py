@@ -82,10 +82,23 @@ def test_take_profit_benches_until_the_trader_is_flat(lab):
 
 
 def test_no_late_joins(lab):
-    leader(lab, 100.0, entry=2800.0)             # their position is from 7.1% lower: past Balanced's 5.5%
+    leader(lab, 100.0, entry=2600.0)             # their position is from 15.4% lower: past Balanced's 12%
     lab.on_leader_fills(L, [{"coin": "ETH", "side": "B"}])
     lab.step()
     assert not lab.agents["t:0"].positions
+
+
+def test_the_join_window_experiment_joins_further_out_only_where_allowed(lab):
+    from keeper.paperlab import default_experiments
+    exp = next(e for e in default_experiments() if e["id"] == "join-window")
+    assert lab.ensure(exp, [L])
+    leader(lab, 100.0, entry=2600.0)             # ETH 3000 vs 2600: +15.4%
+    lab.on_leader_fills(L, [{"coin": "ETH", "side": "B"}])
+    lab.step()
+    joined = ["ETH" in lab.agents[f"join-window:{i}"].positions for i in range(3)]
+    assert joined == [False, False, True]        # only the 20% variant joins
+    jw = next(e for e in lab.public() if e["id"] == "join-window")
+    assert [v["join"] for v in jw["variants"]] == [5.5, 12.0, 20.0]
 
 
 def test_daily_stop_closes_and_pauses_for_the_day(lab):

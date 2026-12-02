@@ -52,7 +52,7 @@ def _clean(obj, depth=0):
 SIGNALS = {
     "copied": "copied the trade",
     "balance_too_small": "copy too small for the agent's balance and caps",
-    "late_join": "price already too far from the trader's entry (4% / 5.5% / 7% by tier)",
+    "late_join": "price already too far from the trader's entry (5% / 12% / 20% by tier)",
     "expired": "signal went stale before the agent could act",
     "no_change": "the trader's trade didn't change the agent's position (e.g. a trim of a coin it doesn't hold)",
     "small_change": "change too small to trade",

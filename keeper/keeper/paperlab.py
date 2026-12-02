@@ -71,6 +71,14 @@ def default_experiments() -> list[dict]:
          "variants": [{"name": "1x (today)", "tier": "Balanced", "tp": 8.0, "mult": 1.0},
                       {"name": "3x", "tier": "Balanced", "tp": 8.0, "mult": 3.0},
                       {"name": "5x", "tier": "Balanced", "tp": 8.0, "mult": 5.0}]},
+        {"id": "join-window", "title": "How far past the trader's entry should agents join?",
+         "question": "Most skipped signals were late joins: the trader added to a position whose price had already moved "
+                     "past the agent's limit. Balanced agents now join within 12% of the trader's entry, up from 5.5%. "
+                     "Does joining later still pay, and is 20% too far?",
+         "setting": "join window",
+         "variants": [{"name": "5.5% (before)", "tier": "Balanced", "tp": 8.0, "join": 5.5},
+                      {"name": "12% (now)", "tier": "Balanced", "tp": 8.0, "join": 12.0},
+                      {"name": "20%", "tier": "Balanced", "tp": 8.0, "join": 20.0}]},
     ]
 
 
@@ -84,6 +92,7 @@ class Paper:
     tp: float | None = None
     sl: float | None = None
     mult: float = 1.0          # size multiplier on the traders' exposure (inside the tier's caps)
+    join: float | None = None  # join window in % from the trader's entry (None = the tier's, as live agents)
     cash: float = START_USD
     positions: dict[str, list[float]] = field(default_factory=dict)   # coin -> [size, entry, opened_ms, pnl_so_far]
     bench: dict[str, int] = field(default_factory=dict)
@@ -132,7 +141,7 @@ class PaperLab:
                 continue
             cfg, st = json.loads(r["config"]), json.loads(r["state"] or "{}")
             p = Paper(r["id"], r["experiment"], r["name"], json.loads(exps[r["experiment"]]["leaders"]),
-                      Caps(*cfg["caps"]), cfg.get("tp"), cfg.get("sl"), float(cfg.get("mult") or 1.0))
+                      Caps(*cfg["caps"]), cfg.get("tp"), cfg.get("sl"), float(cfg.get("mult") or 1.0), cfg.get("join"))
             for k, v in st.items():
                 setattr(p, k, v)
             self.agents[p.id] = p
@@ -147,11 +156,11 @@ class PaperLab:
         for i, v in enumerate(exp["variants"]):
             caps = TIERS[v.get("tier", "Balanced")]
             p = Paper(f"{exp['id']}:{i}", exp["id"], v["name"], leaders, caps, v.get("tp"), v.get("sl"),
-                      float(v.get("mult") or 1.0))
+                      float(v.get("mult") or 1.0), v.get("join"))
             self.db.x("INSERT INTO paper_agents(id, experiment, name, config, state) VALUES(?,?,?,?,?)",
                       (p.id, exp["id"], v["name"], json.dumps({"caps": [caps.max_leverage, caps.max_position_bps,
                                                                        caps.daily_stop_bps], "tier": v.get("tier", "Balanced"),
-                                                              "tp": p.tp, "sl": p.sl, "mult": p.mult}), json.dumps(p.state())))
+                                                              "tp": p.tp, "sl": p.sl, "mult": p.mult, "join": p.join}), json.dumps(p.state())))
             self.db.x("INSERT INTO paper_equity(agent, ts, equity) VALUES(?,?,?)", (p.id, int(self.now()), START_USD))
             self.agents[p.id] = p
         log.info("paper experiment %s started with %d variants on %s", exp["id"], len(exp["variants"]), ", ".join(leaders))
@@ -233,7 +242,7 @@ class PaperLab:
             if hit and self.now() - hit[1] < FRESH_SECS:
                 sides = set(hit[0])
                 self._entry_ctx = self._leader_ctx(hit, only, mids)
-                if not current.get(only) and target.get(only) and self._late(hit[2], only, mids, p.caps):
+                if not current.get(only) and target.get(only) and self._late(hit[2], only, mids, p.caps, p.join):
                     sides = set()
         target = gate_targets(current, target, {only} if only and "B" in sides else set(),
                               {only} if only and "A" in sides else set())
@@ -261,10 +270,10 @@ class PaperLab:
             log.warning("paper leader context: %s", e)
         return out
 
-    def _late(self, leader: str, coin: str, mids: dict, caps: Caps) -> bool:
+    def _late(self, leader: str, coin: str, mids: dict, caps: Caps, join: float | None = None) -> bool:
         entry = self.leader_book(leader).entries.get(coin)
         mid = mids.get(coin)
-        return bool(entry and mid and abs(mid / entry - 1) * 100 > join_max_move_pct(caps))
+        return bool(entry and mid and abs(mid / entry - 1) * 100 > (join or join_max_move_pct(caps)))
 
     def _fill(self, p: Paper, coin: str, delta: float, mid: float, reason: str) -> None:
         notional = abs(delta) * mid
@@ -311,7 +320,7 @@ class PaperLab:
             eq = p.equity({coin: px}) or START_USD
             tier = next((k for k, v in TIERS.items() if v == p.caps), None)
             self.journal.open("paper", p.id, p.name, coin, long, px, notional, notional / eq if eq else None, reason,
-                              {**(self._entry_ctx or {}), "tier": tier, "tp": p.tp, "mult": p.mult, "experiment": p.experiment})
+                              {**(self._entry_ctx or {}), "tier": tier, "tp": p.tp, "mult": p.mult, "join": p.join, "experiment": p.experiment})
         except Exception as e:  # noqa: BLE001 - the journal must never stop the lab
             log.warning("journal open: %s", e)
 
@@ -393,7 +402,7 @@ class PaperLab:
                 wins = sum(1 for t in trades if t["pnl"] > 0)
                 step = max(1, len(curve) // 120)
                 variants.append({
-                    "name": r["name"], "tier": cfg.get("tier"), "tp": cfg.get("tp"), "sl": cfg.get("sl"), "mult": cfg.get("mult", 1.0),
+                    "name": r["name"], "tier": cfg.get("tier"), "tp": cfg.get("tp"), "sl": cfg.get("sl"), "mult": cfg.get("mult", 1.0), "join": cfg.get("join"),
                     "equity": round(eq, 2), "returnPct": round((eq / START_USD - 1) * 100, 2),
                     "maxDrawdownPct": round(dd * 100, 2), "trades": len(trades),
                     "winRate": round(wins / len(trades) * 100, 1) if trades else None,

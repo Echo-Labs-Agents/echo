@@ -35,7 +35,7 @@ LEADER_CACHE_SECS = 3.0
 FRESH_SECS = 60.0  # a leader trade older than this no longer counts as a fresh entry signal
 # A fresh trade can be a leader adding to a position opened long ago. Entering then would buy the whole old
 # position at today's price, so an agent only opens a coin while the price is still close to that leader's
-# average entry: within sizing.join_max_move_pct(caps) (4% Conservative, 5.5% Balanced, 7% Degen).
+# average entry: within sizing.join_max_move_pct(caps) (5% Conservative, 12% Balanced, 20% Degen).
 PNL_CACHE_SECS = 30.0
 
 
@@ -485,7 +485,7 @@ class Copier:
         if not entry or not mid:
             return False
         a = self.agents.get(agent_id)
-        limit = join_max_move_pct(a.caps) if a else 5.5
+        limit = join_max_move_pct(a.caps) if a else 12.0
         move = abs(mid / entry - 1) * 100
         if move <= limit:
             return False

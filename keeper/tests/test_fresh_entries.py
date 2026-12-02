@@ -117,12 +117,12 @@ def test_a_fresh_position_near_the_leaders_entry_is_joined(monkeypatch):
 
 def test_join_window_widens_with_the_tier():
     from keeper.sizing import join_max_move_pct
-    assert join_max_move_pct(Caps(2, 500, 300)) == 4.0
-    assert join_max_move_pct(Caps(5, 1000, 600)) == 5.5
-    assert join_max_move_pct(Caps(10, 2000, 1200)) == 7.0
+    assert join_max_move_pct(Caps(2, 500, 300)) == 5.0
+    assert join_max_move_pct(Caps(5, 1000, 600)) == 12.0
+    assert join_max_move_pct(Caps(10, 2000, 1200)) == 20.0
 
 
-def test_a_balanced_agent_joins_within_5_5_percent_of_the_entry(monkeypatch):
-    hl = _fresh_eth(monkeypatch, 2_870.0)                          # ETH 3000 vs 2870: +4.5%, inside 5.5%
+def test_a_balanced_agent_joins_within_12_percent_of_the_entry(monkeypatch):
+    hl = _fresh_eth(monkeypatch, 2_700.0)                          # ETH 3000 vs 2700: +11.1%, inside 12%
     assert [o[0] for o in hl.orders] == ["ETH"]
-    assert _fresh_eth(monkeypatch, 2_800.0).orders == []          # +7.1%: outside
+    assert _fresh_eth(monkeypatch, 2_650.0).orders == []          # +13.2%: outside

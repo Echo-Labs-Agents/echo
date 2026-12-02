@@ -208,12 +208,14 @@ def gate_targets(current: dict[str, float], target: dict[str, float],
 
 def join_max_move_pct(caps: Caps) -> float:
     """How far (in %) the price may have moved from a trader's entry and still be joined when the trader adds
-    to that position: wider for riskier tiers. Conservative (<=2x) 4%, Balanced (<=5x) 5.5%, Degen 7%."""
+    to that position: wider for riskier tiers. Conservative (<=2x) 5%, Balanced (<=5x) 12%, Degen 20%.
+    (Was 4 / 5.5 / 7%: late joins were most skipped signals, and the skipped ones mostly kept moving the
+    trader's way. The paper lab's join-window experiment keeps testing 5.5% vs 12% vs 20%.)"""
     if caps.max_leverage <= 2:
-        return 4.0
+        return 5.0
     if caps.max_leverage <= 5:
-        return 5.5
-    return 7.0
+        return 12.0
+    return 20.0
 
 
 def min_equity_to_trade(caps: Caps) -> float:
