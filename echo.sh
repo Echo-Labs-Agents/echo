@@ -32,6 +32,7 @@
 #   ./echo.sh v2-deploy [--execute]   agents as NFTs: pause v1, deploy v2 (paused) with every agent, fees to the new pool (dry run without --execute)
 #   ./echo.sh v2-verify            verify the v2 contracts on the Elysium explorer
 #   ./echo.sh v2-switch [--execute]   after the next daily payout: move keeper + site to v2, unpause it (dry run without --execute)
+#   ./echo.sh export-training     save all trading data (lab journal, paper + AI trades, copy signals, live fills) to training/
 #   ./echo.sh status            agents on-chain + what the keeper sees
 #   ./echo.sh settle-withdraw   move 60% of each agent's new profit to the funding wallet
 #   ./echo.sh settle-finalize <hype_wei>   split HYPE on Elysium across settlements (ProfitSplitter)
@@ -830,6 +831,33 @@ cmd_status() { load; cli status; }
 cmd_settle_withdraw() { load; SEAL_PRIVATE_KEY_FILE="$SEAL" cli sync-keys; cli settle-withdraw "$@"; }
 cmd_settle_finalize() { load; cli settle-finalize "$@"; }
 
+cmd_export_training() {  # every trade, signal and lab record the keeper has, saved under training/<time>/ for future agents
+  load
+  [ -n "${KEEPER_URL:-}" ] && [ -n "${ADMIN_TOKEN:-}" ] || die "KEEPER_URL and ADMIN_TOKEN must be set in $ENV"
+  local dir="$ROOT/training/$(date -u +%Y-%m-%d_%H%M)"
+  mkdir -p "$dir"
+  echo "Exporting from $KEEPER_URL (agents' Hyperliquid fills too, this can take a minute)..."
+  curl -fsS -X POST -H "X-Admin-Token: $ADMIN_TOKEN" -H "Content-Type: application/json" -d '{}' \
+    --max-time 900 "$KEEPER_URL/admin/export" -o "$dir/bundle.json" || die "export failed (is ADMIN_TOKEN the same as on Railway?)"
+  python3 - "$dir" <<'PY'
+import json, os, sys
+d = sys.argv[1]
+b = json.load(open(os.path.join(d, "bundle.json")))
+lines = ["# Echo Labs training data", "", f"Exported {b['exportedAt']} (unix seconds, UTC). One JSON object per line in each file.", "",
+         "| file | rows | what a row is |", "|---|---|---|"]
+for t, rows in b["tables"].items():
+    with open(os.path.join(d, f"{t}.jsonl"), "w") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+    lines.append(f"| {t}.jsonl | {len(rows)} | {b['schema'].get(t, '').replace('|', '/')} |")
+lines += ["", "Times are unix ms where the column ends in _ms or is `time`, otherwise unix seconds.",
+          "Paper and AI trades are simulated on live Hyperliquid prices; live_fills and copy_signals are real money."]
+open(os.path.join(d, "README.md"), "w").write("\n".join(lines) + "\n")
+print("\n".join(f"  {t}: {n}" for t, n in b["counts"].items()))
+PY
+  echo "Saved to $dir"
+}
+
 case "${1:-}" in
   keys) cmd_keys ;;
   balances) cmd_balances ;;
@@ -865,5 +893,6 @@ case "${1:-}" in
   v2-deploy) shift; cmd_v2_deploy "$@" ;;
   v2-verify) cmd_v2_verify ;;
   v2-switch) shift; cmd_v2_switch "$@" ;;
-  *) sed -n '2,32p' "$0"; exit 1 ;;
+  export-training) cmd_export_training ;;
+  *) sed -n '2,33p' "$0"; exit 1 ;;
 esac

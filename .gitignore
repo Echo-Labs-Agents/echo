@@ -21,6 +21,7 @@ contracts/cache/
 contracts/broadcast/
 
 # --- scratch
+training/
 logs/
 echo-keeper.zip
 *.zip

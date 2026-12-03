@@ -165,11 +165,11 @@ class DB:
         self.x("DELETE FROM feed WHERE id <= (SELECT MAX(id) - 500 FROM feed)")
 
     def save_reason(self, agent_id: int, coin: str, time_ms: int, reason: str) -> None:
-        """Why an agent fill happened (kept for the agent terminal; the newest 20,000 across all agents)."""
+        """Why an agent fill happened (kept for the agent terminal and training exports; the newest 200,000)."""
         self.x("INSERT INTO trade_reasons(agent_id, coin, time_ms, reason) VALUES (?,?,?,?)",
                (agent_id, coin, int(time_ms), reason))
         if int(time_ms) % 50 == 0:
-            self.x("DELETE FROM trade_reasons WHERE rowid <= (SELECT MAX(rowid) - 20000 FROM trade_reasons)")
+            self.x("DELETE FROM trade_reasons WHERE rowid <= (SELECT MAX(rowid) - 200000 FROM trade_reasons)")
 
     def reasons_for(self, agent_id: int, limit: int = 500) -> list[dict]:
         return [{"coin": r["coin"], "time": r["time_ms"], "reason": r["reason"]} for r in
@@ -181,8 +181,8 @@ class DB:
         t = int(time_ms if time_ms is not None else time.time() * 1000)
         self.x("INSERT INTO copy_signals(agent_id, coin, leader, time_ms, outcome) VALUES (?,?,?,?,?)",
                (agent_id, coin, leader, t, outcome))
-        if t % 100 == 0:   # keep two weeks
-            self.x("DELETE FROM copy_signals WHERE time_ms < ?", (t - 14 * 86_400_000,))
+        if t % 100 == 0:   # keep 90 days (training data: export with ./echo.sh export-training)
+            self.x("DELETE FROM copy_signals WHERE time_ms < ?", (t - 90 * 86_400_000,))
 
     def signal_counts(self, agent_id: int | None, since_ms: int) -> dict[str, int]:
         if agent_id is None:

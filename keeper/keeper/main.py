@@ -27,6 +27,7 @@ from .payments import origin_of
 from .deposits import DepositWatcher
 from .db import DB
 from .feed import Feed, serve
+from .export import TrainingExport
 from .mcp import EchoMCP
 from .journal import Journal
 from .funding import Funder
@@ -594,7 +595,9 @@ def main() -> None:
                                     site_url=cfg.site_url), db)
     serve(cfg.port, feed, routes, post_routes={"/admin/settled": settled, "/admin/sealed-keys": sealed_keys,
                                 "/admin/refresh-hwm": refresh_hwm, "/admin/settle-own": settle_own,
-                                "/admin/dip-claims": dip_claims_admin}, admin_token=cfg.admin_token,
+                                "/admin/dip-claims": dip_claims_admin,
+                                "/admin/export": TrainingExport(db, hl, lambda: list(copier.agents.values())).bundle},
+          admin_token=cfg.admin_token,
        public_post_routes={"/agents/settings": save_controls, "/agents/mode": save_mode,
                            "/agents/withdraw": withdraw, "/agents/payments": save_payments,
                            "/agents/payments/session": payment_session, "/agents/pay": pay,
